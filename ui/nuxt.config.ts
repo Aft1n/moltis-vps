@@ -36,6 +36,9 @@ export default defineNuxtConfig({
         { name: 'apple-mobile-web-app-title', content: 'Moltis' },
       ],
       link: [
+        // Explicit: with ssr:false the PWA module's runtime head injection is unreliable, and browsers
+        // need this at parse time for installability.
+        { rel: 'manifest', href: '/manifest.webmanifest' },
         { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' },
         { rel: 'icon', type: 'image/png', sizes: '32x32', href: '/icons/favicon-32.png' },
         { rel: 'apple-touch-icon', href: '/icons/apple-touch-icon.png' },
