@@ -21,7 +21,7 @@
 
 ## Notes
 
-- **docker.sock is mounted** so exec/browser tools run in isolated sandbox containers. That is root on the host: use a dedicated VPS.
+- **docker.sock is NOT mounted** (safe on a shared host): exec uses Moltis' restricted-host sandbox. On a dedicated VPS, uncomment the socket line in the compose for container-isolated exec and browser tools.
 - Passkeys are bound to the hostname. Register one on the `*.ts.net` name after first login.
 - After enabling the vault (Settings → Encryption), save its recovery key to `/data/config/vault-recovery.key` in the volume and set `MOLTIS_VAULT_AUTO_UNSEAL_KEY_FILE=/data/config/vault-recovery.key`, otherwise channel credentials stay sealed after a restart.
 - OpenAI Codex / GitHub OAuth from a remote box: `docker exec -it <moltis-container> moltis auth login --provider openai-codex`.
