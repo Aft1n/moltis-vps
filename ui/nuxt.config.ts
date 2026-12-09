@@ -3,6 +3,9 @@ import { fileURLToPath } from 'node:url'
 
 // Dev: proxy Moltis through Nuxt so cookies and WebSockets are same-origin.
 const target = process.env.MOLTIS_URL || 'http://localhost:13131'
+// Moltis verifies the WebSocket Origin against its Host, so a proxied browser Origin is rejected:
+// rewrite it to the upstream origin (only needed when MOLTIS_URL is a remote origin).
+const upstreamOrigin = new URL(target).origin
 
 export default defineNuxtConfig({
   compatibilityDate: '2026-12-01',
@@ -16,7 +19,7 @@ export default defineNuxtConfig({
     devProxy: {
       '/api': { target: `${target}/api`, changeOrigin: true },
       '/graphql': { target: `${target}/graphql`, changeOrigin: true },
-      '/ws': { target: `${target}/ws`, changeOrigin: true, ws: true },
+      '/ws': { target: `${target}/ws`, changeOrigin: true, ws: true, headers: { Origin: upstreamOrigin } },
     },
     // app/sw/push.js is served at /sw/push.js and imported by the generated service worker.
     publicAssets: [{ dir: fileURLToPath(new URL('./app/sw', import.meta.url)), baseURL: '/sw', maxAge: 0 }],
