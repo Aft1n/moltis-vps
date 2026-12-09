@@ -12,8 +12,6 @@ const COMMANDS: SlashCommand[] = [
   { name: 'stop', hint: 'Stop the current reply', icon: 'lucide:square', action: 'abort' },
   { name: 'title', hint: 'Give this chat a name', icon: 'lucide:heading', action: 'text' },
   { name: 'btw', hint: 'Quick side question, not saved', icon: 'lucide:message-circle-question', action: 'text', arg: '<question>' },
-  { name: 'steer', hint: 'Nudge the reply in progress', icon: 'lucide:navigation', action: 'text', arg: '<text>' },
-  { name: 'queue', hint: 'Line up a message for next turn', icon: 'lucide:list-plus', action: 'text', arg: '<message>' },
   { name: 'fast', hint: 'Toggle fast mode', icon: 'lucide:zap', action: 'text', arg: '[on|off]' },
   { name: 'context', hint: 'Show what I currently know', icon: 'lucide:info', action: 'text' },
   { name: 'insights', hint: 'Usage over the last days', icon: 'lucide:chart-column', action: 'text', arg: '[days]' },

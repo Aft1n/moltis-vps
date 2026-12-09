@@ -18,6 +18,7 @@ const model = defineModel<string | null>('model', { default: null })
 const reasoning = defineModel<string>('reasoning', { default: '' })
 const emit = defineEmits<{
   send: []
+  steer: []
   abort: []
   command: [action: CommandAction, arg: string]
   voice: [blob: Blob]
@@ -84,7 +85,9 @@ function onKeydown(e: KeyboardEvent) {
   }
   if (e.key === 'Enter' && !e.shiftKey && !coarse.value) {
     e.preventDefault()
-    submit()
+    // Cmd/Ctrl+Enter steers: stop the reply in progress and send this instead.
+    if ((e.metaKey || e.ctrlKey) && canSend.value) emit('steer')
+    else submit()
   }
 }
 function submit() {

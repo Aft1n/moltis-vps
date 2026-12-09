@@ -363,6 +363,22 @@ export const useChatStore = defineStore('chat', () => {
     return text
   }
 
+  /**
+   * Interrupt the running reply and immediately send this message as the next turn.
+   * Moltis has no web-side mid-run injection (its /steer command only exists on channels),
+   * so steering here = stop current run, then send with the whole history intact.
+   */
+  async function steer(input: SendInput): Promise<void> {
+    const key = input.sessionKey || activeKey.value
+    const st = statusFor(key)
+    if (st.replying) {
+      await abort(key).catch(() => {})
+      const until = Date.now() + 2500
+      while (statusFor(key).replying && Date.now() < until) await new Promise((r) => setTimeout(r, 120))
+    }
+    await send({ ...input, sessionKey: key })
+  }
+
   async function abort(key = activeKey.value) {
     const st = statusFor(key)
     const params: Record<string, unknown> = { sessionKey: key }
@@ -856,7 +872,7 @@ export const useChatStore = defineStore('chat', () => {
   return {
     activeKey, views, statuses, approvals, activeApprovals, context, contextUsage, feedbackEnabled,
     view, messages, queue, status, replying, anyReplying, model,
-    statusOf, open, newSession, loadOlder, reload, send, sendVoice, abort, cancelQueued, clear, compact, retry,
+    statusOf, open, newSession, loadOlder, reload, send, steer, sendVoice, abort, cancelQueued, clear, compact, retry,
     continueRun, resolveApproval, voiceIt, rate, forkFrom, setModel, runSlash, refreshContext, rawPrompt,
     fullContext, refreshPromptMemory, dismiss,
   }

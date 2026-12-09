@@ -63,6 +63,22 @@ async function send() {
     toast.error("Couldn't send that", errMsg(e))
   }
 }
+async function steer() {
+  const payload = {
+    text: text.value.trim(),
+    files: files.value.map((f) => f.file),
+  }
+  if (!payload.text && !payload.files.length) return
+  files.value.forEach((f) => URL.revokeObjectURL(f.url))
+  text.value = ''
+  files.value = []
+  list.value?.toBottom()
+  try {
+    await chat.steer(payload)
+  } catch (e) {
+    toast.error("Couldn't steer that", errMsg(e))
+  }
+}
 async function voice(blob: Blob) {
   voiceState.value = 'transcribing'
   try {
@@ -238,6 +254,7 @@ function openImage(url: string, all: { url: string; name?: string }[]) {
         :placeholder="view?.commandMode ? 'Shell command…' : `Message ${agentName}`"
         autofocus
         @send="send"
+        @steer="steer"
         @abort="run(`Couldn't stop`, () => chat.abort())"
         @voice="voice"
         @voice-level="voiceLevel = $event"

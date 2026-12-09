@@ -55,6 +55,18 @@ function send() {
   files.value = []
   start(() => chat.send(payload))
 }
+function steer() {
+  const payload = {
+    text: text.value.trim(),
+    files: files.value.map((f) => f.file),
+    model: model.value ? withReasoning(model.value, reasoning.value) : undefined,
+  }
+  if (!payload.text && !payload.files.length) return
+  files.value.forEach((f) => URL.revokeObjectURL(f.url))
+  text.value = ''
+  files.value = []
+  start(() => chat.steer(payload))
+}
 function voice(blob: Blob) {
   voiceState.value = 'transcribing'
   start(() => chat.sendVoice(blob)).finally(() => (voiceState.value = 'idle'))
@@ -87,13 +99,14 @@ function command(action: string) {
         :placeholder="`Message ${agentName}`"
         autofocus
         @send="send"
+        @steer="steer"
         @voice="voice"
         @voice-level="voiceLevel = $event"
         @voice-state="voiceState = $event"
         @command="command"
       />
       <p class="mt-2 hidden text-center text-[12px] text-faint sm:block">
-        <UiKbd>Enter</UiKbd> to send · <UiKbd>Shift</UiKbd>+<UiKbd>Enter</UiKbd> new line · <UiKbd>/</UiKbd> for commands
+        <UiKbd>Enter</UiKbd> to send · <UiKbd>Shift</UiKbd>+<UiKbd>Enter</UiKbd> new line · <UiKbd>⌘/Ctrl</UiKbd>+<UiKbd>Enter</UiKbd> steer (stops this reply) · <UiKbd>/</UiKbd> for commands
       </p>
     </div>
   </div>

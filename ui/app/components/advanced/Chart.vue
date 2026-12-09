@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Inline SVG time-series chart (no chart library). Values are already scaled; x = timestamps.
-interface Series { label: string; color: string; values: (number | null)[] }
+interface Series { label: string; color?: string; values: (number | null)[] }
 const props = withDefaults(defineProps<{
   series: Series[]
   times: number[]
