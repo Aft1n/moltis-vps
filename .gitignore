@@ -1,0 +1,5 @@
+ui/node_modules/
+ui/.nuxt/
+ui/.output/
+ui/.data/
+ui/docs/moltis-ref/

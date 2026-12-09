@@ -1,0 +1,863 @@
+// Chat state: per-session timelines, live streaming reducer, sending, approvals. API documented in docs/API-MAP.md.
+import { defineStore } from 'pinia'
+import { computed, reactive, ref, shallowRef } from 'vue'
+import {
+  APPROVAL_TIMEOUT_MS, CONTINUE_PROMPT, MAX_WS_FRAME, RETRY_PROMPTS, SLASH_COMMANDS,
+  contextUsage as computeContextUsage, fetchHistory, historyToMessages, localId, makeToolMessage, parseSlash,
+  stripChannelPrefix, toolAttachments, transcribe, uploadFile,
+} from '~/api/chat'
+import type {
+  ApprovalRequest, ChatContext, ChatErrorInfo, ChatMessage, ChatPayload, CompactInfo, RetryKind, SendInput,
+  SessionStatus, SessionView, UploadedDocument,
+} from '~/api/chat'
+import { baseName, errMsg, uuid, whenConnected } from '~/api/shared'
+import { useMoltis } from '~/composables/useMoltis'
+import { api, mediaUrl } from '~/core/api'
+import { useConnection } from '~/stores/connection'
+import { compressImage } from '~/utils/images'
+
+const MODEL_KEY = 'molt-ui:model'
+const MAX_UPLOAD = 25 * 1024 * 1024
+const COMPACT_DEBOUNCE_MS = 500
+// Progressively smaller encodes until a message with images fits one WebSocket frame.
+const IMAGE_LEVELS = [{ maxEdge: 1600, quality: 0.82 }, { maxEdge: 1280, quality: 0.75 }, { maxEdge: 1024, quality: 0.7 }, { maxEdge: 768, quality: 0.6 }, { maxEdge: 512, quality: 0.5 }]
+
+const emptyView = (key: string): SessionView => ({
+  key, messages: [], queue: [], loaded: false, loading: false, loadingOlder: false, error: null,
+  hasMore: false, nextCursor: null, total: null, lastHistoryIndex: -1, lastSeq: 0, commandMode: false,
+})
+const idleStatus = (): SessionStatus => ({ replying: false, runId: null, thinking: false, thinkingText: '', voicePending: false, retry: null, unread: false })
+const IDLE: Readonly<SessionStatus> = Object.freeze(idleStatus())
+const EMPTY_VIEW: Readonly<SessionView> = Object.freeze(emptyView(''))
+
+interface SwitchPayload {
+  entry?: { key?: string; model?: string | null; messageCount?: number }
+  replying?: boolean
+  thinkingText?: string
+  voicePending?: boolean
+}
+interface PeekPayload { active?: boolean; thinkingText?: string | null; toolCalls?: { id: string; name: string; arguments?: Record<string, unknown>; startedAt?: number }[] }
+interface SendResponse { ok?: boolean; runId?: string; queued?: boolean; rejected?: boolean; reason?: string }
+
+function errorInfo(error: ChatPayload['error'], fallback?: string): ChatErrorInfo {
+  if (typeof error === 'string') return { detail: error }
+  const detail = error?.detail || error?.message || fallback || 'Something went wrong'
+  return { title: error?.title, detail, type: error?.type, canContinue: error?.canContinue, retryAfterMs: error?.retryAfterMs, resetsAt: error?.resetsAt, provider: error?.provider }
+}
+
+const errorText = (error: ChatPayload['error']) => (error ? errorInfo(error).detail : undefined)
+
+export const useChatStore = defineStore('chat', () => {
+  const { rpc, on, onReady } = useMoltis()
+
+  const activeKey = ref('main')
+  const views = reactive<Record<string, SessionView>>({})
+  const statuses = reactive<Record<string, SessionStatus>>({})
+  const approvals = ref<ApprovalRequest[]>([])
+  const context = shallowRef<ChatContext | null>(null)
+  const sessionModels = reactive<Record<string, string>>({})
+  const preferredModel = ref(localStorage.getItem(MODEL_KEY) || '')
+  const feedbackEnabled = ref(false)
+
+  const stale = new Set<string>()
+  const pendingToolEnds = new Map<string, ChatPayload>()
+  const lastCompactAt = new Map<string, number>()
+  const compactingNotice = new Map<string, string>()
+  let openSeq = 0
+  let contextTimer: ReturnType<typeof setTimeout> | undefined
+
+  // ── getters ────────────────────────────────────────────────
+  const view = computed<SessionView>(() => views[activeKey.value] ?? EMPTY_VIEW)
+  const messages = computed(() => view.value.messages)
+  const queue = computed(() => view.value.queue)
+  const status = computed<SessionStatus>(() => statuses[activeKey.value] ?? IDLE)
+  const replying = computed(() => status.value.replying)
+  const anyReplying = computed(() => Object.values(statuses).some((s) => s.replying))
+  const activeApprovals = computed(() => approvals.value.filter((a) => !a.sessionKey || a.sessionKey === activeKey.value))
+  const contextUsage = computed(() => computeContextUsage(context.value))
+  const model = computed(() => sessionModels[activeKey.value] || preferredModel.value)
+
+  /** Status for any session (read-only defaults when unknown). */
+  const statusOf = (key: string): SessionStatus => statuses[key] ?? IDLE
+
+  function viewOf(key: string): SessionView {
+    if (!views[key]) views[key] = emptyView(key)
+    return views[key]!
+  }
+  function statusFor(key: string): SessionStatus {
+    if (!statuses[key]) statuses[key] = idleStatus()
+    return statuses[key]!
+  }
+  /** Push and return the reactive proxy (mutating the raw object would not re-render). */
+  function pushMsg(list: ChatMessage[], msg: ChatMessage): ChatMessage {
+    list.push(msg)
+    return list[list.length - 1]!
+  }
+  function notice(key: string, text: string, extra: Partial<ChatMessage> = {}): ChatMessage {
+    return pushMsg(viewOf(key).messages, { id: localId(), role: 'notice', text, createdAt: Date.now(), ...extra })
+  }
+  function errorItem(key: string, error: ChatErrorInfo, runId?: string): ChatMessage {
+    return pushMsg(viewOf(key).messages, { id: localId(), role: 'error', text: error.detail, createdAt: Date.now(), error, runId })
+  }
+  function dismiss(id: string) {
+    for (const v of Object.values(views)) {
+      const i = v.messages.findIndex((m) => m.id === id)
+      if (i >= 0) v.messages.splice(i, 1)
+    }
+  }
+  function settle(st: SessionStatus) {
+    Object.assign(st, { replying: false, runId: null, thinking: false, thinkingText: '', voicePending: false, retry: null })
+  }
+  /** The assistant message still receiving deltas for this run (usually the last item). */
+  function streamOf(v: SessionView, runId?: string): ChatMessage | undefined {
+    return v.messages.findLast((m) => m.role === 'assistant' && m.streaming && (!runId || !m.runId || m.runId === runId))
+  }
+  /** Ends the streaming assistant bubble; drops it when it only held whitespace (returns its reasoning). */
+  function closeStream(v: SessionView, runId?: string): string | undefined {
+    const msg = streamOf(v, runId)
+    if (!msg) return undefined
+    msg.streaming = false
+    if (msg.text.trim()) return undefined
+    v.messages.splice(v.messages.indexOf(msg), 1)
+    return msg.reasoning
+  }
+  function finishRunningTools(v: SessionView, runId: string | undefined, toStatus: 'ok' | 'error', error?: string) {
+    for (const m of v.messages) {
+      if (m.role === 'tool' && m.tool?.status === 'running' && (!runId || m.runId === runId)) {
+        m.tool.status = toStatus
+        if (error) m.tool.error = error
+        m.streaming = false
+      }
+    }
+  }
+  function clearPendingEnds(key: string) {
+    for (const k of pendingToolEnds.keys()) if (k.startsWith(`${key}\n`)) pendingToolEnds.delete(k)
+  }
+  function scheduleContext() {
+    clearTimeout(contextTimer)
+    contextTimer = setTimeout(() => { refreshContext().catch(() => {}) }, 800)
+  }
+
+  // ── history ────────────────────────────────────────────────
+  async function loadLatest(key: string) {
+    const v = viewOf(key)
+    const page = await fetchHistory(key, { limit: 120 })
+    const loaded = historyToMessages(page.history, key)
+    let maxIdx = -1
+    let maxSeq = 0
+    for (const m of loaded) {
+      if (m.historyIndex !== undefined && m.historyIndex > maxIdx) maxIdx = m.historyIndex
+      if (m.role === 'user' && (m.seq ?? 0) > maxSeq) maxSeq = m.seq ?? 0
+    }
+    const loadedRuns = new Set(loaded.filter((m) => m.role === 'user' && m.runId).map((m) => m.runId))
+    // Keep what history cannot know yet: optimistic sends and live output of a running reply.
+    const live = v.messages.filter((m) =>
+      (m.pending && !(m.seq !== undefined && m.seq <= maxSeq)) ||
+      (m.streaming && m.historyIndex === undefined) ||
+      (m.role === 'user' && m.historyIndex === undefined && m.runId && !loadedRuns.has(m.runId) && !m.failed),
+    )
+    v.messages = [...loaded, ...live]
+    v.queue = v.queue.filter((m) => (m.seq ?? 0) > maxSeq)
+    v.hasMore = page.hasMore
+    v.nextCursor = page.nextCursor
+    v.total = page.totalMessages
+    v.lastHistoryIndex = Math.max(maxIdx, -1)
+    const kept = [...live, ...v.queue].filter((m) => m.role === 'user').map((m) => m.seq ?? 0)
+    v.lastSeq = Math.max(maxSeq, ...kept)
+    v.loaded = true
+    v.error = null
+    stale.delete(key)
+  }
+
+  async function loadOlder() {
+    const v = views[activeKey.value]
+    if (!v || !v.hasMore || v.loadingOlder || v.nextCursor === null) return
+    v.loadingOlder = true
+    try {
+      const page = await fetchHistory(v.key, { cursor: v.nextCursor })
+      const have = new Set(v.messages.map((m) => m.historyIndex).filter((i) => i !== undefined))
+      const older = historyToMessages(page.history, v.key).filter((m) => m.historyIndex === undefined || !have.has(m.historyIndex))
+      v.messages.unshift(...older)
+      v.hasMore = page.hasMore
+      v.nextCursor = page.nextCursor
+      v.total = page.totalMessages ?? v.total
+    } finally {
+      v.loadingOlder = false
+    }
+  }
+
+  /** Restore live state after (re)opening a session whose reply is still running. */
+  async function resumeRun(key: string) {
+    const v = viewOf(key)
+    const st = statusFor(key)
+    const lastUser = v.messages.findLast((m) => m.role === 'user' && m.runId)
+    if (lastUser?.runId && !st.runId) st.runId = lastUser.runId
+    const peek = await rpc<PeekPayload>('chat.peek', { sessionKey: key }).catch(() => null)
+    if (!peek?.active) return
+    if (peek.thinkingText) { st.thinkingText = peek.thinkingText; st.thinking = true }
+    for (const tc of peek.toolCalls ?? []) {
+      if (v.messages.some((m) => m.role === 'tool' && m.tool?.id === tc.id)) continue
+      v.messages.push(makeToolMessage({ id: tc.id, name: tc.name, args: tc.arguments, status: 'running' }, key, { runId: st.runId ?? undefined, streaming: true, createdAt: tc.startedAt ?? Date.now() }))
+    }
+  }
+
+  // ── open / navigation ──────────────────────────────────────
+  /** Make `key` the active conversation: switch server-side (creates new keys), load history, restore status. */
+  async function open(key: string, opts: { projectId?: string; isNew?: boolean } = {}) {
+    if (activeKey.value !== key) context.value = null
+    activeKey.value = key
+    const my = ++openSeq
+    const v = viewOf(key)
+    const st = statusFor(key)
+    st.unread = false
+    if (opts.isNew) v.loaded = true
+    let history: Promise<void> = Promise.resolve()
+    if (!v.loaded || stale.has(key)) {
+      v.loading = !v.loaded
+      v.error = null
+      history = loadLatest(key)
+        .catch((e) => { v.error = errMsg(e, 'Failed to load conversation') })
+        .finally(() => { v.loading = false })
+    }
+    try {
+      await whenConnected()
+      const params: Record<string, unknown> = { key, include_history: false }
+      if (opts.projectId) params.project_id = opts.projectId
+      const sw = await rpc<SwitchPayload>('sessions.switch', params)
+      await history
+      if (sw?.entry?.model) sessionModels[key] = sw.entry.model
+      if (sw?.replying) {
+        st.replying = true
+        st.voicePending = sw.voicePending === true
+        if (sw.thinkingText) { st.thinkingText = sw.thinkingText; st.thinking = true }
+        await resumeRun(key)
+      } else {
+        settle(st)
+      }
+      if (my === openSeq) scheduleContext()
+    } catch (e) {
+      if (!v.loaded) v.error = errMsg(e, 'Failed to open conversation')
+    }
+    await history
+  }
+
+  /** Start a fresh conversation (`session:<uuid>`); the server creates it on switch and inherits the agent. */
+  async function newSession(opts: { projectId?: string } = {}): Promise<string> {
+    const key = `session:${uuid()}`
+    await open(key, { ...opts, isNew: true })
+    return key
+  }
+
+  async function reload() {
+    const v = views[activeKey.value]
+    if (!v) return open(activeKey.value)
+    v.loading = true
+    try { await loadLatest(v.key) } catch (e) { v.error = errMsg(e) } finally { v.loading = false }
+  }
+
+  // ── sending ────────────────────────────────────────────────
+  function isLocalSlash(name: string, args: string) {
+    if (name === 'sh') return !args || ['on', 'off', 'exit'].includes(args.toLowerCase())
+    return SLASH_COMMANDS.some((c) => c.name === name)
+  }
+
+  async function encodeImages(sources: (File | string)[], level: number, cache: Map<File, string>): Promise<string[]> {
+    return Promise.all(sources.map(async (src) => {
+      if (level === 0) {
+        const hit = typeof src === 'string' ? src : cache.get(src)
+        if (hit) return hit
+      }
+      const file = typeof src === 'string' ? new File([await (await fetch(src)).blob()], 'image') : src
+      return (await compressImage(file, IMAGE_LEVELS[level])).dataUrl
+    }))
+  }
+
+  /** Send a message (text, images, files, voice) to the active (or given) session. */
+  async function send(input: SendInput): Promise<void> {
+    const key = input.sessionKey || activeKey.value
+    const v = viewOf(key)
+    const st = statusFor(key)
+    const typed = (input.text ?? '').trim()
+    const files = input.files ?? []
+    const hasAttachments = files.length > 0 || (input.images?.length ?? 0) > 0
+    if (!typed && !hasAttachments) return
+
+    const slash = !hasAttachments && !input.voice ? parseSlash(typed) : null
+    if (slash && isLocalSlash(slash.name, slash.args)) return runSlash(slash.name, slash.args)
+    const outgoing = v.commandMode && typed && !hasAttachments && slash?.name !== 'sh' ? `/sh ${typed}` : typed
+
+    const seq = ++v.lastSeq
+    const msg = pushMsg(v.messages, { id: localId(), role: 'user', text: typed, createdAt: Date.now(), seq, pending: true })
+    if (input.voice?.audioFilename) msg.audio = mediaUrl(key, input.voice.audioFilename)
+    try {
+      const imageSources: (File | string)[] = [...(input.images ?? [])]
+      const docs: UploadedDocument[] = []
+      const firstPass = new Map<File, string>()
+      for (const f of files) {
+        if (f.type.startsWith('image/') && f.type !== 'image/svg+xml') {
+          // Decode now so formats the browser can't read (e.g. HEIC on Chrome) fall back to a document upload.
+          try {
+            firstPass.set(f, (await compressImage(f, IMAGE_LEVELS[0])).dataUrl)
+            imageSources.push(f)
+            continue
+          } catch { /* upload instead */ }
+        }
+        if (f.size > MAX_UPLOAD) throw new Error(`${f.name} is larger than 25 MB`)
+        docs.push(await uploadFile(key, f))
+      }
+      if (docs.length) msg.documents = docs.map((d) => ({ url: d.url || mediaUrl(key, d.stored_filename), name: d.display_name, mime: d.mime_type, size: d.size_bytes }))
+
+      const params: Record<string, unknown> = { _session_key: key, _seq: seq }
+      let chosenModel = input.model || sessionModels[key] || preferredModel.value
+      const known = useConnection().models
+      // A remembered model that was since removed would fail the turn; let the server pick instead.
+      if (chosenModel && known.length && !known.some((m: { id?: string }) => m.id === chosenModel)) chosenModel = ''
+      if (chosenModel) params.model = chosenModel
+      if (docs.length) params._document_files = docs
+      if (input.voice) {
+        params._input_medium = 'voice'
+        if (input.voice.audioFilename) params._audio_filename = input.voice.audioFilename
+        if (input.voice.sttProvider) params._stt_provider = input.voice.sttProvider
+      }
+      if (imageSources.length) {
+        for (let level = 0; ; level++) {
+          const urls = await encodeImages(imageSources, level, firstPass)
+          params.content = [...(outgoing ? [{ type: 'text', text: outgoing }] : []), ...urls.map((url) => ({ type: 'image_url', image_url: { url } }))]
+          msg.images = urls.map((url) => ({ url, name: 'image' }))
+          const frame = new TextEncoder().encode(JSON.stringify({ type: 'req', id: 'ui-0000000000-0000', method: 'chat.send', params })).length
+          if (frame <= MAX_WS_FRAME - 2048) break
+          if (level === IMAGE_LEVELS.length - 1) throw new Error('These images are too large to send together. Try fewer images.')
+        }
+      } else {
+        params.text = outgoing
+      }
+
+      st.replying = true
+      const res = await rpc<SendResponse>('chat.send', params)
+      msg.pending = false
+      if (res?.rejected) {
+        msg.failed = true
+        if (!st.runId) settle(st)
+        errorItem(key, { title: 'Message not delivered', detail: res.reason || 'The message was rejected' })
+      } else if (res?.queued) {
+        msg.queued = true
+        const i = v.messages.indexOf(msg)
+        if (i >= 0) v.queue.push(...v.messages.splice(i, 1))
+      } else if (res?.runId) {
+        msg.runId = res.runId
+        st.runId = res.runId
+      }
+    } catch (e) {
+      msg.pending = false
+      msg.failed = true
+      if (!st.runId) settle(st)
+      errorItem(key, { detail: errMsg(e, 'Message failed to send') })
+    }
+  }
+
+  /** Record → transcribe → send as a voice message. Returns the transcript. Throws "No speech detected" etc. */
+  async function sendVoice(blob: Blob, opts: { provider?: string; language?: string } = {}): Promise<string> {
+    const key = activeKey.value
+    const { text, filename } = await transcribe(key, blob, opts)
+    await send({ text, voice: { audioFilename: filename || undefined, sttProvider: opts.provider }, sessionKey: key })
+    return text
+  }
+
+  async function abort(key = activeKey.value) {
+    const st = statusFor(key)
+    const params: Record<string, unknown> = { sessionKey: key }
+    if (st.runId) params.runId = st.runId
+    await rpc('chat.abort', params)
+    settle(st)
+  }
+
+  async function cancelQueued(key = activeKey.value) {
+    await rpc('chat.cancel_queued', { sessionKey: key })
+    viewOf(key).queue = []
+  }
+
+  // clear/compact/context act on the active session only: older servers resolve them from the connection's
+  // switched session and may ignore `_session_key`, so never aim them at another session.
+  async function clear() {
+    const key = activeKey.value
+    await rpc('chat.clear', { _session_key: key })
+    resetView(key)
+  }
+
+  async function compact() {
+    const key = activeKey.value
+    const pending = notice(key, 'Compacting conversation…')
+    try {
+      await rpc('chat.compact', { _session_key: key }, 300_000)
+      await loadLatest(key)
+    } finally {
+      dismiss(pending.id)
+    }
+  }
+
+  const retry = (kind: RetryKind) => send({ text: RETRY_PROMPTS[kind] })
+  const continueRun = () => send({ text: CONTINUE_PROMPT })
+
+  async function refreshContext() {
+    const key = activeKey.value
+    const ctx = await rpc<ChatContext>('chat.context', { _session_key: key })
+    if (key === activeKey.value) context.value = ctx
+    return ctx
+  }
+  const rawPrompt = () => rpc<Record<string, unknown>>('chat.raw_prompt', { _session_key: activeKey.value }, 120_000)
+  const fullContext = () => rpc<Record<string, unknown>>('chat.full_context', { _session_key: activeKey.value }, 120_000)
+  const refreshPromptMemory = () => rpc<Record<string, unknown>>('chat.prompt_memory.refresh', { _session_key: activeKey.value })
+
+  function resetView(key: string) {
+    const v = viewOf(key)
+    Object.assign(v, { messages: [], queue: [], hasMore: false, nextCursor: null, total: 0, lastHistoryIndex: -1, lastSeq: 0, loaded: true })
+    clearPendingEnds(key)
+    if (key === activeKey.value) scheduleContext()
+  }
+
+  // ── message actions ────────────────────────────────────────
+  async function resolveApproval(requestId: string, decision: 'approved' | 'denied') {
+    const req = approvals.value.find((a) => a.requestId === requestId)
+    const params: Record<string, unknown> = { requestId, decision }
+    if (decision === 'approved' && req) params.command = req.command
+    await rpc('exec.approval.resolve', params)
+    approvals.value = approvals.value.filter((a) => a.requestId !== requestId)
+  }
+
+  /** Speak an assistant message (TTS); sets `msg.audio`. */
+  async function voiceIt(msg: ChatMessage) {
+    const key = activeKey.value
+    const params: Record<string, unknown> = { key }
+    if (msg.runId) params.runId = msg.runId
+    if (msg.historyIndex !== undefined) params.messageIndex = msg.historyIndex
+    if (!msg.runId && msg.historyIndex === undefined) throw new Error('This message cannot be voiced yet')
+    const res = await rpc<{ audio?: string; ttsProvider?: string }>('sessions.voice.generate', params, 120_000)
+    if (!res?.audio) throw new Error('Voice generation failed')
+    msg.audio = mediaUrl(key, baseName(res.audio))
+  }
+
+  /** Thumbs up/down (same signal again clears it). Needs `feedbackEnabled` and `msg.runId`. */
+  async function rate(msg: ChatMessage, signal: 'positive' | 'negative') {
+    if (!msg.runId) throw new Error('This message cannot be rated')
+    const next = msg.feedback === signal ? 'clear' : signal
+    const res = await rpc<{ ok?: boolean; outcome?: string }>('feedback.submit', { sessionKey: activeKey.value, messageId: msg.runId, signal: next })
+    if (!res?.ok) {
+      throw new Error(res?.outcome === 'unknown_message' ? 'This message is too old to rate' : res?.outcome === 'disabled' ? 'Feedback collection is turned off' : 'Could not record feedback')
+    }
+    msg.feedback = next === 'clear' ? null : signal
+  }
+
+  /** Branch the conversation right after `msg`; returns the new session key (not opened). */
+  async function forkFrom(msg: ChatMessage): Promise<string> {
+    const params: Record<string, unknown> = { key: activeKey.value }
+    if (msg.historyIndex !== undefined) params.forkPoint = msg.historyIndex + 1
+    const res = await rpc<{ sessionKey: string }>('sessions.fork', params)
+    return res.sessionKey
+  }
+
+  /** Model for a session (effective id, may include `@reasoning-*`); remembered as the default for new chats. */
+  async function setModel(id: string, key = activeKey.value) {
+    const prev = sessionModels[key]
+    sessionModels[key] = id
+    preferredModel.value = id
+    localStorage.setItem(MODEL_KEY, id)
+    try {
+      await rpc('sessions.patch', { key, model: id })
+    } catch (e) {
+      if (sessionModels[key] === id) {
+        if (prev === undefined) delete sessionModels[key]
+        else sessionModels[key] = prev
+      }
+      throw e
+    }
+  }
+
+  // ── slash commands ─────────────────────────────────────────
+  async function runSlash(name: string, args: string): Promise<void> {
+    const key = activeKey.value
+    const v = viewOf(key)
+    try {
+      switch (name) {
+        case 'clear': return await clear()
+        case 'compact': return await compact()
+        case 'new': await newSession(); return
+        case 'reset': {
+          await rpc('sessions.reset', { key })
+          resetView(key)
+          return
+        }
+        case 'context': {
+          const ctx = await refreshContext()
+          notice(key, '', { title: 'Context', context: ctx })
+          return
+        }
+        case 'fork': {
+          const res = await rpc<{ sessionKey: string; label?: string | null }>('sessions.fork', { key, label: args || undefined })
+          notice(key, `Branched into **${res.label || res.sessionKey}**. Find it in your conversations.`)
+          return
+        }
+        case 'btw': {
+          if (!args) throw new Error('Usage: /btw <question>')
+          const pending = notice(key, 'Thinking…')
+          try {
+            const res = await rpc<{ text?: string } | string>('chat.send_sync', { text: args, _ephemeral: true, _tool_policy: { deny: ['*'] }, _session_key: key }, 300_000)
+            notice(key, (typeof res === 'string' ? res : res?.text) || '(no response)', { title: 'By the way' })
+          } finally {
+            dismiss(pending.id)
+          }
+          return
+        }
+        case 'fast': {
+          const res = await rpc<{ text?: string } | string>('chat.send_sync', { text: `/fast ${args}`.trim(), _session_key: key }, 120_000)
+          notice(key, (typeof res === 'string' ? res : res?.text) || 'Done', { title: 'Fast mode' })
+          return
+        }
+        case 'mode': return await slashMode(key, args)
+        case 'insights': {
+          const days = Number.parseInt(args, 10) || 30
+          const d = await api<{ days: number; completions: number; input_tokens: number; output_tokens: number; total_tokens: number; errors: number; tool_executions: number; by_provider?: Record<string, { input_tokens: number; output_tokens: number; completions: number }> }>(`/api/metrics/insights?days=${days}`)
+          const rows = [`**Last ${d.days} days**`, '', '| | |', '|---|---|', `| Replies | ${d.completions} |`, `| Tokens | ${d.total_tokens} (${d.input_tokens} in / ${d.output_tokens} out) |`, `| Tool runs | ${d.tool_executions} |`, `| Errors | ${d.errors} |`]
+          for (const [prov, s] of Object.entries(d.by_provider ?? {})) rows.push(`| ${prov} | ${s.completions} replies, ${s.input_tokens + s.output_tokens} tokens |`)
+          notice(key, rows.join('\n'), { title: 'Insights' })
+          return
+        }
+        case 'sh': {
+          v.commandMode = !['off', 'exit'].includes(args.toLowerCase())
+          notice(key, v.commandMode ? 'Shell mode on: messages run as commands. Type `/sh off` to leave.' : 'Shell mode off.', { title: 'Shell' })
+          return
+        }
+        case 'rollback':
+          notice(key, 'File checkpoints can be restored with `/rollback` from a channel (Telegram, Discord…) or the CLI.')
+          return
+        default:
+          throw new Error(`Unknown command: /${name}`)
+      }
+    } catch (e) {
+      errorItem(key, { detail: errMsg(e) })
+    }
+  }
+
+  async function slashMode(key: string, args: string) {
+    const res = await rpc<{ modes?: { id: string; name?: string; description?: string }[] }>('modes.list', {})
+    const modes = res?.modes ?? []
+    if (!args) {
+      notice(key, modes.length ? modes.map((m, i) => `${i + 1}. **${m.name || m.id}**${m.description ? ` — ${m.description}` : ''}`).join('\n') : 'No modes are configured.', { title: 'Modes' })
+      return
+    }
+    const a = args.toLowerCase()
+    if (['none', 'off', 'clear', 'default', 'reset'].includes(a)) {
+      await rpc('modes.set_session', { session_key: key, mode_id: null })
+      notice(key, 'Mode cleared.', { title: 'Mode' })
+      return
+    }
+    const n = Number.parseInt(a, 10)
+    const m = String(n) === a ? modes[n - 1] : modes.find((x) => x.id.toLowerCase() === a || x.name?.toLowerCase() === a)
+    if (!m) throw new Error(`Unknown mode: ${args}`)
+    await rpc('modes.set_session', { session_key: key, mode_id: m.id })
+    notice(key, `Mode: **${m.name || m.id}**`, { title: 'Mode' })
+  }
+
+  // ── streaming reducer ──────────────────────────────────────
+  function onChat(p: ChatPayload) {
+    const key = p.sessionKey || activeKey.value
+    const st = statusFor(key)
+    const v = views[key]
+    const runId = p.runId
+    switch (p.state) {
+      case 'thinking':
+        Object.assign(st, { replying: true, thinking: true, thinkingText: '', retry: null })
+        if (runId) st.runId = runId
+        return
+      case 'thinking_text': {
+        st.replying = true
+        if (runId) st.runId = runId
+        const stream = v && streamOf(v, runId)
+        if (stream) stream.reasoning = p.text || ''
+        else Object.assign(st, { thinking: true, thinkingText: p.text || '' })
+        return
+      }
+      case 'thinking_done':
+        return
+      case 'voice_pending':
+        st.voicePending = true
+        return
+      case 'delta': {
+        if (runId) st.runId = runId
+        st.replying = true
+        if (!p.text || !v) return
+        let msg = streamOf(v, runId)
+        if (!msg) {
+          if (!p.text.trim()) return
+          msg = pushMsg(v.messages, { id: localId(), role: 'assistant', text: '', createdAt: Date.now(), runId, streaming: true })
+          if (st.thinkingText) msg.reasoning = st.thinkingText
+        }
+        msg.text += p.text
+        st.thinking = false
+        st.thinkingText = ''
+        st.retry = null
+        return
+      }
+      case 'tool_call_start': {
+        if (runId) st.runId = runId
+        Object.assign(st, { replying: true, thinking: false })
+        if (!v || !p.toolCallId) return
+        const leftover = closeStream(v, runId)
+        if (v.messages.some((m) => m.role === 'tool' && m.tool?.id === p.toolCallId && m.runId === runId)) return
+        const reasoning = st.thinkingText || leftover
+        st.thinkingText = ''
+        const msg = pushMsg(v.messages, makeToolMessage(
+          { id: p.toolCallId, name: p.toolName || 'tool', args: p.arguments, status: 'running', executionMode: p.executionMode, reasoning },
+          key, { runId, streaming: true },
+        ))
+        const endKey = `${key}\n${runId}\n${p.toolCallId}`
+        const end = pendingToolEnds.get(endKey)
+        if (end) {
+          pendingToolEnds.delete(endKey)
+          applyToolEnd(msg, end, key)
+        }
+        return
+      }
+      case 'tool_call_end': {
+        if (runId) st.runId = runId
+        if (!v || !p.toolCallId) return
+        const msg = v.messages.findLast((m) => m.role === 'tool' && m.tool?.id === p.toolCallId && (!runId || m.runId === runId))
+        if (msg) applyToolEnd(msg, p, key)
+        else pendingToolEnds.set(`${key}\n${runId}\n${p.toolCallId}`, p)
+        return
+      }
+      case 'final': return onFinal(key, st, v, p)
+      case 'error': {
+        clearPendingEnds(key)
+        settle(st)
+        if (!v) return
+        closeStream(v, runId)
+        finishRunningTools(v, runId, 'error')
+        errorItem(key, errorInfo(p.error, p.message), runId)
+        return
+      }
+      case 'aborted': return onAborted(key, st, v, p)
+      case 'retrying': {
+        if (runId) st.runId = runId
+        const err = typeof p.error === 'object' ? p.error : undefined
+        const inMs = Number(p.retryAfterMs ?? err?.retryAfterMs ?? 0) || 0
+        Object.assign(st, { replying: true, thinking: true, retry: { at: Date.now(), inMs, rateLimited: err?.type === 'rate_limit_exceeded' } })
+        return
+      }
+      case 'notice':
+        if (v) notice(key, p.message || '', p.title ? { title: p.title } : {})
+        if (String(p.title).toLowerCase() === 'sandbox' && key === activeKey.value) scheduleContext()
+        return
+      case 'auto_compact':
+      case 'compact':
+        return onCompact(key, p)
+      case 'queue_cleared':
+        if (v) v.queue = []
+        return
+      case 'session_cleared':
+        st.runId = null
+        if (v) resetView(key)
+        return
+      case 'channel_user': {
+        if (key !== activeKey.value) st.unread = true
+        if (!v) return
+        const audio = p.channel?.audio_filename
+        v.messages.push({ id: localId(), role: 'user', text: stripChannelPrefix(p.text || ''), createdAt: Date.now(), channel: p.channel, ...(audio ? { audio: mediaUrl(key, audio) } : {}) })
+        return
+      }
+      case 'user_message': return onUserMessage(key, st, v, p)
+      case 'rejected':
+        if (!st.runId) settle(st)
+        if (v) errorItem(key, { title: 'Message not delivered', detail: p.reason || 'The message was rejected' })
+        return
+      default:
+        // 'queued' is handled from the chat.send response; 'iteration' and 'sub_agent_*' are covered by tool cards.
+    }
+  }
+
+  function applyToolEnd(msg: ChatMessage, p: ChatPayload, key: string) {
+    if (!msg.tool) return
+    msg.tool.status = p.rejected ? 'rejected' : p.success ? 'ok' : 'error'
+    msg.tool.result = p.result ?? null
+    msg.tool.error = errorText(p.error)
+    Object.assign(msg, toolAttachments(p.result, key))
+    msg.streaming = false
+  }
+
+  function onFinal(key: string, st: SessionStatus, v: SessionView | undefined, p: ChatPayload) {
+    clearPendingEnds(key)
+    settle(st)
+    if (key !== activeKey.value) st.unread = true
+    else scheduleContext()
+    if (!v) return
+    finishRunningTools(v, p.runId, 'ok')
+    if (p.messageIndex !== undefined && p.messageIndex <= v.lastHistoryIndex) {
+      closeStream(v, p.runId)
+      return
+    }
+    if (p.messageIndex !== undefined) v.lastHistoryIndex = p.messageIndex
+    const text = p.text || ''
+    let msg = streamOf(v, p.runId)
+    if (!(text.trim() || p.reasoning?.trim() || p.audio)) {
+      closeStream(v, p.runId)
+      return
+    }
+    msg ??= pushMsg(v.messages, { id: localId(), role: 'assistant', text: '', createdAt: Date.now(), runId: p.runId })
+    msg.text = text
+    const shownOnTool = p.reasoning && v.messages.some((m) => m.role === 'tool' && m.runId === p.runId && m.reasoning?.trim() === p.reasoning?.trim())
+    if (p.reasoning && !shownOnTool) msg.reasoning = p.reasoning
+    else if (shownOnTool) delete msg.reasoning
+    Object.assign(msg, {
+      streaming: false,
+      runId: p.runId,
+      historyIndex: p.messageIndex,
+      model: p.model,
+      provider: p.provider,
+      replyMedium: p.replyMedium,
+      usage: { input: p.inputTokens ?? 0, output: p.outputTokens ?? 0, cacheRead: p.cacheReadTokens ?? 0, cacheWrite: p.cacheWriteTokens ?? 0, durationMs: p.durationMs ?? 0 },
+    })
+    if (p.audio) msg.audio = mediaUrl(p.sessionKey || key, baseName(p.audio))
+  }
+
+  function onAborted(key: string, st: SessionStatus, v: SessionView | undefined, p: ChatPayload) {
+    clearPendingEnds(key)
+    settle(st)
+    if (!v) return
+    finishRunningTools(v, p.runId, 'error', 'Stopped')
+    const partial = p.partialMessage
+    let msg = streamOf(v, p.runId)
+    if (partial && (partial.content?.trim() || partial.reasoning?.trim())) {
+      msg ??= pushMsg(v.messages, { id: localId(), role: 'assistant', text: '', createdAt: partial.created_at ?? Date.now(), runId: p.runId })
+      msg.text = partial.content || msg.text
+      if (partial.reasoning) msg.reasoning = partial.reasoning
+      Object.assign(msg, { streaming: false, aborted: true, model: partial.model, provider: partial.provider, historyIndex: p.messageIndex })
+      if (p.messageIndex !== undefined && p.messageIndex > v.lastHistoryIndex) v.lastHistoryIndex = p.messageIndex
+    } else if (msg) {
+      msg.aborted = true
+      closeStream(v, p.runId)
+    }
+  }
+
+  function onCompact(key: string, p: ChatPayload) {
+    const v = views[key]
+    if (!v) return
+    const dropStatus = () => {
+      const id = compactingNotice.get(key)
+      compactingNotice.delete(key)
+      if (id) dismiss(id)
+    }
+    if (p.state === 'auto_compact' && p.phase === 'start') {
+      compactingNotice.set(key, notice(key, 'Compacting conversation (it got long)…').id)
+      return
+    }
+    if (p.phase === 'error') {
+      dropStatus()
+      if (p.state === 'auto_compact') errorItem(key, { title: 'Auto-compact failed', detail: errorText(p.error) || 'unknown error' })
+      return
+    }
+    if (p.phase !== 'done') return
+    dropStatus()
+    // Auto-compact broadcasts both `compact done` and `auto_compact done`: render one card.
+    const now = Date.now()
+    if (now - (lastCompactAt.get(key) ?? 0) < COMPACT_DEBOUNCE_MS) return
+    lastCompactAt.set(key, now)
+    const pick = (k: string) => (typeof p[k] === 'number' ? (p[k] as number) : undefined)
+    const info: CompactInfo = {
+      mode: p.mode,
+      messageCount: pick('messageCount'),
+      totalTokens: pick('totalTokens'),
+      estimatedNextInputTokens: pick('estimatedNextInputTokens'),
+      contextWindow: pick('contextWindow'),
+      compactionTotalTokens: pick('compactionTotalTokens'),
+      settingsHint: typeof p.settingsHint === 'string' ? p.settingsHint : undefined,
+    }
+    notice(key, '', { title: 'Conversation compacted', compact: info })
+    if (key === activeKey.value) scheduleContext()
+  }
+
+  function onUserMessage(key: string, st: SessionStatus, v: SessionView | undefined, p: ChatPayload) {
+    if (!v) {
+      if (key !== activeKey.value) st.unread = true
+      return
+    }
+    const seq = p.seq
+    if (seq !== undefined && seq !== null) {
+      // A queued message (or, in "collect" mode, all queued up to it) is now being answered.
+      const qi = v.queue.findIndex((m) => m.seq === seq)
+      if (qi >= 0) {
+        const started = v.queue.splice(0, qi + 1)
+        for (const m of started) Object.assign(m, { queued: false, pending: false })
+        started[started.length - 1]!.runId = p.runId
+        v.messages.push(...started)
+        return
+      }
+      const mine = v.messages.findLast((m) => m.role === 'user' && m.seq === seq && !m.runId && !m.failed)
+      if (mine) {
+        Object.assign(mine, { pending: false, runId: p.runId })
+        return
+      }
+    }
+    if (p.runId && v.messages.some((m) => m.role === 'user' && m.runId === p.runId)) return
+    v.messages.push({ id: localId(), role: 'user', text: p.text || '', createdAt: Date.now(), seq, runId: p.runId })
+    if (seq !== undefined && seq > v.lastSeq) v.lastSeq = seq
+    if (key !== activeKey.value) st.unread = true
+  }
+
+  // ── non-chat events ────────────────────────────────────────
+  function addApproval(requestId: string, command: string, sessionKey: string | null) {
+    if (approvals.value.some((a) => a.requestId === requestId)) return
+    const now = Date.now()
+    approvals.value = [...approvals.value, { requestId, command, sessionKey, receivedAt: now, expiresAt: now + APPROVAL_TIMEOUT_MS }]
+    setTimeout(() => { approvals.value = approvals.value.filter((a) => a.requestId !== requestId) }, APPROVAL_TIMEOUT_MS)
+  }
+
+  async function syncApprovals() {
+    const res = await rpc<{ requests?: { id: string; command: string; sessionKey?: string | null }[] }>('exec.approval.request', {}).catch(() => null)
+    for (const r of res?.requests ?? []) addApproval(r.id, r.command, r.sessionKey ?? null)
+  }
+
+  function answerLocation(p: { requestId?: string; precision?: string }) {
+    const requestId = p.requestId
+    if (!requestId) return
+    const reply = (body: Record<string, unknown>) => { rpc('location.result', { requestId, ...body }).catch(() => {}) }
+    if (!navigator.geolocation) return reply({ error: { code: 0, message: 'Geolocation not supported' } })
+    const coarse = p.precision === 'coarse'
+    navigator.geolocation.getCurrentPosition(
+      (pos) => reply({ location: { latitude: pos.coords.latitude, longitude: pos.coords.longitude, accuracy: pos.coords.accuracy } }),
+      (err) => reply({ error: { code: err.code, message: err.message } }),
+      coarse ? { enableHighAccuracy: false, timeout: 10_000, maximumAge: 1_800_000 } : { enableHighAccuracy: true, timeout: 15_000, maximumAge: 60_000 },
+    )
+  }
+
+  on<ChatPayload>('chat', onChat)
+  on<{ requestId: string; command: string; sessionKey?: string | null }>('exec.approval.requested', (p) => addApproval(p.requestId, p.command, p.sessionKey ?? null))
+  on<{ requestId?: string }>('exec.approval.resolved', (p) => { approvals.value = approvals.value.filter((a) => a.requestId !== p.requestId) })
+  on<{ message?: string }>('error', (p) => { if (views[activeKey.value]) errorItem(activeKey.value, { detail: p.message || 'Unknown error' }) })
+  on<{ requestId?: string; precision?: string }>('location.request', answerLocation)
+
+  let connectedBefore = false
+  onReady(() => {
+    rpc<{ enabled?: boolean; instrumentation_active?: boolean }>('feedback.status', {})
+      .then((s) => { feedbackEnabled.value = !!(s?.enabled && s.instrumentation_active) })
+      .catch(() => {})
+    syncApprovals()
+    if (!connectedBefore) {
+      connectedBefore = true
+      return
+    }
+    // Reconnected: anything may have happened while offline. Re-sync the open conversation, reload others lazily.
+    for (const k of Object.keys(views)) if (k !== activeKey.value) stale.add(k)
+    for (const [k, s] of Object.entries(statuses)) if (k !== activeKey.value) settle(s)
+    if (views[activeKey.value]) {
+      stale.add(activeKey.value)
+      open(activeKey.value)
+    }
+  })
+
+  return {
+    activeKey, views, statuses, approvals, activeApprovals, context, contextUsage, feedbackEnabled,
+    view, messages, queue, status, replying, anyReplying, model,
+    statusOf, open, newSession, loadOlder, reload, send, sendVoice, abort, cancelQueued, clear, compact, retry,
+    continueRun, resolveApproval, voiceIt, rate, forkFrom, setModel, runSlash, refreshContext, rawPrompt,
+    fullContext, refreshPromptMemory, dismiss,
+  }
+})

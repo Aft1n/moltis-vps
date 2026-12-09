@@ -1,0 +1,667 @@
+<script setup lang="ts">
+import { useAgents, csvList, type AgentPersona, type AgentPreset, type ModePreset, type PresetInput } from '~/api/agents'
+import { useSessions } from '~/api/sessions'
+import { errMsg } from '~/api/shared'
+
+const toast = useToast()
+const { confirm } = useConfirm()
+const chat = useChatStore()
+const sessionApi = useSessions()
+const {
+  agents, presets, modes, defaultId, loading, error, refresh,
+  create, update, remove, setDefault, identity, saveSoul, setSession,
+  duplicate, preset, createPreset, updatePreset, savePresetToml, removePreset, revertPreset, createFromPreset,
+} = useAgents()
+
+const tab = ref<'all' | 'rare' | 'modes'>('all')
+
+interface AgentDraft {
+  id: string
+  isNew: boolean
+  name: string
+  emoji: string
+  theme: string
+  soul: string
+  model: string
+  toolsAllow: string
+  toolsDeny: string
+  delegateOnly: boolean
+  mcpMode: 'all' | 'allow' | 'deny'
+  mcpServers: string
+  sandboxMode: string
+  skillsAllow: string
+  skillsDeny: string
+  toml: string
+  advanced: boolean
+  tomlDirty: boolean
+}
+
+interface PresetDraft {
+  id: string
+  name: string
+  emoji: string
+  theme: string
+  model: string
+  systemPrompt: string
+  toolsAllow: string
+  toolsDeny: string
+  delegateOnly: boolean
+  toml: string
+  advanced: boolean
+  tomlDirty: boolean
+  isNew: boolean
+  provenance?: string
+}
+
+function blankAgent(overrides: Partial<AgentDraft> = {}): AgentDraft {
+  return {
+    id: '', isNew: true, name: '', emoji: '', theme: '', soul: '',
+    model: '', toolsAllow: '', toolsDeny: '', delegateOnly: false,
+    mcpMode: 'all', mcpServers: '', sandboxMode: '', skillsAllow: '', skillsDeny: '',
+    toml: '', advanced: false, tomlDirty: false,
+    ...overrides,
+  }
+}
+
+const editing = ref<AgentDraft | null>(null)
+const detailLoading = ref(false)
+const saving = ref(false)
+const formError = ref('')
+const agentOpen = computed({ get: () => !!editing.value, set: (v) => { if (!v) editing.value = null } })
+
+const presetEditing = ref<PresetDraft | null>(null)
+const presetLoading = ref(false)
+const presetSaving = ref(false)
+const presetError = ref('')
+const presetOpen = computed({ get: () => !!presetEditing.value, set: (v) => { if (!v) presetEditing.value = null } })
+
+const viewingPreset = ref<AgentPreset | null>(null)
+const viewPresetOpen = computed({ get: () => !!viewingPreset.value, set: (v) => { if (!v) viewingPreset.value = null } })
+const viewingMode = ref<ModePreset | null>(null)
+const modeOpen = computed({ get: () => !!viewingMode.value, set: (v) => { if (!v) viewingMode.value = null } })
+
+const sessionAgent = ref<AgentPersona | null>(null)
+const sessionsOpen = computed({ get: () => !!sessionAgent.value, set: (v) => { if (!v) sessionAgent.value = null } })
+const busyAgent = ref<string | null>(null)
+
+const sessionCounts = computed(() => {
+  const counts = new Map<string, number>()
+  for (const s of sessionApi.sessions.value) {
+    const id = s.agentId ?? s.agent_id
+    if (id) counts.set(id, (counts.get(id) ?? 0) + 1)
+  }
+  return counts
+})
+const agentSessions = computed(() => {
+  const id = sessionAgent.value?.id
+  return id ? sessionApi.sessions.value.filter((s) => (s.agentId ?? s.agent_id) === id) : []
+})
+
+const truncatedContext = (a: AgentPersona) =>
+  (a.workspace_prompt_files ?? []).filter((f) => f.truncated).length
+
+// ── Agent create / edit ─────────────────────────────────────
+
+function openNew() {
+  const draft = blankAgent()
+  editing.value = draft
+  formError.value = ''
+  detailLoading.value = true
+  identity('main')
+    .then((i) => { if (editing.value === draft) draft.soul = i.soul ?? '' })
+    .catch(() => { /* a fresh agent can start without a soul */ })
+    .finally(() => { detailLoading.value = false })
+}
+
+async function openEdit(a: AgentPersona) {
+  const draft = blankAgent({
+    id: a.id, isNew: false, name: a.name, emoji: a.emoji ?? '', theme: a.theme ?? '',
+  })
+  editing.value = draft
+  formError.value = ''
+  detailLoading.value = true
+  try {
+    const [ident, detail] = await Promise.all([identity(a.id), preset(a.id)])
+    if (editing.value !== draft) return
+    draft.soul = ident.soul ?? ''
+    const fields = detail.fields
+    draft.toml = detail.toml
+    draft.model = fields?.model ?? ''
+    draft.mcpMode = (fields?.mcp?.mode as AgentDraft['mcpMode']) ?? 'all'
+    draft.mcpServers = (fields?.mcp?.servers ?? []).join(', ')
+    draft.sandboxMode = fields?.sandbox?.mode ?? ''
+    draft.skillsAllow = (fields?.skills?.allow ?? []).join(', ')
+    draft.skillsDeny = (fields?.skills?.deny ?? []).join(', ')
+  } catch (e) {
+    toast.error("Couldn't load that crew member", errMsg(e))
+  } finally {
+    detailLoading.value = false
+  }
+}
+
+function capabilitiesConfigured(d: AgentDraft) {
+  return !!(
+    d.model.trim() || d.toolsAllow.trim() || d.toolsDeny.trim() || d.delegateOnly
+    || d.mcpMode !== 'all' || d.mcpServers.trim() || d.sandboxMode
+    || d.skillsAllow.trim() || d.skillsDeny.trim()
+  )
+}
+
+async function saveAgent() {
+  const d = editing.value
+  if (!d) return
+  const id = d.id.trim()
+  const name = d.name.trim()
+  if (!name) { formError.value = 'Give them a name.'; return }
+  if (!id) { formError.value = 'Choose an id (lowercase letters, numbers, dashes).'; return }
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(id)) { formError.value = 'The id can only use lowercase letters, numbers and dashes.'; return }
+  saving.value = true
+  formError.value = ''
+  try {
+    if (d.isNew) await create({ id, name, emoji: d.emoji.trim() || null, theme: d.theme.trim() || null })
+    else await update({ id, name, emoji: d.emoji.trim() || null, theme: d.theme.trim() || null })
+
+    const tomlDirty = d.advanced && d.tomlDirty
+    if (tomlDirty) {
+      await savePresetToml(id, d.toml)
+    } else if (capabilitiesConfigured(d)) {
+      const fields: PresetInput = {
+        id,
+        model: d.model.trim() || null,
+        tools_allow: csvList(d.toolsAllow),
+        tools_deny: csvList(d.toolsDeny),
+        delegate_only: d.delegateOnly,
+        mcp_mode: d.mcpMode,
+        mcp_servers: csvList(d.mcpServers),
+        sandbox_mode: d.sandboxMode || null,
+        skills_deny: csvList(d.skillsDeny),
+      }
+      const allow = csvList(d.skillsAllow)
+      if (allow.length) fields.skills_allow = allow
+      await updatePreset(fields)
+    }
+    await saveSoul(id, d.soul)
+    toast.success(d.isNew ? 'Crew member added' : 'Saved')
+    editing.value = null
+  } catch (e) {
+    toast.error("Couldn't save", errMsg(e))
+  } finally {
+    saving.value = false
+  }
+}
+
+async function makeDefault(a: AgentPersona) {
+  try {
+    await setDefault(a.id)
+    toast.success(`${a.name} is the default`)
+  } catch (e) {
+    toast.error("Couldn't set the default", errMsg(e))
+  }
+}
+
+async function copyAgent(a: AgentPersona) {
+  busyAgent.value = a.id
+  try {
+    const id = await duplicate(a)
+    toast.success('Duplicated', `${a.name} → ${id}`)
+  } catch (e) {
+    toast.error("Couldn't duplicate", errMsg(e))
+  } finally {
+    busyAgent.value = null
+  }
+}
+
+async function deleteAgent(a: AgentPersona) {
+  if (!await confirm({
+    title: `Delete ${a.name}?`,
+    text: 'Chats using this agent move to the default agent. Their workspace files are kept.',
+    confirmLabel: 'Delete',
+    danger: true,
+  })) return
+  try {
+    await remove(a.id)
+    toast.success('Deleted')
+  } catch (e) {
+    toast.error("Couldn't delete", errMsg(e))
+  }
+}
+
+async function startChat(a: AgentPersona) {
+  busyAgent.value = a.id
+  try {
+    const key = await chat.newSession()
+    await setSession(key, a.id)
+    await navigateTo(`/c/${encodeURIComponent(key)}`)
+  } catch (e) {
+    toast.error("Couldn't start that chat", errMsg(e))
+  } finally {
+    busyAgent.value = null
+  }
+}
+
+async function useInCurrent(a: AgentPersona) {
+  if (!chat.activeKey) {
+    toast.info('No chat open', 'Start a chat first, then switch its agent here.')
+    return
+  }
+  try {
+    await setSession(chat.activeKey, a.id)
+    toast.success(`${a.name} is answering here`)
+    sessionAgent.value = null
+  } catch (e) {
+    toast.error("Couldn't switch agent", errMsg(e))
+  }
+}
+
+// ── Sub-agent presets ──────────────────────────────────────
+
+function blankPreset(overrides: Partial<PresetDraft> = {}): PresetDraft {
+  return {
+    id: '', name: '', emoji: '', theme: '', model: '', systemPrompt: '',
+    toolsAllow: '', toolsDeny: '', delegateOnly: false,
+    toml: '', advanced: false, tomlDirty: false, isNew: true,
+    ...overrides,
+  }
+}
+
+const presetCanEdit = (p: AgentPreset) => p.provenance === 'built_in' || (!!p.deletable && !p.toml_backed)
+
+async function openPresetNew() {
+  const draft = blankPreset()
+  presetEditing.value = draft
+  presetError.value = ''
+}
+
+async function openPresetEdit(p: AgentPreset) {
+  presetEditing.value = blankPreset({
+    id: p.id, name: p.name || p.id, emoji: p.emoji ?? '', theme: p.theme ?? '',
+    model: p.model ?? '', systemPrompt: p.system_prompt_suffix ?? '',
+    toolsAllow: (p.tools_allow ?? []).join(', '), toolsDeny: (p.tools_deny ?? []).join(', '),
+    delegateOnly: !!p.delegate_only, isNew: false, provenance: p.provenance,
+  })
+  presetError.value = ''
+  presetLoading.value = true
+  try {
+    const detail = await preset(p.id)
+    if (presetEditing.value?.id === p.id) presetEditing.value.toml = detail.toml
+  } catch { /* structured fields still work */ } finally {
+    presetLoading.value = false
+  }
+}
+
+function presetInput(d: PresetDraft): PresetInput {
+  return {
+    id: d.id.trim(),
+    name: d.name.trim(),
+    emoji: d.emoji.trim() || null,
+    theme: d.theme.trim() || null,
+    model: d.model.trim() || null,
+    system_prompt_suffix: d.systemPrompt.trim() || null,
+    tools_allow: csvList(d.toolsAllow),
+    tools_deny: csvList(d.toolsDeny),
+    delegate_only: d.delegateOnly,
+  }
+}
+
+async function savePreset() {
+  const d = presetEditing.value
+  if (!d) return
+  const id = d.id.trim()
+  if (!id || !/^[a-z0-9][a-z0-9-]*$/.test(id)) { presetError.value = 'Use lowercase letters, numbers and dashes for the id.'; return }
+  if (!d.name.trim()) { presetError.value = 'Give the sub-agent a name.'; return }
+  presetSaving.value = true
+  presetError.value = ''
+  try {
+    if (d.advanced && d.tomlDirty) {
+      if (!d.toml.trim()) {
+        if (!d.isNew) await savePresetToml(id, '')
+      } else {
+        const payload: PresetInput = { id, toml: d.toml }
+        d.isNew ? await createPreset(payload) : await updatePreset(payload)
+      }
+    } else {
+      const payload = presetInput(d)
+      d.isNew ? await createPreset(payload) : await updatePreset(payload)
+    }
+    toast.success(d.isNew ? 'Sub-agent created' : 'Saved')
+    presetEditing.value = null
+  } catch (e) {
+    toast.error("Couldn't save", errMsg(e))
+  } finally {
+    presetSaving.value = false
+  }
+}
+
+async function addPresetToChat(p: AgentPreset) {
+  busyAgent.value = p.id
+  try {
+    await createFromPreset(p)
+    toast.success('Added to your crew', `${p.name} now has their own chats.`)
+  } catch (e) {
+    toast.error("Couldn't add to chat", errMsg(e))
+  } finally {
+    busyAgent.value = null
+  }
+}
+
+async function deletePreset(p: AgentPreset) {
+  if (!await confirm({ title: `Delete ${p.name}?`, text: 'The sub-agent preset file is removed. Chat agents are not affected.', confirmLabel: 'Delete', danger: true })) return
+  try {
+    await removePreset(p.id)
+    toast.success('Deleted')
+  } catch (e) {
+    toast.error("Couldn't delete", errMsg(e))
+  }
+}
+
+async function revertPresetToBuiltin(p: AgentPreset) {
+  if (!await confirm({ title: 'Revert this preset?', text: 'Your local override is removed and the built-in version comes back.', confirmLabel: 'Revert' })) return
+  try {
+    // Markdown overrides are deleted; TOML-only overrides are cleared with an empty body.
+    if (p.deletable) await removePreset(p.id)
+    else await revertPreset(p.id)
+    toast.success('Reverted to built-in')
+  } catch (e) {
+    toast.error("Couldn't revert", errMsg(e))
+  }
+}
+</script>
+
+<template>
+  <UiPage title="Crew" subtitle="Different personalities for different jobs — each with their own voice, memory and tools." icon="lucide:users-round">
+    <template #actions>
+      <UiIconButton icon="lucide:refresh-cw" label="Refresh" :loading="loading" @click="refresh()" />
+      <UiButton v-if="tab === 'all'" variant="solid" icon="lucide:plus" @click="openNew">New crew member</UiButton>
+      <UiButton v-else-if="tab === 'rare'" variant="solid" icon="lucide:plus" @click="openPresetNew">New sub-agent</UiButton>
+    </template>
+    <template #tabs>
+      <UiTabs
+        v-model="tab"
+        :tabs="[
+          { value: 'all', label: 'All', icon: 'lucide:users-round', count: agents.length },
+          { value: 'rare', label: 'Rarely used', icon: 'lucide:user-cog', count: presets.length },
+          { value: 'modes', label: 'Modes', icon: 'lucide:layers', count: modes.length },
+        ]"
+      />
+    </template>
+
+    <div v-if="loading && !agents.length" class="flex flex-col gap-3">
+      <UiSkeleton v-for="i in 4" :key="i" class="h-20" />
+    </div>
+    <UiEmpty v-else-if="error" icon="lucide:cloud-off" title="Couldn't load your crew" :text="error">
+      <template #action><UiButton icon="lucide:rotate-ccw" @click="refresh()">Try again</UiButton></template>
+    </UiEmpty>
+
+    <template v-else>
+      <UiSection
+        v-if="tab === 'all'"
+        title="Chat agents"
+        description="Persistent identities with their own memory, system prompt and capability boundaries."
+      >
+        <template #actions>
+          <UiBadge tone="info">{{ defaultId }} is default</UiBadge>
+        </template>
+        <UiEmpty v-if="!agents.length" icon="lucide:users-round" title="No crew yet" text="Add a personality to give your assistant a different voice or job.">
+          <template #action><UiButton variant="solid" icon="lucide:plus" @click="openNew">Create one</UiButton></template>
+        </UiEmpty>
+        <div v-else class="grid gap-3 sm:grid-cols-2">
+          <UiCard
+            v-for="(a, i) in agents"
+            :key="a.id"
+            interactive
+            :padded="false"
+            class="animate-fade-up"
+            :style="{ animationDelay: `${i * 45}ms` }"
+            @click="openEdit(a)"
+          >
+            <div class="flex items-center gap-3.5 p-4">
+              <UiAvatar :emoji="a.emoji ?? undefined" :name="a.name" :size="46" :ring="a.id === defaultId" />
+              <div class="min-w-0 flex-1">
+                <div class="flex flex-wrap items-center gap-2">
+                  <h3 class="truncate text-[17px] font-semibold text-fg">{{ a.name }}</h3>
+                  <UiBadge v-if="a.id === defaultId || a.is_default" tone="accent">Default</UiBadge>
+                </div>
+                <p class="mt-0.5 truncate text-[13px] text-muted">
+                  {{ a.theme || a.description || 'A friendly personality' }}
+                </p>
+                <p class="mt-1 flex items-center gap-1.5 text-xs text-faint">
+                  <Icon name="lucide:messages-square" class="size-3.5" aria-hidden="true" />
+                  {{ sessionCounts.get(a.id) || 0 }} chat{{ (sessionCounts.get(a.id) || 0) === 1 ? '' : 's' }}
+                  <span v-if="truncatedContext(a)" class="text-warning">· {{ truncatedContext(a) }} context file{{ truncatedContext(a) === 1 ? '' : 's' }} truncated</span>
+                </p>
+              </div>
+              <div class="flex shrink-0 items-center gap-1">
+                <UiButton size="sm" variant="soft" icon="lucide:message-circle" :loading="busyAgent === a.id" @click.stop="startChat(a)">Chat</UiButton>
+                <UiMenu
+                  :items="[
+                    { label: 'Edit', icon: 'lucide:pencil', onSelect: () => openEdit(a) },
+                    { label: 'Duplicate', icon: 'lucide:copy', onSelect: () => copyAgent(a) },
+                    { label: 'Chats', icon: 'lucide:messages-square', onSelect: () => (sessionAgent = a) },
+                    ...(a.id === defaultId ? [] : [{ label: 'Make default', icon: 'lucide:star', onSelect: () => makeDefault(a) }]),
+                    ...(a.id === 'main' ? [] : [{ label: 'Delete', icon: 'lucide:trash-2', danger: true, onSelect: () => deleteAgent(a) }]),
+                  ]"
+                />
+              </div>
+            </div>
+          </UiCard>
+        </div>
+      </UiSection>
+
+      <UiSection
+        v-else-if="tab === 'rare'"
+        title="Sub-agents"
+        description="Focused roles that delegated work can borrow. Promote one to a full chat agent when you want it around."
+      >
+        <UiEmpty v-if="!presets.length" icon="lucide:user-cog" title="No sub-agents yet" text="Sub-agents are specialists your assistant can hand work to.">
+          <template #action><UiButton variant="solid" icon="lucide:plus" @click="openPresetNew">Create one</UiButton></template>
+        </UiEmpty>
+        <UiCard v-else :padded="false" class="divide-y divide-line">
+          <div v-for="(p, i) in presets" :key="p.id" class="flex items-center gap-3.5 p-4 animate-fade-up" :style="{ animationDelay: `${i * 40}ms` }">
+            <UiAvatar :emoji="p.emoji ?? undefined" :name="p.name" :size="42" />
+            <div class="min-w-0 flex-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <h3 class="truncate text-[15px] font-semibold text-fg">{{ p.name }}</h3>
+                <UiBadge v-if="p.provenance === 'built_in'" tone="neutral">Built-in</UiBadge>
+                <UiBadge v-else-if="p.provenance === 'user_override'" tone="warning">Overridden</UiBadge>
+                <UiBadge v-else tone="accent">Custom</UiBadge>
+                <span v-if="p.model" class="truncate font-mono text-[11px] text-faint">{{ p.model }}</span>
+              </div>
+              <p class="mt-0.5 truncate text-[13px] text-muted">{{ p.theme || p.system_prompt_suffix || 'Delegated specialist' }}</p>
+            </div>
+            <UiMenu
+              :items="[
+                ...(presetCanEdit(p) ? [{ label: p.provenance === 'built_in' ? 'Override' : 'Edit', icon: 'lucide:pencil', onSelect: () => openPresetEdit(p) }] : []),
+                { label: 'Add to chat', icon: 'lucide:user-plus', onSelect: () => addPresetToChat(p) },
+                { label: 'View config', icon: 'lucide:code', onSelect: () => (viewingPreset = p) },
+                ...(p.deletable ? [{ label: 'Delete', icon: 'lucide:trash-2', danger: true, onSelect: () => deletePreset(p) }] : []),
+                ...(p.provenance === 'user_override' ? [{ label: 'Revert to built-in', icon: 'lucide:undo-2', onSelect: () => revertPresetToBuiltin(p) }] : []),
+              ]"
+            />
+          </div>
+        </UiCard>
+      </UiSection>
+
+      <UiSection
+        v-else
+        title="Modes"
+        description="Temporary prompt overlays for a single chat. Switch with /mode inside a conversation."
+      >
+        <UiEmpty v-if="!modes.length" icon="lucide:layers" title="No modes configured" text="Modes are defined in [modes] in moltis.toml." />
+        <UiCard v-else :padded="false" class="divide-y divide-line">
+          <UiListItem
+            v-for="m in modes"
+            :key="m.id"
+            :title="m.name"
+            :subtitle="m.description || m.id"
+            icon="lucide:layers"
+            interactive
+            @click="viewingMode = m"
+          >
+            <template #trailing><UiBadge tone="neutral">{{ m.id }}</UiBadge></template>
+          </UiListItem>
+        </UiCard>
+      </UiSection>
+    </template>
+
+    <!-- Agent create / edit -->
+    <UiSheet v-model:open="agentOpen" :title="editing && !editing.isNew ? `Edit ${editing.name}` : 'New crew member'" description="A personality with its own chats, memory and tools.">
+      <form v-if="editing" id="agent-form" class="flex flex-col gap-5" @submit.prevent="saveAgent">
+        <UiSection title="Identity">
+          <div class="grid gap-4 sm:grid-cols-[1fr_5.5rem]">
+            <UiField label="Name" required>
+              <UiInput v-model="editing.name" placeholder="e.g. Scout" autofocus />
+            </UiField>
+            <UiField label="Emoji" hint="One character">
+              <UiInput v-model="editing.emoji" placeholder="🦊" maxlength="4" />
+            </UiField>
+          </div>
+          <UiField label="Id" hint="Lowercase letters, numbers and dashes. Can't change later.">
+            <UiInput v-model="editing.id" :disabled="!editing.isNew" placeholder="scout" class="font-mono" />
+          </UiField>
+          <UiField label="Vibe" hint="A few words their prompt picks up on">
+            <UiInput v-model="editing.theme" placeholder="curious, methodical, dry humour" />
+          </UiField>
+        </UiSection>
+
+        <UiSection title="Personality" description="Their soul: how they think, speak and what they care about.">
+          <div v-if="detailLoading" class="flex flex-col gap-2"><UiSkeleton class="h-4 w-32" /><UiSkeleton class="h-32" /></div>
+          <UiField v-else label="Soul">
+            <UiTextarea v-model="editing.soul" :rows="7" autoresize placeholder="You are Scout — you dig until the answer is solid…" />
+          </UiField>
+        </UiSection>
+
+        <UiSection title="Model & tools" description="Leave empty to inherit the chat's model and normal tool access.">
+          <UiField label="Model override" hint="Optional, e.g. anthropic/claude-haiku… or haiku">
+            <UiInput v-model="editing.model" placeholder="inherit the chat model" class="font-mono" />
+          </UiField>
+          <div class="grid gap-4 sm:grid-cols-2">
+            <UiField label="Allowed tools" hint="Comma-separated. Empty = all tools.">
+              <UiInput v-model="editing.toolsAllow" placeholder="Read, Grep, web_search" class="font-mono" />
+            </UiField>
+            <UiField label="Denied tools" hint="Comma-separated, applied after allow.">
+              <UiInput v-model="editing.toolsDeny" placeholder="exec, Write" class="font-mono" />
+            </UiField>
+          </div>
+          <UiSwitch v-model="editing.delegateOnly" label="Delegate only" description="Restrict to delegation and session tools." />
+          <div class="grid gap-4 sm:grid-cols-2">
+            <UiField label="MCP servers">
+              <UiSelect v-model="editing.mcpMode" :options="[{ value: 'all', label: 'All servers' }, { value: 'allow', label: 'Only these' }, { value: 'deny', label: 'Except these' }]" />
+            </UiField>
+            <UiField v-if="editing.mcpMode !== 'all'" label="Server names" hint="Comma-separated">
+              <UiInput v-model="editing.mcpServers" placeholder="github, memory" class="font-mono" />
+            </UiField>
+          </div>
+          <div class="grid gap-4 sm:grid-cols-2">
+            <UiField label="Sandbox">
+              <UiSelect v-model="editing.sandboxMode" :options="[{ value: '', label: 'Use global setting' }, { value: 'off', label: 'Never sandbox' }, { value: 'all', label: 'Always sandbox' }, { value: 'non-main', label: 'Sandbox non-main' }]" />
+            </UiField>
+            <UiField label="Allowed skills" hint="Comma-separated. Empty = all skills.">
+              <UiInput v-model="editing.skillsAllow" placeholder="web_search, research" class="font-mono" />
+            </UiField>
+          </div>
+          <UiField label="Denied skills" hint="Comma-separated categories or names">
+            <UiInput v-model="editing.skillsDeny" placeholder="gaming, social-media" class="font-mono" />
+          </UiField>
+        </UiSection>
+
+        <UiSection title="Advanced">
+          <UiButton variant="ghost" size="sm" :icon-right="editing.advanced ? 'lucide:chevron-up' : 'lucide:chevron-down'" @click="editing.advanced = !editing.advanced">
+            {{ editing.advanced ? 'Hide raw TOML' : 'Edit raw TOML' }}
+          </UiButton>
+          <UiField v-if="editing.advanced" label="Preset TOML" hint="Only touch this if you know the preset format.">
+            <UiTextarea v-model="editing.toml" :rows="8" mono @input="editing.tomlDirty = true" />
+          </UiField>
+        </UiSection>
+
+        <p v-if="formError" class="text-[13px] text-danger" role="alert">{{ formError }}</p>
+      </form>
+      <template #footer>
+        <UiButton variant="ghost" @click="editing = null">Cancel</UiButton>
+        <UiButton variant="solid" type="submit" form="agent-form" :loading="saving">Save</UiButton>
+      </template>
+    </UiSheet>
+
+    <!-- Sub-agent preset create / edit -->
+    <UiSheet v-model:open="presetOpen" :title="presetEditing?.isNew ? 'New sub-agent' : `Edit ${presetEditing?.name}`" description="A focused role for delegated work.">
+      <form v-if="presetEditing" id="preset-form" class="flex flex-col gap-4" @submit.prevent="savePreset">
+        <div class="grid gap-4 sm:grid-cols-[1fr_5.5rem]">
+          <UiField label="Name" required>
+            <UiInput v-model="presetEditing.name" placeholder="Research Specialist" autofocus />
+          </UiField>
+          <UiField label="Emoji">
+            <UiInput v-model="presetEditing.emoji" placeholder="🔍" maxlength="4" />
+          </UiField>
+        </div>
+        <UiField label="Id" hint="Lowercase letters, numbers and dashes. Can't change later.">
+          <UiInput v-model="presetEditing.id" :disabled="!presetEditing.isNew" placeholder="researcher" class="font-mono" />
+        </UiField>
+        <UiField label="Vibe">
+          <UiInput v-model="presetEditing.theme" placeholder="focused, skeptical, concise" />
+        </UiField>
+        <UiField label="Model override" hint="Optional">
+          <UiInput v-model="presetEditing.model" placeholder="haiku" class="font-mono" />
+        </UiField>
+        <UiField label="System prompt">
+          <UiTextarea v-model="presetEditing.systemPrompt" :rows="5" autoresize placeholder="Give this sub-agent a focused role and constraints…" />
+        </UiField>
+        <div class="grid gap-4 sm:grid-cols-2">
+          <UiField label="Allowed tools" hint="Comma-separated. Empty = all.">
+            <UiInput v-model="presetEditing.toolsAllow" placeholder="Read, Glob, Grep" class="font-mono" />
+          </UiField>
+          <UiField label="Denied tools">
+            <UiInput v-model="presetEditing.toolsDeny" placeholder="exec, Write" class="font-mono" />
+          </UiField>
+        </div>
+        <UiSwitch v-model="presetEditing.delegateOnly" label="Delegate-only coordinator" description="Only delegation, session and task-list tools." />
+        <UiSection title="Advanced">
+          <UiButton variant="ghost" size="sm" :icon-right="presetEditing.advanced ? 'lucide:chevron-up' : 'lucide:chevron-down'" @click="presetEditing.advanced = !presetEditing.advanced">
+            {{ presetEditing.advanced ? 'Hide raw TOML' : 'Edit raw TOML' }}
+          </UiButton>
+          <UiField v-if="presetEditing.advanced" label="Preset TOML" :hint="presetLoading ? 'Loading…' : 'Overrides the structured fields above.'">
+            <UiTextarea v-model="presetEditing.toml" :rows="8" mono @input="presetEditing.tomlDirty = true" />
+          </UiField>
+        </UiSection>
+        <p v-if="presetError" class="text-[13px] text-danger" role="alert">{{ presetError }}</p>
+      </form>
+      <template #footer>
+        <UiButton variant="ghost" @click="presetEditing = null">Cancel</UiButton>
+        <UiButton variant="solid" type="submit" form="preset-form" :loading="presetSaving">Save</UiButton>
+      </template>
+    </UiSheet>
+
+    <!-- Agent chats -->
+    <UiSheet v-model:open="sessionsOpen" :title="sessionAgent ? `${sessionAgent.name}'s chats` : 'Chats'" description="Conversations answered by this agent.">
+      <div v-if="sessionAgent" class="flex flex-col gap-4">
+        <div class="flex flex-wrap gap-2">
+          <UiButton variant="solid" icon="lucide:message-circle-plus" :loading="busyAgent === sessionAgent.id" @click="startChat(sessionAgent)">New chat</UiButton>
+          <UiButton icon="lucide:user-check" @click="useInCurrent(sessionAgent)">Use in this chat</UiButton>
+        </div>
+        <UiEmpty v-if="!agentSessions.length" icon="lucide:messages-square" title="No chats yet" text="Start one and it will appear here." />
+        <UiCard v-else :padded="false" class="divide-y divide-line">
+          <UiListItem
+            v-for="s in agentSessions"
+            :key="s.key"
+            :title="s.title"
+            :subtitle="s.preview || s.key"
+            icon="lucide:message-circle"
+            :to="`/c/${encodeURIComponent(s.key)}`"
+          >
+            <template #trailing><UiBadge :tone="s.replying ? 'success' : 'neutral'" :dot="s.replying">{{ s.replying ? 'Replying' : 'Idle' }}</UiBadge></template>
+          </UiListItem>
+        </UiCard>
+      </div>
+    </UiSheet>
+
+    <!-- Preset config viewer -->
+    <UiDialog v-model:open="viewPresetOpen" :title="viewingPreset?.name" description="Raw sub-agent preset." width="42rem">
+      <UiCode v-if="viewingPreset" :code="viewingPreset.toml || '(no raw config)'" lang="toml" wrap max-height="24rem" />
+      <template #footer><UiButton @click="viewingPreset = null">Close</UiButton></template>
+    </UiDialog>
+
+    <!-- Mode prompt viewer -->
+    <UiDialog v-model:open="modeOpen" :title="viewingMode?.name" :description="viewingMode?.description" width="40rem">
+      <UiCode v-if="viewingMode" :code="viewingMode.prompt || '(empty prompt)'" lang="text" wrap max-height="24rem" />
+      <template #footer><UiButton @click="viewingMode = null">Close</UiButton></template>
+    </UiDialog>
+  </UiPage>
+</template>

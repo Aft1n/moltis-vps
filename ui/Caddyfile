@@ -1,0 +1,64 @@
+{
+	# TLS is terminated in front of this container (Coolify ingress / Tailscale Serve),
+	# so never try ACME or the HTTP->HTTPS redirect here.
+	auto_https off
+	# The container runs as a non-root user with no need for the admin API.
+	admin off
+}
+
+:8080 {
+	# Compress text responses. zstd first (all modern browsers), gzip as the fallback.
+	encode zstd gzip
+
+	header {
+		# Ignored over plain HTTP, correct once the ingress serves HTTPS.
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), geolocation=(), microphone=(self), payment=()"
+		# `unsafe-inline` is required: Nuxt injects the pre-paint theme script and Vue
+		# writes inline styles. Asset, media and API origins are the same host only.
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'self' ws: wss:; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+		# Don't advertise the proxy.
+		-Server
+	}
+
+	# Content-addressed build assets: safe to cache for a year.
+	@immutable path /_nuxt/* /icons/*
+	header @immutable Cache-Control "public, max-age=31536000, immutable"
+
+	# Entry points that must revalidate so a new deploy lands: SPA shell, service worker,
+	# web app manifest ("/" serves index.html through try_files below).
+	@volatile path / /index.html /*.html /sw.js /sw/* /manifest.webmanifest /registerSW.js
+	header @volatile Cache-Control "no-cache"
+
+	# Moltis behind the UI: API, WebSocket, shared links, auth callbacks, well-known, health.
+	@backend path /api/* /ws/* /share/* /auth/* /.well-known/* /health
+	handle @backend {
+		reverse_proxy {$MOLTIS_UPSTREAM:moltis:13131} {
+			# Keep the client's Host so passkeys and absolute links match the public origin,
+			# and pass the standard forwarding headers Caddy fills in from the request.
+			header_up Host {host}
+			header_up X-Forwarded-For {client_ip}
+			header_up X-Forwarded-Proto {scheme}
+			header_up X-Forwarded-Host {host}
+
+			# Long-lived streams (agent turns, SSE, WebSocket): never buffer.
+			flush_interval -1
+			transport http {
+				dial_timeout 5s
+				# No read/write deadline: a turn or socket may stay open for hours.
+				read_timeout 0
+				write_timeout 0
+			}
+		}
+	}
+
+	# Everything else is the SPA: files from /srv, unknown paths fall back to index.html.
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+}

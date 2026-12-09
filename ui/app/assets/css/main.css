@@ -1,0 +1,229 @@
+@import "tailwindcss";
+
+/* ── Design tokens ───────────────────────────────────────────────────────────
+   Raw values live in --c-* custom properties that flip between dark (default)
+   and light; Tailwind utilities (`bg-surface`, `text-muted`, ...) point at them. */
+
+@custom-variant dark (&:where(.dark, .dark *));
+@custom-variant light (&:where(.light, .light *));
+
+:root {
+  color-scheme: dark;
+  --c-bg: oklch(0.185 0.009 62);
+  --c-surface: oklch(0.218 0.010 62);
+  --c-surface-2: oklch(0.252 0.011 62);
+  --c-surface-3: oklch(0.292 0.012 62);
+  --c-fg: oklch(0.948 0.022 86);
+  --c-muted: oklch(0.765 0.020 80);
+  --c-faint: oklch(0.585 0.016 72);
+  --c-line: oklch(0.96 0.03 85 / 0.095);
+  --c-line-strong: oklch(0.96 0.03 85 / 0.17);
+  --c-dot: oklch(0.96 0.03 85 / 0.075);
+
+  --c-accent: oklch(0.79 0.155 58);
+  --c-accent-fg: oklch(0.22 0.035 48);
+  --c-accent-soft: oklch(0.79 0.155 58 / 0.15);
+  --c-peach: oklch(0.84 0.095 48);
+  --c-periwinkle: oklch(0.76 0.105 278);
+
+  --c-success: oklch(0.80 0.14 150);
+  --c-success-soft: oklch(0.80 0.14 150 / 0.14);
+  --c-warning: oklch(0.85 0.14 88);
+  --c-warning-soft: oklch(0.85 0.14 88 / 0.14);
+  --c-danger: oklch(0.72 0.16 25);
+  --c-danger-soft: oklch(0.72 0.16 25 / 0.15);
+  --c-info: oklch(0.78 0.10 245);
+  --c-info-soft: oklch(0.78 0.10 245 / 0.15);
+
+  --c-scrim: oklch(0.12 0.01 60 / 0.55);
+  --c-shadow: oklch(0.08 0.01 60 / 0.5);
+}
+
+:root.light {
+  color-scheme: light;
+  --c-bg: oklch(0.972 0.010 86);
+  --c-surface: oklch(0.989 0.006 86);
+  --c-surface-2: oklch(0.950 0.012 84);
+  --c-surface-3: oklch(0.918 0.014 82);
+  --c-fg: oklch(0.245 0.014 60);
+  --c-muted: oklch(0.455 0.016 62);
+  --c-faint: oklch(0.600 0.014 66);
+  --c-line: oklch(0.30 0.03 60 / 0.10);
+  --c-line-strong: oklch(0.30 0.03 60 / 0.18);
+  --c-dot: oklch(0.30 0.03 60 / 0.085);
+
+  --c-accent: oklch(0.69 0.175 46);
+  --c-accent-fg: oklch(0.985 0.012 80);
+  --c-accent-soft: oklch(0.69 0.175 46 / 0.12);
+  --c-peach: oklch(0.86 0.085 50);
+  --c-periwinkle: oklch(0.80 0.085 278);
+
+  --c-success: oklch(0.54 0.13 150);
+  --c-success-soft: oklch(0.62 0.13 150 / 0.13);
+  --c-warning: oklch(0.58 0.12 75);
+  --c-warning-soft: oklch(0.80 0.14 85 / 0.2);
+  --c-danger: oklch(0.56 0.18 27);
+  --c-danger-soft: oklch(0.60 0.18 27 / 0.11);
+  --c-info: oklch(0.52 0.13 250);
+  --c-info-soft: oklch(0.60 0.12 250 / 0.12);
+
+  --c-scrim: oklch(0.25 0.02 60 / 0.32);
+  --c-shadow: oklch(0.35 0.03 60 / 0.16);
+}
+
+@theme inline {
+  --color-bg: var(--c-bg);
+  --color-surface: var(--c-surface);
+  --color-surface-2: var(--c-surface-2);
+  --color-surface-3: var(--c-surface-3);
+  --color-fg: var(--c-fg);
+  --color-muted: var(--c-muted);
+  --color-faint: var(--c-faint);
+  --color-line: var(--c-line);
+  --color-line-strong: var(--c-line-strong);
+  --color-accent: var(--c-accent);
+  --color-accent-fg: var(--c-accent-fg);
+  --color-accent-soft: var(--c-accent-soft);
+  --color-peach: var(--c-peach);
+  --color-periwinkle: var(--c-periwinkle);
+  --color-success: var(--c-success);
+  --color-success-soft: var(--c-success-soft);
+  --color-warning: var(--c-warning);
+  --color-warning-soft: var(--c-warning-soft);
+  --color-danger: var(--c-danger);
+  --color-danger-soft: var(--c-danger-soft);
+  --color-info: var(--c-info);
+  --color-info-soft: var(--c-info-soft);
+  --color-scrim: var(--c-scrim);
+
+  --font-sans: "Bricolage Grotesque Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, "SF Mono", Menlo, monospace;
+
+  --radius-xl: 0.875rem;
+  --radius-2xl: 1.25rem;
+  --radius-3xl: 1.75rem;
+  --radius-pill: 9999px;
+
+  --shadow-soft: 0 1px 2px var(--c-shadow), 0 6px 20px -8px var(--c-shadow);
+  --shadow-lift: 0 2px 6px var(--c-shadow), 0 24px 48px -16px var(--c-shadow);
+  --shadow-glow: 0 0 0 1px oklch(from var(--c-accent) l c h / 0.35), 0 8px 32px -6px oklch(from var(--c-accent) l c h / 0.45);
+
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  /* gentle spring: tiny overshoot, settles fast */
+  --ease-spring: linear(0, 0.12 3%, 0.42 9%, 0.76 17%, 0.96 27%, 1.025 37%, 1.012 50%, 0.998 70%, 1);
+
+  --animate-shimmer: shimmer 1.6s linear infinite;
+  --animate-fade-up: fade-up 0.5s var(--ease-out) both;
+}
+
+@keyframes shimmer {
+  from { background-position: 150% 0; }
+  to { background-position: -50% 0; }
+}
+@keyframes fade-up {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ── Base ─────────────────────────────────────────────────────────────────── */
+@layer base {
+  html {
+    background: var(--c-bg);
+    color: var(--c-fg);
+    font-family: var(--font-sans);
+    font-optical-sizing: auto;
+    -webkit-font-smoothing: antialiased;
+    -webkit-tap-highlight-color: transparent;
+    text-rendering: optimizeLegibility;
+  }
+  html, body, #__nuxt { height: 100%; }
+  body { overflow: hidden; overscroll-behavior: none; }
+  ::selection { background: var(--c-accent-soft); color: var(--c-fg); }
+  :focus-visible {
+    outline: 2px solid var(--c-accent);
+    outline-offset: 2px;
+    border-radius: 0.5rem;
+  }
+  button, [role="button"] { cursor: pointer; }
+  button:disabled { cursor: not-allowed; }
+  input, textarea, select { font: inherit; color: inherit; }
+  code, kbd, pre, samp { font-family: var(--font-mono); }
+  * { scrollbar-width: thin; scrollbar-color: var(--c-line-strong) transparent; }
+}
+
+/* ── Utilities named in docs/UI-KIT.md ────────────────────────────────────── */
+@utility dot-grid {
+  background-image: radial-gradient(circle at center, var(--c-dot) 1px, transparent 1.4px);
+  background-size: 18px 18px;
+  background-position: center;
+}
+@utility glass {
+  background: color-mix(in oklab, var(--c-surface) 74%, transparent);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  backdrop-filter: blur(18px) saturate(1.4);
+  border: 1px solid var(--c-line);
+}
+@utility pb-safe { padding-bottom: env(safe-area-inset-bottom, 0px); }
+@utility pt-safe { padding-top: env(safe-area-inset-top, 0px); }
+@utility pl-safe { padding-left: env(safe-area-inset-left, 0px); }
+@utility pr-safe { padding-right: env(safe-area-inset-right, 0px); }
+@utility scroll-y {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+@utility press {
+  transition: transform 0.45s var(--ease-spring), background-color 0.2s, color 0.2s, box-shadow 0.25s, opacity 0.2s;
+  &:active:not(:disabled) { transform: scale(0.95); transition-duration: 0.08s; }
+}
+@utility shimmer {
+  background-image: linear-gradient(100deg, transparent 20%, color-mix(in oklab, var(--c-fg) 7%, transparent) 50%, transparent 80%);
+  background-size: 200% 100%;
+  animation: shimmer 1.6s linear infinite;
+}
+@utility text-gradient {
+  background: linear-gradient(100deg, var(--c-peach), var(--c-accent) 45%, var(--c-periwinkle));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+@utility bg-gradient {
+  background-image: linear-gradient(135deg, var(--c-peach), var(--c-periwinkle));
+}
+@utility bg-aura {
+  background-image:
+    radial-gradient(60% 50% at 15% 0%, oklch(from var(--c-peach) l c h / 0.16), transparent 70%),
+    radial-gradient(50% 45% at 90% 10%, oklch(from var(--c-periwinkle) l c h / 0.14), transparent 70%);
+}
+@utility no-scrollbar {
+  scrollbar-width: none;
+  &::-webkit-scrollbar { display: none; }
+}
+
+/* ── Transitions (Vue <Transition name="...">) ────────────────────────────── */
+.fade-enter-active, .fade-leave-active { transition: opacity 0.22s var(--ease-out); }
+.fade-enter-from, .fade-leave-to { opacity: 0; }
+
+.pop-enter-active { transition: opacity 0.2s var(--ease-out), transform 0.42s var(--ease-spring); }
+.pop-leave-active { transition: opacity 0.14s var(--ease-out), transform 0.14s var(--ease-out); }
+.pop-enter-from, .pop-leave-to { opacity: 0; transform: scale(0.94) translateY(-4px); }
+
+.rise-enter-active { transition: opacity 0.25s var(--ease-out), transform 0.5s var(--ease-spring); }
+.rise-leave-active { transition: opacity 0.18s var(--ease-out), transform 0.2s var(--ease-out); }
+.rise-enter-from, .rise-leave-to { opacity: 0; transform: translateY(12px) scale(0.98); }
+
+/* route transition */
+.page-enter-active { transition: opacity 0.28s var(--ease-out), transform 0.45s var(--ease-spring); }
+.page-leave-active { transition: opacity 0.12s var(--ease-out); }
+.page-enter-from { opacity: 0; transform: translateY(10px); }
+.page-leave-to { opacity: 0; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

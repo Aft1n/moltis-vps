@@ -1,0 +1,20 @@
+<script setup lang="ts">
+const route = useRoute()
+// The conversation view owns the bottom of the screen (composer), so the tab bar steps aside there.
+const showTabs = computed(() => !route.path.startsWith('/c/'))
+</script>
+
+<template>
+  <div class="flex h-dvh overflow-hidden bg-bg pl-safe pr-safe">
+    <ShellSidebar class="hidden lg:flex" />
+    <div class="relative flex min-w-0 flex-1 flex-col">
+      <ShellTopBar class="lg:hidden" />
+      <ShellConnectionBanner />
+      <main class="relative min-h-0 flex-1">
+        <slot />
+      </main>
+      <ShellTabBar v-if="showTabs" class="lg:hidden" />
+    </div>
+    <ShellInstallBanner />
+  </div>
+</template>

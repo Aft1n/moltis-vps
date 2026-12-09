@@ -1,0 +1,146 @@
+<script lang="ts">
+import MarkdownIt from 'markdown-it'
+import DOMPurify from 'dompurify'
+
+const md = new MarkdownIt({ html: false, linkify: true, breaks: true, typographer: true })
+const esc = md.utils.escapeHtml
+md.renderer.rules.fence = (tokens, idx) => {
+  const t = tokens[idx]!
+  const lang = (t.info || '').trim().split(/\s+/)[0] || ''
+  return `<div class="md-code"><div class="md-code-bar"><span>${esc(lang || 'text')}</span><button type="button" class="md-copy" data-copy aria-label="Copy code">Copy</button></div><pre><code${lang ? ` class="language-${esc(lang)}" data-lang="${esc(lang)}"` : ''}>${esc(t.content)}</code></pre></div>`
+}
+md.renderer.rules.table_open = () => '<div class="md-table"><table>'
+md.renderer.rules.table_close = () => '</table></div>'
+
+DOMPurify.addHook('afterSanitizeAttributes', (node) => {
+  if (node.tagName === 'A') {
+    node.setAttribute('target', '_blank')
+    node.setAttribute('rel', 'noopener noreferrer')
+  }
+  if (node.tagName === 'IMG') {
+    node.setAttribute('loading', 'lazy')
+    node.setAttribute('decoding', 'async')
+  }
+})
+
+export function renderMarkdown(text: string) {
+  return DOMPurify.sanitize(md.render(text), { ADD_ATTR: ['target'] })
+}
+
+type Highlighter = (code: string, lang: string) => Promise<string>
+let highlighter: Promise<Highlighter> | null = null
+function getHighlighter() {
+  highlighter ??= import('shiki').then((m) => (code: string, lang: string) =>
+    m.codeToHtml(code, { lang, themes: { light: 'vitesse-light', dark: 'vitesse-dark' }, defaultColor: false }))
+  return highlighter
+}
+</script>
+
+<script setup lang="ts">
+const props = defineProps<{ text: string; streaming?: boolean }>()
+const emit = defineEmits<{ image: [src: string] }>()
+const root = useTemplateRef<HTMLElement>('root')
+const html = ref('')
+let raf = 0
+
+function render() {
+  raf = 0
+  html.value = renderMarkdown(props.text || '')
+}
+// While streaming, coalesce re-renders to one per frame.
+watch(() => props.text, () => {
+  if (!props.streaming) return render()
+  if (!raf) raf = requestAnimationFrame(render)
+}, { immediate: true })
+onBeforeUnmount(() => cancelAnimationFrame(raf))
+
+async function highlight() {
+  if (props.streaming || !root.value) return
+  const blocks = root.value.querySelectorAll<HTMLElement>('pre code[data-lang]:not([data-hl])')
+  if (!blocks.length) return
+  const hl = await getHighlighter()
+  for (const code of blocks) {
+    code.dataset.hl = '1'
+    try {
+      const out = await hl(code.textContent ?? '', code.dataset.lang!)
+      const wrap = document.createElement('div')
+      wrap.innerHTML = out
+      const pre = wrap.firstElementChild as HTMLElement | null
+      if (pre) code.parentElement?.replaceWith(pre)
+    } catch { /* unknown language: keep plain */ }
+  }
+}
+watch([html, () => props.streaming], () => nextTick(highlight), { flush: 'post' })
+onMounted(highlight)
+
+const toast = useToast()
+function onClick(e: MouseEvent) {
+  const el = e.target as HTMLElement
+  const copy = el.closest<HTMLElement>('[data-copy]')
+  if (copy) {
+    const code = copy.closest('.md-code')?.querySelector('pre')?.textContent ?? ''
+    navigator.clipboard?.writeText(code).then(() => {
+      copy.textContent = 'Copied'
+      setTimeout(() => (copy.textContent = 'Copy'), 1500)
+    }, () => toast.error('Could not copy'))
+    return
+  }
+  if (el.tagName === 'IMG') {
+    e.preventDefault()
+    emit('image', (el as HTMLImageElement).src)
+  }
+}
+</script>
+
+<template>
+  <!-- eslint-disable-next-line vue/no-v-html -- sanitized by DOMPurify -->
+  <div ref="root" :class="['md', streaming && 'md-streaming']" @click="onClick" v-html="html" />
+</template>
+
+<style>
+.md { font-size: 16px; line-height: 1.65; color: var(--c-fg); overflow-wrap: anywhere; }
+.md > :first-child { margin-top: 0; }
+.md > :last-child { margin-bottom: 0; }
+.md p, .md ul, .md ol, .md blockquote, .md .md-code, .md .md-table, .md pre { margin: 0.7em 0; }
+.md h1, .md h2, .md h3, .md h4 { margin: 1.2em 0 0.45em; font-weight: 650; letter-spacing: -0.015em; line-height: 1.25; }
+.md h1 { font-size: 1.45em; }
+.md h2 { font-size: 1.25em; }
+.md h3 { font-size: 1.1em; }
+.md ul, .md ol { padding-left: 1.4em; }
+.md ul { list-style: disc; }
+.md ol { list-style: decimal; }
+.md li { margin: 0.25em 0; }
+.md li::marker { color: var(--c-accent); }
+.md a { color: var(--c-accent); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.md a:hover { text-decoration-thickness: 2px; }
+.md strong { font-weight: 650; }
+.md hr { border: 0; height: 1px; background: var(--c-line); margin: 1.4em 0; }
+.md blockquote { border-left: 3px solid var(--c-accent); padding: 0.1em 0 0.1em 0.9em; color: var(--c-muted); }
+.md :not(pre) > code { font-family: var(--font-mono); font-size: 0.86em; background: var(--c-surface-3); padding: 0.12em 0.4em; border-radius: 0.4em; }
+.md img { max-width: min(100%, 28rem); border-radius: 1rem; cursor: zoom-in; border: 1px solid var(--c-line); }
+.md .md-code { border: 1px solid var(--c-line); border-radius: 1rem; overflow: hidden; background: var(--c-surface-2); }
+.md .md-code-bar { display: flex; align-items: center; justify-content: space-between; height: 2.25rem; padding: 0 0.4rem 0 0.9rem; border-bottom: 1px solid var(--c-line); font-family: var(--font-mono); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--c-faint); }
+.md .md-copy { font-family: var(--font-sans); text-transform: none; letter-spacing: 0; font-size: 12px; color: var(--c-muted); padding: 0.3rem 0.7rem; border-radius: 999px; min-height: 28px; }
+.md .md-copy:hover { background: var(--c-surface-3); color: var(--c-fg); }
+.md pre { margin: 0 !important; padding: 0.9rem; overflow-x: auto; font-size: 13px; line-height: 1.6; background: transparent !important; }
+.md pre code { font-family: var(--font-mono); }
+.md .shiki span { color: var(--shiki-dark); }
+.light .md .shiki span { color: var(--shiki-light); }
+.md .md-table { overflow-x: auto; border: 1px solid var(--c-line); border-radius: 1rem; }
+.md table { width: 100%; border-collapse: collapse; font-size: 0.92em; }
+.md th, .md td { padding: 0.55em 0.85em; text-align: left; border-bottom: 1px solid var(--c-line); }
+.md th { font-weight: 600; background: var(--c-surface-2); }
+.md tr:last-child td { border-bottom: 0; }
+.md-streaming > :last-child::after {
+  content: '';
+  display: inline-block;
+  width: 0.55em;
+  height: 0.55em;
+  margin-left: 0.25em;
+  border-radius: 999px;
+  background: var(--c-accent);
+  vertical-align: 0.05em;
+  animation: md-caret 1s ease-in-out infinite;
+}
+@keyframes md-caret { 50% { opacity: 0.25; transform: scale(0.7); } }
+</style>

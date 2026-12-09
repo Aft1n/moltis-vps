@@ -1,0 +1,816 @@
+type AgentIdentity {
+  name: String
+  emoji: String
+  theme: String
+}
+type AgentMutation {
+  run(input: JSON!): JSON!
+  runWait(input: JSON!): JSON!
+  updateIdentity(input: JSON!): BoolResult!
+  updateSoul(soul: String!): BoolResult!
+}
+type AgentQuery {
+  list: JSON!
+  identity: AgentIdentity!
+}
+type BoolResult {
+  ok: Boolean!
+}
+type BrowserMutation {
+  request(input: JSON!): JSON!
+}
+type ChannelInfo {
+  name: String
+  type: String
+  status: String
+  accountId: String
+}
+type ChannelMutation {
+  add(input: JSON!): BoolResult!
+  remove(name: String!): BoolResult!
+  update(input: JSON!): BoolResult!
+  logout(name: String!): BoolResult!
+  approveSender(input: JSON!): BoolResult!
+  denySender(input: JSON!): BoolResult!
+}
+type ChannelOtpPending {
+  code: String
+  expiresAt: Int
+}
+type ChannelQuery {
+  status: BoolResult!
+  list: [ChannelInfo!]!
+  senders: ChannelSendersResult!
+}
+type ChannelSender {
+  peerId: String
+  senderName: String
+  username: String
+  messageCount: Int
+  lastSeen: Int
+  allowed: Boolean
+  otpPending: ChannelOtpPending
+}
+type ChannelSendersResult {
+  senders: [ChannelSender!]!
+}
+type ChatMutation {
+  send(message: String!, sessionKey: String!, model: String): BoolResult!
+  abort(sessionKey: String!): BoolResult!
+  cancelQueued(sessionKey: String!): BoolResult!
+  clear(sessionKey: String!): BoolResult!
+  compact(sessionKey: String!): BoolResult!
+  inject(input: JSON!): BoolResult!
+}
+type ChatQuery {
+  history(sessionKey: String!): JSON!
+  context(sessionKey: String!): JSON!
+  rawPrompt(sessionKey: String!): ChatRawPrompt!
+  fullContext(sessionKey: String!): JSON!
+}
+type ChatRawPrompt {
+  prompt: String
+  charCount: Int
+  nativeTools: Boolean
+  toolCount: Int
+}
+type ClientInfo {
+  connId: String
+  role: String
+  connectedAt: Int
+}
+type ConfigMutation {
+  set(path: String!, value: JSON!): BoolResult!
+  apply(config: JSON!): BoolResult!
+  patch(patch: JSON!): BoolResult!
+}
+type ConfigQuery {
+  get(path: String): JSON!
+  schema: JSON!
+}
+type ContextFile {
+  path: String
+  content: String
+  kind: String
+  warnings: [ContextWarning!]
+}
+type ContextWarning {
+  code: String
+  severity: String
+  message: String
+}
+type CronJob {
+  id: String
+  name: String
+  enabled: Boolean
+  deleteAfterRun: Boolean
+  schedule: JSON
+  payload: JSON
+  sessionTarget: String
+  state: JSON
+  createdAtMs: Int
+  updatedAtMs: Int
+}
+type CronMutation {
+  add(input: JSON!): BoolResult!
+  update(input: JSON!): BoolResult!
+  remove(id: String!): BoolResult!
+  run(id: String!): BoolResult!
+}
+type CronQuery {
+  list: [CronJob!]!
+  status: CronStatus!
+  runs(jobId: String!): [CronRunRecord!]!
+}
+type CronRunRecord {
+  jobId: String
+  startedAtMs: Int
+  finishedAtMs: Int
+  status: String
+  error: String
+  durationMs: Int
+  output: String
+  inputTokens: Int
+  outputTokens: Int
+}
+type CronStatus {
+  running: Boolean
+  jobCount: Int
+  enabledCount: Int
+  nextRunAtMs: Int
+}
+type DeviceMutation {
+  pairApprove(deviceId: String!): BoolResult!
+  pairReject(deviceId: String!): BoolResult!
+  tokenRotate(deviceId: String!): BoolResult!
+  tokenRevoke(deviceId: String!): BoolResult!
+}
+type DeviceQuery {
+  pairRequests: JSON!
+}
+type ExecApprovalConfig {
+  mode: String
+  securityLevel: String
+}
+type ExecApprovalMutation {
+  set(input: JSON!): BoolResult!
+  setNodeConfig(input: JSON!): BoolResult!
+  request(input: JSON!): BoolResult!
+  resolve(input: JSON!): BoolResult!
+}
+type ExecApprovalQuery {
+  get: ExecApprovalConfig!
+  nodeConfig: ExecNodeConfig!
+}
+type ExecNodeConfig {
+  mode: String
+}
+type GenericEvent {
+  data: JSON!
+}
+type HealthInfo {
+  ok: Boolean!
+  connections: Int
+}
+type HeartbeatActiveHours {
+  start: String
+  end: String
+  timezone: String
+}
+type HeartbeatConfig {
+  enabled: Boolean
+  every: String
+  model: String
+  prompt: String
+  ackMaxChars: Int
+  activeHours: HeartbeatActiveHours
+  deliver: Boolean
+  channel: String
+  to: String
+  sandboxEnabled: Boolean
+  sandboxImage: String
+}
+type HeartbeatMutation {
+  update(input: JSON!): BoolResult!
+  run: BoolResult!
+}
+type HeartbeatQuery {
+  status: HeartbeatStatus!
+  runs(limit: Int): [CronRunRecord!]!
+}
+type HeartbeatStatus {
+  config: HeartbeatConfig
+  job: CronJob
+  promptSource: String
+  heartbeatFileExists: Boolean
+  hasPrompt: Boolean
+}
+type HookInfo {
+  name: String
+  description: String
+  emoji: String
+  events: [String!]
+  command: String
+  timeout: Int
+  priority: Int
+  source: String
+  enabled: Boolean
+  eligible: Boolean
+  callCount: Int
+  failureCount: Int
+}
+type HooksMutation {
+  enable(name: String!): BoolResult!
+  disable(name: String!): BoolResult!
+  save(input: JSON!): BoolResult!
+  reload: BoolResult!
+}
+type HooksQuery {
+  list: [HookInfo!]!
+}
+type LocalBackendInfo {
+  id: String
+  name: String
+  description: String
+  available: Boolean
+  installCommands: [String!]
+}
+type LocalLlmMutation {
+  configure(input: JSON!): BoolResult!
+  configureCustom(input: JSON!): BoolResult!
+  removeModel(input: JSON!): BoolResult!
+}
+type LocalLlmQuery {
+  systemInfo: LocalSystemInfo!
+  models: [ModelInfo!]!
+  status: BoolResult!
+  searchHf(query: String!): JSON!
+}
+type LocalSystemInfo {
+  totalRamGb: Float
+  availableRamGb: Float
+  hasMetal: Boolean
+  hasCuda: Boolean
+  hasGpu: Boolean
+  isAppleSilicon: Boolean
+  memoryTier: String
+  recommendedBackend: String
+  availableBackends: [LocalBackendInfo!]
+  backendNote: String
+  mlxAvailable: Boolean
+}
+type LogEnabledLevels {
+  debug: Boolean
+  trace: Boolean
+}
+type LogEntry {
+  ts: Int
+  level: String
+  target: String
+  message: String
+  fields: JSON
+}
+type LogListResult {
+  entries: [LogEntry!]!
+}
+type LogStatus {
+  unseenWarns: Int
+  unseenErrors: Int
+  enabledLevels: LogEnabledLevels
+}
+type LogTailResult {
+  entries: [LogEntry!]!
+  subscribed: Boolean
+}
+type LogsMutation {
+  ack: BoolResult!
+}
+type LogsQuery {
+  tail(lines: Int): LogTailResult!
+  list: LogListResult!
+  status: LogStatus!
+}
+type McpMutation {
+  add(input: JSON!): BoolResult!
+  remove(name: String!): BoolResult!
+  enable(name: String!): BoolResult!
+  disable(name: String!): BoolResult!
+  restart(name: String!): BoolResult!
+  reauth(name: String!): BoolResult!
+  update(input: JSON!): BoolResult!
+  oauthStart(name: String!): McpOAuthStartResult!
+  oauthComplete(input: JSON!): BoolResult!
+}
+type McpOAuthStartResult {
+  ok: Boolean
+  oauthPending: Boolean
+  authUrl: String
+}
+type McpQuery {
+  list: [McpServer!]!
+  status: BoolResult!
+  tools(name: String): [McpTool!]!
+}
+type McpServer {
+  name: String
+  command: String
+  enabled: Boolean
+  status: String
+  transport: String
+  url: String
+  toolCount: Int
+  displayName: String
+}
+type McpTool {
+  name: String
+  description: String
+  server: String
+}
+type MemoryConfig {
+  style: String
+  agentWriteMode: String
+  userProfileWriteMode: String
+  backend: String
+  provider: String
+  citations: String
+  disableRag: Boolean
+  llmReranking: Boolean
+  searchMergeStrategy: String
+  sessionExport: String
+  promptMemoryMode: String
+  qmdFeatureEnabled: Boolean
+}
+type MemoryMutation {
+  updateConfig(input: JSON!): BoolResult!
+}
+type MemoryQuery {
+  status: MemoryStatus!
+  config: MemoryConfig!
+  qmdStatus: BoolResult!
+}
+type MemoryStats {
+  process: Int!
+  localLlamaCpp: Int!
+  available: Int!
+  total: Int!
+}
+type MemoryStatus {
+  enabled: Boolean
+  fileCount: Int
+  chunkCount: Int
+  backend: String
+}
+type ModelInfo {
+  id: String
+  name: String
+  provider: String
+  enabled: Boolean
+  supportsTools: Boolean
+  supportsVision: Boolean
+  supportsReasoning: Boolean
+  supportsStreaming: Boolean
+  contextWindow: Int
+  maxOutputTokens: Int
+}
+type ModelMutation {
+  enable(input: JSON!): BoolResult!
+  disable(input: JSON!): BoolResult!
+  detectSupported: BoolResult!
+  test(input: JSON!): ModelTestResult!
+}
+type ModelQuery {
+  list: [ModelInfo!]!
+  listAll: [ModelInfo!]!
+}
+type ModelTestResult {
+  ok: Boolean!
+  modelId: String
+}
+type MutationRoot {
+  system: SystemMutation!
+  node: NodeMutation!
+  device: DeviceMutation!
+  chat: ChatMutation!
+  sessions: SessionMutation!
+  channels: ChannelMutation!
+  config: ConfigMutation!
+  cron: CronMutation!
+  heartbeat: HeartbeatMutation!
+  tts: TtsMutation!
+  stt: SttMutation!
+  voice: VoiceMutation!
+  skills: SkillsMutation!
+  models: ModelMutation!
+  providers: ProviderMutation!
+  mcp: McpMutation!
+  projects: ProjectMutation!
+  execApprovals: ExecApprovalMutation!
+  logs: LogsMutation!
+  memory: MemoryMutation!
+  hooks: HooksMutation!
+  agents: AgentMutation!
+  voicewake: VoicewakeMutation!
+  browser: BrowserMutation!
+}
+type NodeDescription {
+  nodeId: String
+  displayName: String
+  platform: String
+  version: String
+  capabilities: [String!]
+  commands: [String!]
+  permissions: JSON
+  pathEnv: String
+  remoteIp: String
+  connectedAt: Int
+}
+type NodeInfo {
+  nodeId: String
+  connId: String
+  displayName: String
+  platform: String
+  version: String
+}
+type NodeMutation {
+  invoke(input: JSON!): JSON!
+  rename(nodeId: String!, displayName: String!): BoolResult!
+  pairRequest(input: JSON!): BoolResult!
+  pairApprove(requestId: String!): BoolResult!
+  pairReject(requestId: String!): BoolResult!
+  pairVerify(input: JSON!): BoolResult!
+}
+type NodeQuery {
+  list: [NodeInfo!]!
+  describe(nodeId: String!): NodeDescription!
+  pairRequests: JSON!
+}
+type Project {
+  id: String
+  label: String
+  directory: String
+  systemPrompt: String
+  autoWorktree: Boolean
+  setupCommand: String
+  teardownCommand: String
+  branchPrefix: String
+  sandboxImage: String
+  detected: Boolean
+  codeIndexEnabled: Boolean
+  createdAt: String
+  updatedAt: String
+}
+type ProjectContext {
+  project: Project
+  contextFiles: [ContextFile!]
+}
+type ProjectMutation {
+  upsert(input: JSON!): BoolResult!
+  delete(id: String!): BoolResult!
+  detect: BoolResult!
+}
+type ProjectQuery {
+  list: [Project!]!
+  get(id: String!): Project!
+  context(id: String!): ProjectContext!
+  completePath(prefix: String!): [String!]!
+}
+type ProviderInfo {
+  name: String
+  displayName: String
+  configured: Boolean
+  authMethod: String
+  models: [String!]
+}
+type ProviderMutation {
+  saveKey(input: JSON!): BoolResult!
+  validateKey(input: JSON!): BoolResult!
+  saveModel(input: JSON!): BoolResult!
+  saveModels(input: JSON!): BoolResult!
+  removeKey(provider: String!): BoolResult!
+  addCustom(input: JSON!): BoolResult!
+  oauthStart(provider: String!): ProviderOAuthStartResult!
+  oauthComplete(input: JSON!): BoolResult!
+  local: LocalLlmMutation!
+}
+type ProviderOAuthStartResult {
+  authUrl: String
+  deviceFlow: Boolean
+  alreadyAuthenticated: Boolean
+  userCode: String
+  verificationUri: String
+  verificationUriComplete: String
+}
+type ProviderQuery {
+  available: [ProviderInfo!]!
+  oauthStatus: BoolResult!
+  local: LocalLlmQuery!
+}
+type QueryRoot {
+  health: HealthInfo!
+  status: StatusInfo!
+  system: SystemQuery!
+  node: NodeQuery!
+  chat: ChatQuery!
+  sessions: SessionQuery!
+  channels: ChannelQuery!
+  config: ConfigQuery!
+  cron: CronQuery!
+  heartbeat: HeartbeatQuery!
+  logs: LogsQuery!
+  tts: TtsQuery!
+  stt: SttQuery!
+  voice: VoiceQuery!
+  skills: SkillsQuery!
+  models: ModelQuery!
+  providers: ProviderQuery!
+  mcp: McpQuery!
+  usage: UsageQuery!
+  execApprovals: ExecApprovalQuery!
+  projects: ProjectQuery!
+  memory: MemoryQuery!
+  hooks: HooksQuery!
+  agents: AgentQuery!
+  voicewake: VoicewakeQuery!
+  device: DeviceQuery!
+}
+type SecurityScanResult {
+  ok: Boolean
+  message: String
+  results: JSON
+  installedSkillsDir: String
+}
+type SecurityStatus {
+  mcpScanAvailable: Boolean
+  uvxAvailable: Boolean
+  supported: Boolean
+  installedSkillsDir: String
+  installHint: String
+}
+type SessionActiveResult {
+  active: Boolean!
+}
+type SessionBranch {
+  key: String
+  label: String
+  forkPoint: Int
+  messageCount: Int
+  createdAt: Int
+}
+type SessionEntry {
+  id: String
+  key: String
+  label: String
+  model: String
+  createdAt: Int
+  updatedAt: Int
+  messageCount: Int
+  lastSeenMessageCount: Int
+  projectId: String
+  archived: Boolean
+  worktreeBranch: String
+  sandboxEnabled: Boolean
+  sandboxImage: String
+  channelBinding: String
+  parentSessionKey: String
+  forkPoint: Int
+  preview: String
+  mcpDisabled: Boolean
+  replying: Boolean
+}
+type SessionMutation {
+  switch(key: String!): BoolResult!
+  fork(input: JSON!): BoolResult!
+  patch(input: JSON!): BoolResult!
+  reset(key: String!): BoolResult!
+  delete(key: String!): BoolResult!
+  clearAll: BoolResult!
+  compact(key: String): BoolResult!
+  shareCreate(input: JSON!): SessionShareResult!
+  shareRevoke(shareId: String!): BoolResult!
+}
+type SessionQuery {
+  list: [SessionEntry!]!
+  preview(key: String!): SessionEntry!
+  search(query: String!): [SessionEntry!]!
+  resolve(key: String!): SessionEntry!
+  branches(key: String): [SessionBranch!]!
+  shares(key: String): [SessionShareResult!]!
+  active(sessionKey: String!): SessionActiveResult!
+}
+type SessionShareResult {
+  id: String
+  sessionKey: String
+  visibility: String
+  path: String
+  views: Int
+  createdAt: Int
+  revokedAt: Int
+  snapshotMessageCount: Int
+  accessKey: String
+  notice: String
+}
+type SkillInfo {
+  name: String
+  description: String
+  license: String
+  path: String
+  source: JSON
+  protected: Boolean
+  eligible: Boolean
+  missingBins: [String!]
+}
+type SkillRepo {
+  source: String
+  repoName: String
+  installedAtMs: Int
+  commitSha: String
+  skillCount: Int
+  enabledCount: Int
+  format: String
+}
+type SkillsMutation {
+  install(input: JSON!): BoolResult!
+  remove(source: String!): BoolResult!
+  update(name: String!): BoolResult!
+  reposRemove(source: String!): BoolResult!
+  emergencyDisable: BoolResult!
+  trust(name: String!): BoolResult!
+  enable(name: String!): BoolResult!
+  disable(name: String!): BoolResult!
+  installDep(input: JSON!): BoolResult!
+}
+type SkillsQuery {
+  list: [SkillInfo!]!
+  status: BoolResult!
+  bins: JSON!
+  repos: [SkillRepo!]!
+  detail(name: String!): SkillInfo!
+  securityStatus: SecurityStatus!
+  securityScan: SecurityScanResult!
+}
+type StatusInfo {
+  hostname: String
+  version: String
+  connections: Int
+  uptimeMs: Int
+}
+type SttMutation {
+  transcribe(input: JSON!): TranscriptionResult!
+  setProvider(provider: String!): BoolResult!
+}
+type SttQuery {
+  status: SttStatus!
+  providers: [ProviderInfo!]!
+}
+type SttStatus {
+  enabled: Boolean
+  provider: String
+}
+type SubscriptionRoot {
+  chatEvent(sessionKey: String!): GenericEvent!
+  sessionChanged: GenericEvent!
+  cronNotification: GenericEvent!
+  channelEvent: GenericEvent!
+  nodeEvent: GenericEvent!
+  tick: TickEvent!
+  logEntry: GenericEvent!
+  mcpStatusChanged: GenericEvent!
+  approvalEvent: GenericEvent!
+  configChanged: GenericEvent!
+  presenceChanged: GenericEvent!
+  metricsUpdate: GenericEvent!
+  updateAvailable: GenericEvent!
+  voiceConfigChanged: GenericEvent!
+  skillsInstallProgress: GenericEvent!
+  allEvents: GenericEvent!
+}
+type SystemMutation {
+  event(event: String!, payload: JSON): BoolResult!
+  setHeartbeats: BoolResult!
+  wake: BoolResult!
+  talkMode(mode: String!): BoolResult!
+  updateRun: BoolResult!
+}
+type SystemPresence {
+  clients: [ClientInfo!]!
+  nodes: [NodeInfo!]!
+}
+type SystemQuery {
+  presence: SystemPresence!
+  lastHeartbeat: BoolResult!
+}
+type TickEvent {
+  ts: Int!
+  mem: MemoryStats!
+}
+type TranscriptionResult {
+  text: String
+  language: String
+  confidence: Float
+  durationSeconds: Float
+  words: [TranscriptionWord!]
+}
+type TranscriptionWord {
+  word: String
+  start: Float
+  end: Float
+}
+type TtsConvertResult {
+  audio: String
+  format: String
+  mimeType: String
+  durationMs: Int
+  size: Int
+}
+type TtsMutation {
+  enable(input: JSON!): BoolResult!
+  disable: BoolResult!
+  convert(audio: String!): TtsConvertResult!
+  setProvider(provider: String!): BoolResult!
+}
+type TtsQuery {
+  status: TtsStatus!
+  providers: [ProviderInfo!]!
+  generatePhrase: String!
+}
+type TtsStatus {
+  enabled: Boolean
+  provider: String
+}
+type UsageCost {
+  cost: Float
+}
+type UsageQuery {
+  status: UsageStatus!
+  cost: UsageCost!
+}
+type UsageStatus {
+  totalInputTokens: Int
+  totalOutputTokens: Int
+  sessionCount: Int
+}
+type VoiceConfig {
+  tts: VoiceTtsConfig
+  stt: VoiceSttConfig
+}
+type VoiceMutation {
+  saveKey(input: JSON!): BoolResult!
+  saveSettings(settings: JSON!): BoolResult!
+  removeKey(provider: String!): BoolResult!
+  toggleProvider(input: JSON!): BoolResult!
+  sessionOverrideSet(input: JSON!): BoolResult!
+  sessionOverrideClear(sessionKey: String!): BoolResult!
+  channelOverrideSet(input: JSON!): BoolResult!
+  channelOverrideClear(channelKey: String!): BoolResult!
+}
+type VoiceQuery {
+  config: VoiceConfig!
+  providers: [ProviderInfo!]!
+  elevenlabsCatalog: JSON!
+  voxtralRequirements: VoxtralRequirements!
+}
+type VoiceSttConfig {
+  enabled: Boolean
+  provider: String
+  whisperConfigured: Boolean
+  groqConfigured: Boolean
+  deepgramConfigured: Boolean
+  googleConfigured: Boolean
+  elevenlabsConfigured: Boolean
+  whisperCliConfigured: Boolean
+  sherpaOnnxConfigured: Boolean
+}
+type VoiceTtsConfig {
+  enabled: Boolean
+  provider: String
+  elevenlabsConfigured: Boolean
+  openaiConfigured: Boolean
+}
+type VoicewakeConfig {
+  enabled: Boolean
+}
+type VoicewakeMutation {
+  set(input: JSON!): BoolResult!
+}
+type VoicewakeQuery {
+  get: VoicewakeConfig!
+}
+type VoxtralCudaStatus {
+  available: Boolean
+  gpuName: String
+  memoryMb: Int
+  sufficient: Boolean
+}
+type VoxtralPythonStatus {
+  available: Boolean
+  version: String
+  sufficient: Boolean
+}
+type VoxtralRequirements {
+  os: String
+  arch: String
+  python: VoxtralPythonStatus
+  cuda: VoxtralCudaStatus
+  compatible: Boolean
+  reasons: [String!]
+}

@@ -1,0 +1,10 @@
+# Build inputs only: everything generated or local goes in the image or nulls the build cache.
+node_modules/
+.nuxt/
+.output/
+.data/
+docs/
+.git/
+.gitignore
+*.log
+.DS_Store

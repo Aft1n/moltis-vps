@@ -1,0 +1,252 @@
+<script setup lang="ts">
+import type { ChatMessage } from '~/api/chat'
+import { useModels, parseModelId, withReasoning } from '~/api/models'
+import { useSessions } from '~/api/sessions'
+import { errMsg } from '~/api/shared'
+
+const route = useRoute()
+const chat = useChatStore()
+const conn = useConnection()
+const toast = useToast()
+const { confirm } = useConfirm()
+const { choices } = useModels()
+const sessions = useSessions()
+
+const key = computed(() => decodeURIComponent(String(route.params.key ?? 'main')))
+const session = computed(() => sessions.sessions.value.find((s) => s.key === key.value))
+const title = computed(() => session.value?.title || (key.value === 'main' ? 'Main chat' : 'Chat'))
+useHead({ title })
+
+watch(key, (k) => {
+  if (chat.activeKey !== k) chat.open(k).catch((e) => toast.error("Couldn't open this chat", errMsg(e)))
+}, { immediate: true })
+
+const view = computed(() => chat.view)
+const status = computed(() => chat.statusOf(key.value))
+const agentEmoji = computed(() => (conn.identity as { emoji?: string }).emoji)
+const agentName = computed(() => conn.identity.name || 'Moltis')
+const empty = computed(() => view.value?.loaded && !chat.messages.length && !chat.queue.length && !status.value.thinking)
+
+// ── composer state ──
+const text = ref('')
+const files = ref<{ id: string; file: File; url: string; kind: 'image' | 'file' }[]>([])
+const voiceState = ref<'idle' | 'recording' | 'transcribing'>('idle')
+const voiceLevel = ref(0)
+const composer = useTemplateRef<{ focus: () => void }>('composer')
+const list = useTemplateRef<{ toBottom: (smooth?: boolean) => void }>('list')
+
+const parsed = computed(() => (chat.model ? parseModelId(chat.model) : null))
+const modelBase = computed<string | null>({
+  get: () => parsed.value?.baseId ?? null,
+  set: (v) => applyModel(v, v ? (parsed.value?.effort ?? '') : ''),
+})
+const effort = computed<string>({
+  get: () => parsed.value?.effort ?? '',
+  set: (e) => applyModel(modelBase.value, e),
+})
+function applyModel(base: string | null, e: string) {
+  chat.setModel(base ? withReasoning(base, e) : '', key.value).catch((err) => toast.error("Couldn't switch model", errMsg(err)))
+}
+
+async function send() {
+  const payload = {
+    text: text.value.trim(),
+    files: files.value.map((f) => f.file),
+  }
+  files.value.forEach((f) => URL.revokeObjectURL(f.url))
+  text.value = ''
+  files.value = []
+  list.value?.toBottom()
+  try {
+    await chat.send(payload)
+  } catch (e) {
+    toast.error("Couldn't send that", errMsg(e))
+  }
+}
+async function voice(blob: Blob) {
+  voiceState.value = 'transcribing'
+  try {
+    await chat.sendVoice(blob)
+  } catch (e) {
+    toast.error('Voice message failed', errMsg(e))
+  } finally {
+    voiceState.value = 'idle'
+  }
+}
+
+// ── actions ──
+async function run(label: string, fn: () => Promise<unknown>) {
+  try {
+    await fn()
+  } catch (e) {
+    toast.error(label, errMsg(e))
+  }
+}
+async function clearChat() {
+  if (await confirm({ title: 'Clear this chat?', text: 'All messages here will be erased.', confirmLabel: 'Clear', danger: true })) run("Couldn't clear", () => chat.clear())
+}
+async function forkSession(label?: string) {
+  run("Couldn't fork", async () => {
+    const k = await sessions.fork(key.value, label ? { label } : {})
+    await navigateTo(`/c/${encodeURIComponent(k)}`)
+  })
+}
+async function forkFrom(m: ChatMessage) {
+  run("Couldn't fork", async () => {
+    const k = await chat.forkFrom(m)
+    toast.success('Forked', 'You are now in a new branch of this chat.')
+    await navigateTo(`/c/${encodeURIComponent(k)}`)
+  })
+}
+async function shareChat(visibility: 'public' | 'private' = 'public') {
+  run("Couldn't share", async () => {
+    const res = await sessions.share(key.value, visibility)
+    if (navigator.share && matchMedia('(pointer: coarse)').matches) await navigator.share({ title: title.value, url: res.url }).catch(() => {})
+    else {
+      await navigator.clipboard?.writeText(res.url)
+      toast.success('Link copied', visibility === 'public' ? 'Anyone with the link can read this chat.' : 'Only people with the secret link can read it.')
+    }
+  })
+}
+async function deleteChat() {
+  if (!await confirm({ title: `Delete “${title.value}”?`, text: "This can't be undone.", confirmLabel: 'Delete', danger: true })) return
+  run("Couldn't delete", async () => {
+    await sessions.remove(key.value)
+    await navigateTo('/')
+  })
+}
+async function exportChat() {
+  run("Couldn't export", async () => {
+    const md = await sessions.exportMarkdown(key.value, title.value)
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(new Blob([md], { type: 'text/markdown' }))
+    a.download = `${title.value.replace(/[^\w\- ]+/g, '').trim() || 'chat'}.md`
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+  })
+}
+function command(action: string, arg: string) {
+  if (action === 'new') navigateTo('/')
+  else if (action === 'clear') clearChat()
+  else if (action === 'compact') run("Couldn't compact", () => chat.compact())
+  else if (action === 'fork') forkSession(arg || undefined)
+  else if (action === 'abort') run("Couldn't stop", () => chat.abort())
+}
+function edit(t: string) {
+  text.value = t
+  composer.value?.focus()
+}
+
+const menu = computed(() => [
+  { label: 'Share link', icon: 'lucide:share', onSelect: () => shareChat('public') },
+  { label: 'Share privately', icon: 'lucide:lock', onSelect: () => shareChat('private') },
+  { label: 'Fork this chat', icon: 'lucide:git-branch', onSelect: () => forkSession() },
+  { label: 'Summarise to save memory', icon: 'lucide:shrink', onSelect: () => run("Couldn't compact", () => chat.compact()) },
+  { label: 'Export as Markdown', icon: 'lucide:download', onSelect: exportChat },
+  'divider' as const,
+  { label: 'Clear messages', icon: 'lucide:eraser', danger: true, onSelect: clearChat },
+  ...(key.value !== 'main' ? [{ label: 'Delete chat', icon: 'lucide:trash-2', danger: true, onSelect: deleteChat }] : []),
+])
+
+// ── lightbox ──
+const lightbox = reactive({ open: false, index: 0, images: [] as { url: string; name?: string }[] })
+function openImage(url: string, all: { url: string; name?: string }[]) {
+  lightbox.images = all.length ? all : [{ url }]
+  lightbox.index = Math.max(0, lightbox.images.findIndex((i) => i.url === url))
+  lightbox.open = true
+}
+</script>
+
+<template>
+  <div class="relative flex h-full flex-col">
+    <header class="flex h-12 shrink-0 items-center gap-2 border-b border-line px-3 sm:px-5">
+      <div class="flex min-w-0 flex-1 items-center gap-2">
+        <h1 class="truncate text-[15px] font-semibold text-fg">{{ title }}</h1>
+        <UiBadge v-if="session?.kind === 'channel'" tone="info" icon="lucide:messages-square">Channel</UiBadge>
+        <UiBadge v-else-if="session?.kind === 'cron'" tone="warning" icon="lucide:alarm-clock">Routine</UiBadge>
+      </div>
+      <UiTooltip v-if="chat.contextUsage" :text="`Memory used: ${chat.contextUsage.percent}% of what I can hold`" side="bottom">
+        <span class="flex h-8 items-center gap-1.5 rounded-pill px-2 text-[12px] text-faint tabular-nums" tabindex="0">
+          <svg viewBox="0 0 20 20" class="size-4 -rotate-90" aria-hidden="true">
+            <circle cx="10" cy="10" r="8" fill="none" stroke="currentColor" stroke-opacity="0.2" stroke-width="3" />
+            <circle
+              cx="10" cy="10" r="8" fill="none" stroke-width="3" stroke-linecap="round"
+              :stroke="chat.contextUsage.percent > 85 ? 'var(--c-danger)' : chat.contextUsage.percent > 60 ? 'var(--c-warning)' : 'var(--c-accent)'"
+              :stroke-dasharray="`${(chat.contextUsage.percent / 100) * 50.3} 50.3`"
+            />
+          </svg>
+          {{ chat.contextUsage.percent }}%
+        </span>
+      </UiTooltip>
+      <UiMenu :items="menu" label="Chat options" />
+    </header>
+
+    <div v-if="view?.loading && !chat.messages.length" class="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-5 px-4 pt-8 sm:px-6">
+      <UiSkeleton class="ml-auto h-12 w-2/3 rounded-3xl" />
+      <UiSkeleton class="h-24 w-full" />
+      <UiSkeleton class="ml-auto h-10 w-1/2 rounded-3xl" />
+      <UiSkeleton class="h-32 w-5/6" />
+    </div>
+    <div v-else-if="view?.error && !chat.messages.length" class="grid flex-1 place-items-center px-6">
+      <UiEmpty icon="lucide:cloud-off" title="Couldn't load this chat" :text="view.error">
+        <template #action><UiButton icon="lucide:rotate-ccw" @click="chat.reload()">Try again</UiButton></template>
+      </UiEmpty>
+    </div>
+    <div v-else-if="empty" class="dot-grid bg-aura scroll-y flex flex-1 flex-col justify-center py-8">
+      <ChatEmptyState :orb-state="voiceState === 'recording' ? 'listening' : 'idle'" :level="voiceLevel" :agent-name="agentName" :user-name="(conn.identity as { user_name?: string }).user_name" @pick="(s) => { text = s; composer?.focus() }" />
+    </div>
+    <ChatMessageList
+      v-else
+      ref="list"
+      :messages="chat.messages"
+      :queue="chat.queue"
+      :session-key="key"
+      :status="status"
+      :agent-emoji="agentEmoji"
+      :has-more="view?.hasMore"
+      :loading-older="view?.loadingOlder"
+      :feedback="chat.feedbackEnabled"
+      @load-older="chat.loadOlder()"
+      @retry="run(`Couldn't retry`, () => chat.retry('again'))"
+      @continue="run(`Couldn't continue`, () => chat.continueRun())"
+      @share="shareChat()"
+      @fork="forkFrom"
+      @speak="(m) => run(`Couldn't read it aloud`, () => chat.voiceIt(m))"
+      @rate="(m, s) => run(`Couldn't save feedback`, () => chat.rate(m, s))"
+      @edit="edit"
+      @dismiss="chat.dismiss"
+      @image="openImage"
+    />
+
+    <div class="mx-auto w-full max-w-3xl shrink-0 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-5">
+      <Transition name="rise">
+        <div v-if="chat.queue.length" class="mb-2 flex items-center justify-between gap-2 rounded-2xl bg-accent-soft px-3.5 py-2 text-[13px] text-accent">
+          <span class="flex items-center gap-1.5"><Icon name="lucide:clock" class="size-4" />{{ chat.queue.length }} message{{ chat.queue.length === 1 ? '' : 's' }} waiting for this reply</span>
+          <button type="button" class="press rounded-pill px-2.5 py-1 font-semibold hover:bg-accent/15" @click="run(`Couldn't cancel`, () => chat.cancelQueued())">Cancel</button>
+        </div>
+      </Transition>
+      <ChatComposer
+        ref="composer"
+        v-model="text"
+        v-model:files="files"
+        v-model:model="modelBase"
+        v-model:reasoning="effort"
+        :models="choices"
+        :busy="status.replying"
+        :disabled="conn.status !== 'connected'"
+        :transcribing="voiceState === 'transcribing'"
+        :placeholder="view?.commandMode ? 'Shell command…' : `Message ${agentName}`"
+        autofocus
+        @send="send"
+        @abort="run(`Couldn't stop`, () => chat.abort())"
+        @voice="voice"
+        @voice-level="voiceLevel = $event"
+        @voice-state="voiceState = $event"
+        @command="command"
+      />
+    </div>
+
+    <ChatApprovalSheet :approvals="chat.activeApprovals" @resolve="(id, ok) => run(`Couldn't answer`, () => chat.resolveApproval(id, ok ? 'approved' : 'denied'))" />
+    <ChatLightbox v-model:open="lightbox.open" v-model:index="lightbox.index" :images="lightbox.images" />
+  </div>
+</template>

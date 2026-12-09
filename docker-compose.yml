@@ -83,6 +83,28 @@ services:
     volumes:
       - moltis-tailscale:/var/lib/tailscale
 
+  # Static SPA shell + reverse proxy in front of Moltis (image built by .github/workflows/ui-image.yml).
+  # Only this service needs a domain: the UI forwards /api, /ws, /share, /auth, /.well-known and /health
+  # to moltis:13131 over the compose network, so the API never has to be exposed separately.
+  ui:
+    image: ghcr.io/aft1n/moltis-ui:latest
+    pull_policy: always
+    restart: unless-stopped
+    depends_on:
+      moltis:
+        condition: service_started
+    environment:
+      # Upstream for every proxied path (Caddyfile default is the same).
+      MOLTIS_UPSTREAM: moltis:13131
+      # Coolify magic var: asks Coolify to give this service a domain on port 8080.
+      SERVICE_FQDN_UI_8080: '${SERVICE_FQDN_UI_8080:-}'
+    healthcheck:
+      test: [CMD-SHELL, 'wget -qO- http://127.0.0.1:8080/ >/dev/null || exit 1']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
 volumes:
   moltis-data:
   moltis-tailscale:

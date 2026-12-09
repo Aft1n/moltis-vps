@@ -1,0 +1,369 @@
+// Sessions: list/search/mutate/fork/share plus the pure helpers the sidebar and chat page share.
+// Contract: docs/API-MAP.md ("Sessions"). Shared composable: one fetch/one listener set for the whole app.
+import { computed, ref, shallowRef, type ComputedRef, type Ref, type ShallowRef } from 'vue'
+import { api } from '~/core/api'
+import { asArray, createSharedComposable, errMsg, uuid } from '~/api/shared'
+import { useMoltis } from '~/composables/useMoltis'
+import { useChatStore } from '~/stores/chat'
+
+export interface SessionEntry {
+  key: string
+  id: string
+  label: string | null
+  preview: string | null
+  model: string | null
+  messageCount: number
+  lastSeenMessageCount: number
+  createdAt: number
+  updatedAt: number
+  version: number
+  archived: boolean
+  agentId: string | null
+  agent_id: string | null
+  projectId: string | null
+  modeId: string | null
+  mode_id: string | null
+  node_id: string | null
+  mcpDisabled: boolean
+  sandbox_enabled: boolean | null
+  sandbox_image: string | null
+  worktree_branch: string | null
+  parentSessionKey: string | null
+  forkPoint: number | null
+  channelBinding: string | null
+  activeChannel: boolean
+  externalAgentKind: string | null
+  replying: boolean
+}
+
+export type SessionKind = 'main' | 'chat' | 'channel' | 'cron'
+
+export interface SessionItem extends SessionEntry {
+  replying: boolean
+  unread: boolean
+  title: string
+  kind: SessionKind
+}
+
+export interface SearchHit {
+  sessionKey: string
+  snippet: string
+  role?: string
+  messageIndex?: number
+  label?: string | null
+  archived?: boolean
+}
+
+export interface SessionShare {
+  id: string
+  url: string
+  visibility: 'public' | 'private'
+  accessKey?: string
+  createdAt?: number
+  [k: string]: unknown
+}
+
+export interface ChannelBinding {
+  channel_type?: string
+  account_id?: string
+  chat_id?: string
+  thread_id?: string
+  [k: string]: unknown
+}
+
+interface SessionsPage {
+  sessions: SessionEntry[]
+  hasMore?: boolean
+  nextCursor?: string | null
+  total?: number
+}
+
+// ── Pure helpers ────────────────────────────────────────────────────────────
+
+export const sessionKind = (key: string): SessionKind => {
+  if (key === 'main') return 'main'
+  if (key.startsWith('cron:')) return 'cron'
+  if (key.startsWith('session:') || key.startsWith('web:')) return 'chat'
+  return 'channel'
+}
+
+/** Channel type prefix of a channel-bound key ("telegram:acct:chat" -> "telegram"). */
+export function channelOfKey(key: string): string | null {
+  if (sessionKind(key) !== 'channel') return null
+  return key.split(':')[0] || null
+}
+
+export function channelBindingOf(entry: SessionEntry | null | undefined): ChannelBinding | null {
+  if (!entry?.channelBinding) return null
+  try {
+    const parsed: unknown = JSON.parse(entry.channelBinding)
+    return parsed && typeof parsed === 'object' ? (parsed as ChannelBinding) : null
+  } catch {
+    return null
+  }
+}
+
+export const canUnbindChannel = (entry: SessionEntry | null | undefined) => !!channelBindingOf(entry)
+export const canRename = (key: string) => key !== 'main' && !key.startsWith('cron:')
+export const canArchive = (entry: SessionEntry) => sessionKind(entry.key) !== 'main'
+export const canDelete = (entry: SessionEntry) => sessionKind(entry.key) !== 'main'
+
+/** Human title: explicit label, else the first user line from the preview, else a kind-ish fallback. */
+export function sessionTitle(entry: SessionEntry): string {
+  const label = entry.label?.trim()
+  if (label) return label
+  const preview = (entry.preview || '').replace(/\s+/g, ' ').trim()
+  if (preview) return preview.length > 48 ? `${preview.slice(0, 47)}…` : preview
+  const kind = sessionKind(entry.key)
+  if (kind === 'main') return 'New chat'
+  const ch = channelOfKey(entry.key)
+  if (ch) return `${ch[0]?.toUpperCase() ?? ''}${ch.slice(1)} chat`
+  return 'Chat'
+}
+
+export function groupByDate(items: SessionItem[], now = Date.now()): { label: string; items: SessionItem[] }[] {
+  const day = 86_400_000
+  const buckets: { label: string; test: (t: number) => boolean }[] = [
+    { label: 'Today', test: (t) => now - t < day },
+    { label: 'Yesterday', test: (t) => now - t < 2 * day },
+    { label: 'Previous 7 days', test: (t) => now - t < 7 * day },
+    { label: 'Previous 30 days', test: (t) => now - t < 30 * day },
+  ]
+  const out: { label: string; items: SessionItem[] }[] = []
+  const rest: SessionItem[] = []
+  for (const b of buckets) {
+    const list = items.filter((s) => b.test(s.updatedAt || s.createdAt))
+    if (list.length) out.push({ label: b.label, items: list })
+  }
+  for (const s of items) {
+    if (!buckets.some((b) => b.test(s.updatedAt || s.createdAt))) rest.push(s)
+  }
+  if (rest.length) out.push({ label: 'Older', items: rest })
+  return out
+}
+
+/** Depth-first fork tree: indent each session under its parent (orphans first). */
+export function buildForkTree(items: SessionItem[]): { item: SessionItem; depth: number }[] {
+  const byParent = new Map<string, SessionItem[]>()
+  const keys = new Set(items.map((s) => s.key))
+  for (const s of items) {
+    const parent = s.parentSessionKey && keys.has(s.parentSessionKey) ? s.parentSessionKey : ''
+    const list = byParent.get(parent) ?? []
+    list.push(s)
+    byParent.set(parent, list)
+  }
+  const out: { item: SessionItem; depth: number }[] = []
+  const walk = (parent: string, depth: number) => {
+    for (const item of byParent.get(parent) ?? []) {
+      out.push({ item, depth })
+      walk(item.key, depth + 1)
+    }
+  }
+  walk('', 0)
+  return out
+}
+
+// ── Shared composable ──────────────────────────────────────────────────────
+
+interface SessionsState {
+  entries: ShallowRef<SessionEntry[]>
+  sessions: ComputedRef<SessionItem[]>
+  loading: Ref<boolean>
+  error: Ref<string | null>
+  hasMore: Ref<boolean>
+  total: Ref<number>
+  refresh: (opts?: { includeArchived?: boolean; silent?: boolean }) => Promise<void>
+  loadMore: () => Promise<void>
+  get: (key: string) => SessionEntry | undefined
+  search: (query: string, opts?: { includeArchived?: boolean; limit?: number }) => Promise<SearchHit[]>
+  rename: (key: string, label: string) => Promise<void>
+  archive: (key: string, archived?: boolean) => Promise<void>
+  patch: (key: string, fields: Record<string, unknown>) => Promise<void>
+  generateTitle: (key: string) => Promise<string>
+  remove: (key: string, opts?: { force?: boolean }) => Promise<void>
+  reset: (key: string) => Promise<void>
+  fork: (key: string, opts?: { forkPoint?: number; label?: string }) => Promise<string>
+  branches: (key: string) => Promise<{ key: string; label?: string | null; forkPoint?: number | null; messageCount?: number; createdAt?: number }[]>
+  share: (key: string, visibility?: 'public' | 'private') => Promise<SessionShare>
+  listShares: (key: string) => Promise<SessionShare[]>
+  revokeShare: (id: string) => Promise<void>
+  clearAll: () => Promise<number>
+  unbindChannel: (key: string) => Promise<void>
+  exportMarkdown: (key: string, title?: string) => Promise<string>
+}
+
+export const useSessions = createSharedComposable((): SessionsState => {
+  const chat = useChatStore()
+  const { rpc, on, onReady } = useMoltis()
+  const entries = shallowRef<SessionEntry[]>([])
+  const loading = ref(false)
+  const error = ref<string | null>(null)
+  const hasMore = ref(false)
+  const total = ref(0)
+  const cursor = ref<string | null>(null)
+  let timer: ReturnType<typeof setTimeout> | null = null
+
+  const sessions = computed<SessionItem[]>(() => {
+    const items = entries.value.map((e): SessionItem => ({
+      ...e,
+      replying: chat.statusOf(e.key)?.replying ?? e.replying ?? false,
+      unread: chat.statusOf(e.key)?.unread ?? false,
+      title: sessionTitle(e),
+      kind: sessionKind(e.key),
+    }))
+    return items.sort((a, b) => {
+      if (a.kind === 'main' && b.kind !== 'main') return -1
+      if (b.kind === 'main' && a.kind !== 'main') return 1
+      return (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt)
+    })
+  })
+
+  async function refresh(opts: { includeArchived?: boolean; silent?: boolean } = {}) {
+    if (!opts.silent) loading.value = true
+    try {
+      const page = await api<SessionsPage>(`/api/sessions?limit=200${opts.includeArchived ? '&includeArchived=true' : ''}`)
+      entries.value = asArray<SessionEntry>(page, 'sessions')
+      hasMore.value = page.hasMore ?? false
+      cursor.value = page.nextCursor ?? null
+      total.value = page.total ?? entries.value.length
+      error.value = null
+    } catch (e) {
+      error.value = errMsg(e, "Couldn't load chats")
+    } finally {
+      loading.value = false
+    }
+  }
+
+  async function loadMore() {
+    if (!hasMore.value || !cursor.value) return
+    try {
+      const page = await api<SessionsPage>(`/api/sessions?limit=200&cursor=${encodeURIComponent(cursor.value)}`)
+      entries.value = [...entries.value, ...asArray<SessionEntry>(page, 'sessions')]
+      hasMore.value = page.hasMore ?? false
+      cursor.value = page.nextCursor ?? null
+    } catch (e) {
+      error.value = errMsg(e, "Couldn't load more chats")
+    }
+  }
+
+  const get = (key: string) => entries.value.find((e) => e.key === key)
+
+  async function patch(key: string, fields: Record<string, unknown>) {
+    await rpc('sessions.patch', { key, ...fields })
+    await refresh({ silent: true })
+  }
+
+  async function rename(key: string, label: string) {
+    await patch(key, { label: label.trim() || null })
+  }
+  async function archive(key: string, archived = true) {
+    await patch(key, { archived })
+  }
+  async function unbindChannel(key: string) {
+    await patch(key, { channelBinding: null })
+  }
+
+  async function generateTitle(key: string): Promise<string> {
+    const res = await rpc<{ label?: string; title?: string }>('sessions.generate_title', { key })
+    const label = res?.label ?? res?.title ?? ''
+    if (label) await refresh({ silent: true })
+    return label
+  }
+
+  async function search(query: string, opts: { includeArchived?: boolean; limit?: number } = {}): Promise<SearchHit[]> {
+    const q = query.trim()
+    if (!q) return []
+    const res = await rpc<unknown>('sessions.search', { query: q, limit: opts.limit ?? 20, includeArchived: opts.includeArchived ?? false })
+    return asArray<SearchHit>(res, 'hits').concat(asArray<SearchHit>(res, 'results'))
+  }
+
+  async function remove(key: string, opts: { force?: boolean } = {}) {
+    await rpc('sessions.delete', { key, force: opts.force ?? false })
+    entries.value = entries.value.filter((e) => e.key !== key)
+  }
+
+  async function reset(key: string) {
+    await rpc('sessions.reset', { key })
+    await refresh({ silent: true })
+  }
+
+  async function fork(key: string, opts: { forkPoint?: number; label?: string } = {}): Promise<string> {
+    const res = await rpc<{ sessionKey?: string; key?: string }>('sessions.fork', { key, forkPoint: opts.forkPoint, label: opts.label })
+    const newKey = res?.sessionKey ?? res?.key ?? ''
+    if (!newKey) throw new Error('fork returned no session key')
+    await refresh({ silent: true })
+    return newKey
+  }
+
+  async function branches(key: string) {
+    const res = await rpc<unknown>('sessions.branches', { key })
+    return asArray<{ key: string; label?: string | null; forkPoint?: number | null; messageCount?: number; createdAt?: number }>(res, 'branches')
+  }
+
+  async function share(key: string, visibility: 'public' | 'private' = 'public'): Promise<SessionShare> {
+    const res = await rpc<SessionShare>('sessions.share.create', { key, visibility })
+    const accessKey = res.accessKey ?? res.access_key
+    const url = res.url || `${location.origin}/share/${res.id}${accessKey ? `?k=${accessKey}` : ''}`
+    return { ...res, url, visibility }
+  }
+
+  async function listShares(key: string): Promise<SessionShare[]> {
+    const res = await rpc<unknown>('sessions.share.list', { key })
+    return asArray<SessionShare>(res, 'shares')
+  }
+
+  async function revokeShare(id: string) {
+    await rpc('sessions.share.revoke', { id })
+  }
+
+  async function clearAll(): Promise<number> {
+    const res = await rpc<{ deleted?: number } | number>('sessions.clear_all')
+    await refresh({ silent: true })
+    return typeof res === 'number' ? res : (res?.deleted ?? 0)
+  }
+
+  /** Whole conversation as Markdown, paged from the history REST route. */
+  async function exportMarkdown(key: string, title?: string): Promise<string> {
+    interface HistoryMessage { role?: string; content?: unknown; createdAt?: number }
+    const chunks: string[] = [`# ${title || get(key)?.label || 'Chat'}\n`]
+    let seen = 0
+    for (let page = 0; page < 40; page++) {
+      const res = await api<{ messages?: HistoryMessage[]; total?: number }>(
+        `/api/sessions/${encodeURIComponent(key)}/history?limit=500&offset=${seen}`,
+      )
+      const messages = asArray<HistoryMessage>(res, 'messages')
+      if (!messages.length) break
+      for (const m of messages) {
+        const body = typeof m.content === 'string'
+          ? m.content
+          : asArray<{ type?: string; text?: string }>(m.content).map((part) => (part.type === 'text' ? part.text ?? '' : '')).join('')
+        if (!body.trim()) continue
+        chunks.push(`\n**${m.role === 'user' ? 'You' : 'Assistant'}**\n\n${body.trim()}\n`)
+      }
+      seen += messages.length
+      const total = Number(res.total ?? 0)
+      if (total && seen >= total) break
+    }
+    return chunks.join('\n')
+  }
+
+  // Live updates: created/patched/deleted, plus a debounced refresh after chat turns settle.
+  const schedule = () => {
+    if (timer) clearTimeout(timer)
+    timer = setTimeout(() => { refresh({ silent: true }) }, 600)
+  }
+  on('session', schedule)
+  on('chat', (p: { state?: string }) => {
+    if (p.state === 'final' || p.state === 'error' || p.state === 'aborted' || p.state === 'session_cleared' || p.state === 'channel_user') schedule()
+  })
+  onReady(() => { refresh({ silent: true }) })
+
+  return {
+    entries, sessions, loading, error, hasMore, total,
+    refresh, loadMore, get, search, rename, archive, patch, generateTitle, remove, reset, fork, branches,
+    share, listShares, revokeShare, clearAll, unbindChannel, exportMarkdown,
+  }
+})
+
+/** New session key for a web chat (server accepts any `session:<uuid>` key). */
+export const newSessionKey = () => `session:${uuid()}`
