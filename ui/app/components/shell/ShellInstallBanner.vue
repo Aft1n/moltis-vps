@@ -9,7 +9,7 @@ const show = computed(() => install.shouldPrompt.value && !route.path.startsWith
     <div
       v-if="show"
       class="fixed inset-x-3 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-40 mx-auto max-w-md lg:right-6 lg:bottom-6 lg:left-auto lg:mx-0"
-      role="dialog"
+      role="region"
       aria-label="Install Moltis"
     >
       <div class="glass flex items-center gap-3 rounded-3xl p-3 pr-2 shadow-lift">
