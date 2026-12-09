@@ -12,7 +12,6 @@
 | `TS_AUTHKEY` | yes | Pre-authorized, non-ephemeral key. One-time is fine; identity persists in `moltis-tailscale`. |
 | `OPENDESIGN_API_KEY` | yes | Open Design Cloud console → API keys. |
 | `TS_HOSTNAME` | no | Default `moltis`. |
-| `OPENDESIGN_MODELS` | no | JSON array pinned first in the picker. Everything from `/v1/models` is discovered anyway. |
 | `OPENDESIGN_BASE_URL` | no | Default `https://amr-link.open-design.ai/v1`. |
 | `SERVICE_PASSWORD_MOLTIS` | auto | Coolify generates it; this is the web UI login. |
 

@@ -28,11 +28,10 @@ services:
       MOLTIS_DATA_DIR: /data
 
       # Open Design Cloud as an OpenAI-compatible provider (Chat Completions).
-      # Models are auto-discovered from /v1/models; `models` only pins the picker order.
+      # Models are auto-discovered from /v1/models.
       MOLTIS_PROVIDERS__CUSTOM-OPENDESIGN__ENABLED: 'true'
       MOLTIS_PROVIDERS__CUSTOM-OPENDESIGN__BASE_URL: '${OPENDESIGN_BASE_URL:-https://amr-link.open-design.ai/v1}'
       MOLTIS_PROVIDERS__CUSTOM-OPENDESIGN__API_KEY: '${OPENDESIGN_API_KEY:?Set OPENDESIGN_API_KEY in Coolify}'
-      MOLTIS_PROVIDERS__CUSTOM-OPENDESIGN__MODELS: '${OPENDESIGN_MODELS:-["deepseek-v4.1-flash","deepseek-v4-pro","gpt-6-luna","claude-haiku-5.5","glm-5.4","kimi-k2.7-code","minimax-m4"]}'
       MOLTIS_PROVIDERS__CUSTOM-OPENDESIGN__ALIAS: opendesign
     volumes:
       - moltis-data:/data
