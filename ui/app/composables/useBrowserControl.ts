@@ -1,0 +1,214 @@
+import type { MaybeRefOrGetter } from 'vue'
+import { moltis } from '~/core/rpc'
+import { errMsg } from '~/api/shared'
+import { ACTIVE_REF_SCRIPT, keyScript, normalizeBrowserUrl, pickElement, pointClickScript, screenshotSrc } from '~/utils/browser'
+import type { BrowserAction, BrowserKey, BrowserRefElement, BrowserResponse } from '~/utils/browser'
+
+export interface BrowserControlOptions {
+  /** Browser session id from the agent's `browser.request` response, exposed as `session_id`. */
+  sessionId?: MaybeRefOrGetter<string | null | undefined>
+  /** Screenshot refresh cadence while the view is open. */
+  pollMs?: number
+}
+
+/**
+ * Drive the gateway browser session behind the `browser.request` RPC.
+ * All actions need an existing `session_id` (the schema creates a new browser
+ * otherwise, which would not be the agent's page).
+ */
+export function useBrowserControl(options: BrowserControlOptions = {}) {
+  const sessionId = ref(toValue(options.sessionId) || '')
+  const screenshot = shallowRef<string | null>(null)
+  const dpr = ref(1)
+  const pageUrl = ref('')
+  const pageTitle = ref('')
+  const pending = ref(true)
+  const busy = ref(false)
+  const error = ref<string | null>(null)
+  const focusedRef = ref<number | null>(null)
+  const active = computed(() => !!sessionId.value)
+
+  let timer: number | null = null
+  let ticking = false
+
+  watch(
+    () => toValue(options.sessionId) || '',
+    (id) => {
+      if (id === sessionId.value) return
+      sessionId.value = id
+      screenshot.value = null
+      pending.value = true
+      focusedRef.value = null
+      if (!id) {
+        error.value = null
+        return
+      }
+      void load()
+    },
+  )
+
+  async function call(action: BrowserAction, timeoutMs = 60000): Promise<BrowserResponse> {
+    if (!sessionId.value) throw new Error('No browser session')
+    const res = await moltis.rpc<BrowserResponse>(
+      'browser.request',
+      { session_id: sessionId.value, ...action },
+      timeoutMs,
+    )
+    if (!res.success) throw new Error(res.error || 'Browser action failed')
+    if (res.screenshot) {
+      screenshot.value = screenshotSrc(res.screenshot)
+      if (res.screenshot_scale && res.screenshot_scale > 0) dpr.value = res.screenshot_scale
+    }
+    if (res.snapshot) {
+      if (res.snapshot.url) pageUrl.value = res.snapshot.url
+      if (res.snapshot.title) pageTitle.value = res.snapshot.title
+    }
+    if (res.url) pageUrl.value = res.url
+    if (typeof res.title === 'string' && res.title) pageTitle.value = res.title
+    const info = res.result as { url?: string; title?: string } | null
+    if (info && typeof info === 'object') {
+      if (typeof info.url === 'string') pageUrl.value = info.url
+      if (typeof info.title === 'string') pageTitle.value = info.title
+    }
+    return res
+  }
+
+  async function load() {
+    if (!sessionId.value || ticking) return
+    ticking = true
+    try {
+      await call({ action: 'evaluate', code: '({url: location.href, title: document.title})' })
+      await call({ action: 'screenshot' })
+      error.value = null
+    } catch (e) {
+      error.value = errMsg(e, 'Could not refresh the browser view')
+    } finally {
+      pending.value = false
+      ticking = false
+    }
+  }
+
+  async function act(action: BrowserAction) {
+    if (busy.value || !sessionId.value) return
+    busy.value = true
+    error.value = null
+    try {
+      await call(action)
+      await load()
+    } catch (e) {
+      error.value = errMsg(e)
+    } finally {
+      busy.value = false
+    }
+  }
+
+  function navigate(raw: string) {
+    const url = normalizeBrowserUrl(raw)
+    if (!url) {
+      error.value = 'That does not look like a web address.'
+      return
+    }
+    focusedRef.value = null
+    void act({ action: 'navigate', url })
+  }
+
+  function back() {
+    focusedRef.value = null
+    void act({ action: 'back' })
+  }
+
+  function reload() {
+    focusedRef.value = null
+    void act({ action: 'refresh' })
+  }
+
+  /** `x`/`y` are CSS viewport pixels (BrowserView divides screenshot pixels by `dpr`). */
+  async function clickPoint(x: number, y: number) {
+    if (busy.value || !sessionId.value) return
+    busy.value = true
+    error.value = null
+    try {
+      let target: BrowserRefElement | null = null
+      try {
+        const snap = await call({ action: 'snapshot' })
+        target = pickElement(snap.snapshot?.elements ?? [], x, y)
+      } catch {
+        target = null
+      }
+      if (target) {
+        await call({ action: 'click', ref_: target.ref_ })
+        focusedRef.value = target.ref_
+      } else {
+        const fallback = await call({ action: 'evaluate', code: pointClickScript(x, y) })
+        const result = Number(fallback.result)
+        if (!Number.isFinite(result) || result === 0) throw new Error('Nothing clickable at that point.')
+      }
+      await load()
+    } catch (e) {
+      error.value = errMsg(e)
+    } finally {
+      busy.value = false
+    }
+  }
+
+  async function typeText(text: string) {
+    if (!text || busy.value || !sessionId.value) return
+    busy.value = true
+    error.value = null
+    try {
+      let ref = focusedRef.value
+      if (!ref) {
+        const res = await call({ action: 'evaluate', code: ACTIVE_REF_SCRIPT })
+        ref = Number(res.result)
+        if (!Number.isFinite(ref) || ref <= 0) throw new Error('Click a text field in the screenshot first.')
+      }
+      await call({ action: 'type', ref_: ref, text })
+      await load()
+    } catch (e) {
+      error.value = errMsg(e)
+    } finally {
+      busy.value = false
+    }
+  }
+
+  function pressKey(key: BrowserKey) {
+    void act({ action: 'evaluate', code: keyScript(key) })
+  }
+
+  function start() {
+    if (timer) return
+    void load()
+    timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void load()
+    }, options.pollMs ?? 1500)
+  }
+
+  function stop() {
+    clearInterval(timer ?? undefined)
+    timer = null
+  }
+
+  onScopeDispose(stop)
+
+  return {
+    sessionId,
+    screenshot,
+    dpr,
+    pageUrl,
+    pageTitle,
+    pending,
+    busy,
+    error,
+    focusedRef,
+    active,
+    load,
+    start,
+    stop,
+    navigate,
+    back,
+    reload,
+    clickPoint,
+    typeText,
+    pressKey,
+  }
+}
