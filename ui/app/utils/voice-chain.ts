@@ -34,6 +34,24 @@ export interface VoiceProvider {
 export type TtsProvider = VoiceProvider
 export type SttProvider = VoiceProvider
 
+export type VoiceKind = 'tts' | 'stt'
+
+/** Last server-active ids seen (`voice.config.get`); lets runtime chains start active-first without another RPC. */
+const activeIds: Record<VoiceKind, string | null> = { tts: null, stt: null }
+
+/** Config ids use protocol names; the provider list uses engine ids (`openai-tts`, `elevenlabs-stt`). */
+export function normalizeActiveVoiceId(kind: VoiceKind, id?: string | null): string | null {
+  if (!id || !id.trim()) return null
+  const raw = id.trim()
+  if (kind === 'tts') return raw === 'openai' ? 'openai-tts' : raw === 'google' ? 'google-tts' : raw
+  return raw === 'elevenlabs' ? 'elevenlabs-stt' : raw
+}
+
+/** Remember the provider the server considers active, so playback/STT defaults follow it. */
+export function setVoiceActiveId(kind: VoiceKind, id?: string | null): void {
+  activeIds[kind] = normalizeActiveVoiceId(kind, id)
+}
+
 export const ON_DEVICE: VoiceProvider = {
   id: 'device',
   label: 'On-device',
@@ -82,6 +100,8 @@ export function orderVoiceChain(
   providers: VoiceProvider[],
   stored: string[] = [],
   maxServerFallbacks = MAX_SERVER_FALLBACKS,
+  /** Server-active provider id (already normalized) — first when there is no saved order. */
+  activeId?: string | null,
 ): VoiceProvider[] {
   const usable = providers.filter((p) => !p.device && p.configured && p.enabled)
   const byId = new Map(usable.map((p) => [p.id, p]))
@@ -91,27 +111,37 @@ export function orderVoiceChain(
     if (p && !out.includes(p)) out.push(p)
   }
   if (!out.length) {
-    const preferred = usable.find((p) => p.preferred)
-    if (preferred) out.push(preferred)
+    const active = activeId ? usable.find((p) => p.id === activeId) : undefined
+    if (active) out.push(active)
+    else {
+      const preferred = usable.find((p) => p.preferred)
+      if (preferred) out.push(preferred)
+    }
   }
   for (const p of usable) if (!out.includes(p)) out.push(p)
   const primary = out.slice(0, maxServerFallbacks + 1)
   return [...primary, { ...ON_DEVICE }]
 }
 
-function chainFor(raw: VoiceProviderInfo[], stored: string[], maxServerFallbacks = MAX_SERVER_FALLBACKS): VoiceProvider[] {
+function chainFor(
+  kind: VoiceKind,
+  raw: VoiceProviderInfo[],
+  stored: string[],
+  maxServerFallbacks = MAX_SERVER_FALLBACKS,
+  activeId?: string | null,
+): VoiceProvider[] {
   const providers = raw.flatMap((p) => toVoiceProvider(p) ?? [])
-  return orderVoiceChain(providers, stored, maxServerFallbacks)
+  return orderVoiceChain(providers, stored, maxServerFallbacks, normalizeActiveVoiceId(kind, activeId) ?? activeIds[kind])
 }
 
 /** Ordered TTS attempts, from the current configured provider to On-device. */
-export function readTtsChain(providers: VoiceProviderInfo[] = []): TtsProvider[] {
-  return chainFor(providers, readStored(TTS_CHAIN_KEY))
+export function readTtsChain(providers: VoiceProviderInfo[] = [], activeId?: string | null): TtsProvider[] {
+  return chainFor('tts', providers, readStored(TTS_CHAIN_KEY), MAX_SERVER_FALLBACKS, activeId)
 }
 
 /** Ordered STT attempts, from the current configured provider to browser dictation. */
-export function readSttChain(providers: VoiceProviderInfo[] = []): SttProvider[] {
-  return chainFor(providers, readStored(STT_CHAIN_KEY))
+export function readSttChain(providers: VoiceProviderInfo[] = [], activeId?: string | null): SttProvider[] {
+  return chainFor('stt', providers, readStored(STT_CHAIN_KEY), MAX_SERVER_FALLBACKS, activeId)
 }
 
 /** Convenience aliases: the exact attempt lists the playback/transcription loops consume. */

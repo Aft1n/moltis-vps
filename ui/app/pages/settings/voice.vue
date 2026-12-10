@@ -5,6 +5,7 @@ import { errMsg } from '~/api/shared'
 import { isVoiceEnvPinned } from '~/utils/env-pins'
 import { useMoltis } from '~/composables/useMoltis'
 import { useConnection } from '~/stores/connection'
+import { setVoiceActiveId } from '~/utils/voice-chain'
 import VoiceRoutingCard from '~/components/settings/voice/VoiceRoutingCard.vue'
 
 const toast = useToast()
@@ -49,6 +50,11 @@ const voiceConfig = ref<{ tts?: { provider?: string | null }; stt?: { provider?:
 async function loadVoiceConfig() {
   try { voiceConfig.value = await rpc('voice.config.get', {}) } catch { voiceConfig.value = null }
 }
+
+watch(voiceConfig, (cfg) => {
+  setVoiceActiveId('tts', cfg?.tts?.provider)
+  setVoiceActiveId('stt', cfg?.stt?.provider)
+}, { immediate: true })
 
 watch(tab, (value) => {
   if (value !== 'routing') return

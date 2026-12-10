@@ -4,7 +4,7 @@ import { useMoltis } from '~/composables/useMoltis'
 import { errMsg } from '~/api/shared'
 import { isVoiceEnvPinned } from '~/utils/env-pins'
 import {
-  MAX_SERVER_FALLBACKS, ON_DEVICE, readSttChain, readTtsChain, toVoiceProvider,
+  MAX_SERVER_FALLBACKS, ON_DEVICE, readSttChain, readTtsChain, setVoiceActiveId, toVoiceProvider,
   writeSttChain, writeTtsChain, type VoiceProvider as ChainProvider,
 } from '~/utils/voice-chain'
 
@@ -28,11 +28,15 @@ const testing = ref<string | null>(null)
 const results = reactive<Record<string, TestResult>>({})
 const healthBusy = ref<string | null>(null)
 
+watch(() => props.activeId, (id) => setVoiceActiveId(props.kind, id), { immediate: true })
+
 const pinned = (id: string) => isVoiceEnvPinned(props.kind, id)
 const usable = computed<ChainProvider[]>(() => props.providers.flatMap((p) => toVoiceProvider(p) ?? []).filter((p) => p.configured && p.enabled))
 const chain = computed<ChainProvider[]>(() => {
   void revision.value
-  return props.kind === 'tts' ? readTtsChain(props.providers) : readSttChain(props.providers)
+  return props.kind === 'tts'
+    ? readTtsChain(props.providers, props.activeId)
+    : readSttChain(props.providers, props.activeId)
 })
 const serverRows = computed(() => chain.value.filter((p) => !p.device))
 const deviceRow = computed(() => chain.value.find((p) => p.device) ?? { ...ON_DEVICE })

@@ -5,7 +5,7 @@ import { playAudio } from '~/api/settings'
 import { api } from '~/core/api'
 import { moltis } from '~/core/rpc'
 import { dictationSupported, deviceSpeechSupported, plainSpeech, speakOnDevice } from '~/utils/speech'
-import type { RawVoiceProvider } from '~/utils/voice-chain'
+import { setVoiceActiveId, type RawVoiceProvider } from '~/utils/voice-chain'
 import { isLocalVoiceEndpoint, tomlVoiceEndpoint, voiceConfigSections, voiceDisplayName } from '~/utils/voiceEndpoint'
 
 interface VoiceProviderInfo {
@@ -100,6 +100,9 @@ export function probeVoiceCapabilities(force = false): Promise<void> {
     const sttList = all?.stt?.length ? all.stt : await safe<VoiceProviderInfo[]>('stt.providers') ?? []
     const tts = choose(ttsList, ttsStatus)
     const stt = choose(sttList, sttStatus)
+    // Let playback/STT chains default to the server-active provider without another config call.
+    setVoiceActiveId('tts', ttsStatus?.provider)
+    setVoiceActiveId('stt', sttStatus?.provider)
     // Providers like `openai` may point at a local OpenAI-compatible sidecar (Kokoro at tts:8880);
     // the list omits base_url for them, so fall back to the config file before claiming "external".
     if (tts.ok && !tts.endpoint) tts.endpoint = await configEndpoint('tts', ttsStatus?.provider ?? tts.provider?.id, ['base_url', 'endpoint'])
