@@ -7,8 +7,11 @@ declare global { interface Window { __WB_MANIFEST?: Array<{ url: string; revisio
 const sw = self as unknown as ServiceWorkerGlobalScope
 sw.importScripts('/sw/push.js')
 
-const PRECACHE = 'moltis-precache'
-const ASSETS = 'moltis-assets'
+// The build stamps its SHA into the registration URL (?v=); versioning the caches by it means
+// a new worker starts clean and drops the previous build's pinned assets on activate.
+const VERSION = (() => { try { return new URL(sw.location.href).searchParams.get('v') || 'dev' } catch { return 'dev' } })()
+const PRECACHE = `moltis-precache-${VERSION}`
+const ASSETS = `moltis-assets-${VERSION}`
 const MEDIA = 'moltis-media'
 const SHELL = '/index.html'
 const ASSET_MAX = 400
@@ -59,6 +62,21 @@ async function trimMedia() {
   await Promise.all(entries.slice(0, entries.length - MEDIA_MAX).map((req) => cache.delete(req)))
 }
 
+/** Network first (fresh after a deploy), cached copy only when the network fails. */
+async function networkFirst(request: Request, cacheName: string): Promise<Response> {
+  try {
+    const res = await fetch(request)
+    if (res && res.ok) {
+      try { await caches.open(cacheName).then((cache) => cache.put(request, res.clone())) } catch {}
+    }
+    return res
+  } catch (err) {
+    const hit = await caches.match(request)
+    if (hit) return hit
+    throw err
+  }
+}
+
 async function cacheFirst(request: Request, cacheName: string, ttl?: number) {
   const cache = await caches.open(cacheName)
   const hit = await cache.match(request)
@@ -96,9 +114,10 @@ sw.addEventListener('fetch', (event) => {
     )
     return
   }
-  // Hashed build assets: the precache is the source of truth offline, network fills gaps.
+  // Build assets: network first so a deploy is never papered over by an old cached CSS/JS chunk;
+  // the versioned cache only answers when the network is gone (offline first).
   if (ASSET_PATH.test(url.pathname)) {
-    event.respondWith(cacheFirst(req, ASSETS))
+    event.respondWith(networkFirst(req, ASSETS))
     return
   }
   // Agent media only; everything else goes straight to the network.
