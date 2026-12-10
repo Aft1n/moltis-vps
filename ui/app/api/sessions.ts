@@ -104,7 +104,7 @@ export function channelBindingOf(entry: SessionEntry | null | undefined): Channe
 }
 
 export const canUnbindChannel = (entry: SessionEntry | null | undefined) => !!channelBindingOf(entry)
-export const canRename = (key: string) => key !== 'main' && !key.startsWith('cron:')
+export const canRename = (key: string) => !key.startsWith('cron:')
 export const canArchive = (entry: SessionEntry) => sessionKind(entry.key) !== 'main'
 export const canDelete = (entry: SessionEntry) => sessionKind(entry.key) !== 'main'
 
