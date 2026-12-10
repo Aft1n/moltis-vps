@@ -6,6 +6,19 @@ const ENABLED_KEY = '/__moltis__/push-enabled'
 const DISABLED_KEY = '/__moltis__/push-disabled'
 
 const supported = typeof window !== 'undefined' && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
+const isSafari = typeof navigator !== 'undefined' && /Safari/.test(navigator.userAgent) && !/Chrome|CriOS|Edg/.test(navigator.userAgent)
+const isStandalone = typeof window !== 'undefined'
+  && (window.matchMedia('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone === true)
+// Safari only delivers web push to an app added to the Dock / Home Screen; subscribing elsewhere just hangs.
+const needsInstall = computed(() => supported && isSafari && !isStandalone)
+
+/** Reject instead of spinning forever when a browser promise never settles. */
+function withTimeout<T>(p: Promise<T>, ms: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error(message)), ms)
+    p.then((v) => { clearTimeout(t); resolve(v) }, (e) => { clearTimeout(t); reject(e) })
+  })
+}
 const subscribed = ref(false)
 const busy = ref(false)
 const permission = ref<NotificationPermission>(supported ? Notification.permission : 'denied')
@@ -58,13 +71,20 @@ async function refresh() {
 
 async function enable() {
   if (!supported) throw new Error('Notifications are not supported on this device')
+  if (needsInstall.value) throw new Error('On Safari, add Moltis to your Dock or Home Screen first, then turn notifications on.')
+  if (permission.value === 'denied') throw new Error('Notifications are blocked in your browser settings for this site.')
   busy.value = true
   try {
-    permission.value = await Notification.requestPermission()
+    permission.value = await withTimeout(Notification.requestPermission(), 10_000, 'The permission prompt did not answer. Try again.')
     if (permission.value !== 'granted') throw new Error('Notifications were blocked. Allow them in your browser settings.')
     const { public_key } = await api<{ public_key: string }>('/api/push/vapid-key')
-    const reg = await navigator.serviceWorker.ready
-    const sub = (await reg.pushManager.getSubscription()) ?? await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(public_key) })
+    const reg = await withTimeout(navigator.serviceWorker.ready, 10_000, "The app is still loading its service worker. Reload once and try again.")
+    const existing = await withTimeout(reg.pushManager.getSubscription(), 8_000, "The browser didn't answer about existing notifications. Reload and try again.")
+    const sub = existing ?? await withTimeout(
+      reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(public_key) }),
+      25_000,
+      "The browser's push service didn't answer. Check your connection, or try Chrome/Safari with the app installed.",
+    )
     await api('/api/push/subscribe', {
       method: 'POST',
       // revive: an explicit Enable clears a durable revocation marker (server answers 410 without it).
@@ -119,5 +139,5 @@ function currentSession() {
 
 /** `const push = usePush(); await push.enable()`. */
 export function usePush() {
-  return { supported, subscribed: readonly(subscribed), busy: readonly(busy), permission: readonly(permission), enable, disable, refresh, reportPresence }
+  return { supported, subscribed: readonly(subscribed), busy: readonly(busy), permission: readonly(permission), needsInstall, enable, disable, refresh, reportPresence }
 }

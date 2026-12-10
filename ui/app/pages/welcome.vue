@@ -76,11 +76,15 @@ watch(isSwiping, (s) => {
             >{{ c }}</span>
           </div>
           <div v-if="last" class="mt-4 flex flex-col gap-2.5">
-            <div v-if="push.supported" class="flex items-center gap-3 rounded-2xl border border-line bg-surface p-3.5">
+            <div v-if="push.needsInstall.value" class="rounded-2xl border border-line bg-surface p-3.5 text-[13px] leading-relaxed text-muted">
+              Safari only allows notifications for an installed app: use <strong class="text-fg">File → Add to Dock</strong> (macOS) or Share → Add to Home Screen (iOS), open Moltis from there, then turn them on in Settings → Notifications.
+            </div>
+            <div v-else-if="push.supported" class="flex items-center gap-3 rounded-2xl border border-line bg-surface p-3.5">
               <Icon name="lucide:bell-ring" class="size-5 shrink-0 text-accent" aria-hidden="true" />
               <span class="min-w-0 flex-1 text-[15px] text-fg">Notifications</span>
               <UiBadge v-if="push.subscribed.value" tone="success" icon="lucide:check">On</UiBadge>
-              <UiButton v-else size="sm" :loading="push.busy.value" @click="enablePush">Turn on</UiButton>
+              <UiButton v-else-if="!push.needsInstall.value" size="sm" :loading="push.busy.value" @click="enablePush">Turn on</UiButton>
+              <UiBadge v-else tone="warning">Add to Dock first</UiBadge>
             </div>
             <div v-if="install.canInstall.value" class="flex items-center gap-3 rounded-2xl border border-line bg-surface p-3.5">
               <Icon name="lucide:smartphone" class="size-5 shrink-0 text-accent" aria-hidden="true" />
