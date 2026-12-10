@@ -209,6 +209,8 @@ services:
   ui-fetch:
     image: curlimages/curl:latest
     restart: 'no'
+    # Root: the ui-site volume was written by earlier images under other uids.
+    user: '0:0'
     command:
       - sh
       - -c
