@@ -3,6 +3,7 @@ import { NAV } from '~/nav'
 import { useAgents } from '~/api/agents'
 import { SETTINGS_HUB } from '~/nav'
 import { SHORTCUTS, navShortcut, shortcutLabel } from '~/composables/useShortcuts'
+import CrewStack from '~/components/shell/CrewStack.vue'
 
 const route = useRoute()
 const conn = useConnection()
