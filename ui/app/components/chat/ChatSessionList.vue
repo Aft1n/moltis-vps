@@ -11,6 +11,8 @@ const { sessions, loading, error, hasMore, refresh, loadMore, search, rename, ar
 const activeKey = computed(() => (route.path.startsWith('/c/') ? decodeURIComponent(String(route.params.key ?? '')) : ''))
 const showArchived = ref(false)
 const query = ref('')
+const searchInput = useTemplateRef<{ focus: () => void }>('searchInput')
+onMounted(() => window.addEventListener('moltis:focus-search', () => searchInput.value?.focus()))
 const debounced = refDebounced(query, 250)
 const hits = shallowRef<Awaited<ReturnType<typeof search>>>([])
 const searching = ref(false)
@@ -126,7 +128,7 @@ function rel(ts: number) {
 <template>
   <div class="flex flex-col">
     <div class="shrink-0 px-3 pb-2">
-      <UiInput v-model="query" icon="lucide:search" placeholder="Search chats" clearable aria-label="Search chats" class="!h-10" />
+      <UiInput ref="searchInput" v-model="query" icon="lucide:search" placeholder="Search chats" clearable aria-label="Search chats" class="!h-10" />
     </div>
 
     <div class="scroll-y min-h-0 flex-1 px-2 pb-3">

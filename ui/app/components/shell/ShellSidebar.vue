@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { NAV } from '~/nav'
+import { SHORTCUTS, navShortcut, shortcutLabel } from '~/composables/useShortcuts'
 
 const route = useRoute()
 const conn = useConnection()
@@ -15,6 +16,9 @@ function isActive(to: string) {
   return route.path === to || route.path.startsWith(`${to}/`)
 }
 watch(manageActive, (a) => { if (a) manageOpen.value = true }, { immediate: true })
+// ⌘B toggles the sidebar from anywhere (layout broadcasts).
+onMounted(() => window.addEventListener('moltis:toggle-sidebar', () => { collapsed.value = !collapsed.value }))
+onScopeDispose(() => window.removeEventListener('moltis:toggle-sidebar', () => { collapsed.value = !collapsed.value }))
 </script>
 
 <template>
@@ -42,14 +46,16 @@ watch(manageActive, (a) => { if (a) manageOpen.value = true }, { immediate: true
     <UiIconButton v-if="collapsed" icon="lucide:panel-left-open" label="Expand sidebar" size="sm" class="mx-auto mb-1" @click="collapsed = false" />
 
     <div :class="['shrink-0 pb-2', collapsed ? 'px-3' : 'px-3']">
-      <UiTooltip v-if="collapsed" text="New chat" side="right">
+      <UiTooltip v-if="collapsed" :text="`New chat · ${shortcutLabel(SHORTCUTS.newChat)}`" side="right">
         <UiIconButton icon="lucide:square-pen" label="New chat" variant="solid" to="/" class="mx-auto" />
       </UiTooltip>
-      <UiButton v-else variant="solid" icon="lucide:square-pen" to="/" block>New chat</UiButton>
+      <UiTooltip v-else :text="`New chat · ${shortcutLabel(SHORTCUTS.newChat)}`" side="bottom">
+        <UiButton variant="solid" icon="lucide:square-pen" to="/" block :title="shortcutLabel(SHORTCUTS.newChat)">New chat</UiButton>
+      </UiTooltip>
     </div>
 
     <nav class="flex shrink-0 flex-col gap-0.5 px-3 pt-1">
-      <ShellNavLink v-for="n in main" :key="n.to" :item="n" :active="isActive(n.to)" :collapsed="collapsed" />
+      <ShellNavLink v-for="n in main" :key="n.to" :item="n" :active="isActive(n.to)" :collapsed="collapsed" :kbd="navShortcut(n.to) ? shortcutLabel(navShortcut(n.to)!) : null" />
       <button
         v-if="!collapsed"
         type="button"
@@ -63,7 +69,7 @@ watch(manageActive, (a) => { if (a) manageOpen.value = true }, { immediate: true
       <div v-else class="mx-auto my-2 h-px w-8 bg-line" />
       <div :class="['grid transition-[grid-template-rows] duration-400 ease-[var(--ease-out)]', manageOpen || collapsed ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]']">
         <div class="flex min-h-0 flex-col gap-0.5 overflow-hidden">
-          <ShellNavLink v-for="n in manage" :key="n.to" :item="n" :active="isActive(n.to)" :collapsed="collapsed" />
+          <ShellNavLink v-for="n in manage" :key="n.to" :item="n" :active="isActive(n.to)" :collapsed="collapsed" :kbd="navShortcut(n.to) ? shortcutLabel(navShortcut(n.to)!) : null" />
         </div>
       </div>
     </nav>

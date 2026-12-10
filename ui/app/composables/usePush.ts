@@ -67,7 +67,8 @@ async function enable() {
     const sub = (await reg.pushManager.getSubscription()) ?? await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(public_key) })
     await api('/api/push/subscribe', {
       method: 'POST',
-      body: { endpoint: sub.endpoint, keys: { p256dh: b64url(sub.getKey('p256dh')), auth: b64url(sub.getKey('auth')) } },
+      // revive: an explicit Enable clears a durable revocation marker (server answers 410 without it).
+      body: { endpoint: sub.endpoint, keys: { p256dh: b64url(sub.getKey('p256dh')), auth: b64url(sub.getKey('auth')) }, revive: true },
     })
     endpoint = sub.endpoint
     subscribed.value = true

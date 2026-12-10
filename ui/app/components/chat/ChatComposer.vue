@@ -28,6 +28,7 @@ const emit = defineEmits<{
 
 const toast = useToast()
 const area = useTemplateRef<{ focus: () => void }>('area')
+onMounted(() => window.addEventListener('moltis:focus-composer', () => area.value?.focus()))
 const picker = useTemplateRef<HTMLInputElement>('picker')
 const camera = useTemplateRef<HTMLInputElement>('camera')
 const slash = useTemplateRef<{ move: (d: number) => void; choose: () => boolean; count: number }>('slash')

@@ -8,7 +8,7 @@ const conn = useConnection()
 
 const userName = ref('')
 const saving = ref(false)
-const language = useLocalStorage<string>('moltis-locale', 'auto')
+
 
 const version = computed(() => gon.value?.version || conn.serverVersion || '')
 
@@ -53,22 +53,6 @@ async function save() {
       </UiCard>
     </UiSection>
 
-    <UiSection title="Language" description="UI language for this browser. Applies immediately after saving.">
-      <UiCard>
-        <div class="flex max-w-md flex-col gap-4">
-          <UiField label="Language">
-            <UiSelect v-model="language" :options="[
-              { value: 'auto', label: 'Browser default', hint: 'follows your system' },
-              { value: 'en', label: 'English' },
-              { value: 'fr', label: 'Français' },
-              { value: 'zh', label: '简体中文' },
-              { value: 'zh-TW', label: '繁體中文（臺灣）' },
-            ]" />
-          </UiField>
-          <p class="text-[13px] text-faint">Your preference is stored on this device.</p>
-        </div>
-      </UiCard>
-    </UiSection>
 
     <p v-if="version" class="text-xs text-faint">Moltis v{{ version }}</p>
   </div>

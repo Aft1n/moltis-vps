@@ -53,6 +53,26 @@ const showAvatarFor = computed(() => {
   }
   return out
 })
+// Fold runs of >=3 consecutive tool steps into one collapsible group; keep shorter runs inline.
+type Block = { kind: 'one'; msg: ChatMessage } | { kind: 'tools'; id: string; msgs: ChatMessage[]; live: boolean }
+const blocks = computed<Block[]>(() => {
+  const groups: Block[] = []
+  for (const m of props.messages) {
+    const last = groups.at(-1)
+    if (m.role === 'tool' && last?.kind === 'tools') last.msgs.push(m)
+    else if (m.role === 'tool') groups.push({ kind: 'tools', id: m.id, msgs: [m], live: false })
+    else groups.push({ kind: 'one', msg: m })
+  }
+  const out: Block[] = []
+  for (const g of groups) {
+    if (g.kind === 'tools' && g.msgs.length < 3) for (const msg of g.msgs) out.push({ kind: 'one', msg })
+    else out.push(g)
+  }
+  // The final tool group while a turn is running streams open.
+  const last = out.at(-1)
+  if (last?.kind === 'tools') last.live = props.status.replying
+  return out
+})
 const retryIn = ref(0)
 useIntervalFn(() => {
   const r = props.status.retry
@@ -113,27 +133,37 @@ defineExpose({ toBottom })
           <UiSpinner v-if="loadingOlder" class="text-faint" label="Loading earlier messages" />
           <UiButton v-else size="sm" variant="ghost" icon="lucide:history" @click="emit('loadOlder')">Earlier messages</UiButton>
         </div>
-        <template v-for="m in messages" :key="m.id">
+        <template v-for="b in blocks" :key="b.kind === 'tools' ? b.id : b.msg.id">
           <Motion
-            :initial="seen.has(m.id) ? false : { opacity: 0, y: 14, scale: 0.98 }"
+            :initial="seen.has(b.kind === 'tools' ? b.id : b.msg.id) ? false : { opacity: 0, y: 14, scale: 0.98 }"
             :animate="{ opacity: 1, y: 0, scale: 1 }"
             :transition="{ type: 'spring', stiffness: 420, damping: 34 }"
           >
-            <ChatMessage
-              :msg="m"
+            <ChatToolGroup
+              v-if="b.kind === 'tools'"
+              :msgs="b.msgs"
               :session-key="sessionKey"
               :agent-emoji="agentEmoji"
-              :show-avatar="showAvatarFor.has(m.id)"
-              :can-retry="m.id === lastRetryable && !status.replying"
+              :live="b.live"
+              @image="(u, all) => emit('image', u, all)"
+              @dismiss="(id) => emit('dismiss', id)"
+            />
+            <ChatMessage
+              v-else
+              :msg="b.msg"
+              :session-key="sessionKey"
+              :agent-emoji="agentEmoji"
+              :show-avatar="showAvatarFor.has(b.msg.id)"
+              :can-retry="b.msg.id === lastRetryable && !status.replying"
               :feedback="feedback"
               @retry="emit('retry')"
               @continue="emit('continue')"
               @share="emit('share')"
-              @fork="emit('fork', m)"
-              @speak="emit('speak', m)"
-              @rate="(s) => emit('rate', m, s)"
+              @fork="emit('fork', b.msg)"
+              @speak="emit('speak', b.msg)"
+              @rate="(s) => emit('rate', b.msg, s)"
               @edit="(t) => emit('edit', t)"
-              @dismiss="emit('dismiss', m.id)"
+              @dismiss="emit('dismiss', b.msg.id)"
               @image="(u, all) => emit('image', u, all)"
             />
           </Motion>

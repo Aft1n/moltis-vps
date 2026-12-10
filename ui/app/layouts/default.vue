@@ -1,5 +1,8 @@
 <script setup lang="ts">
+import { useShortcuts } from '~/composables/useShortcuts'
+
 const route = useRoute()
+useShortcuts({ toggleSidebar: () => window.dispatchEvent(new CustomEvent('moltis:toggle-sidebar')) })
 // The conversation view owns the bottom of the screen (composer), so the tab bar steps aside there.
 const showTabs = computed(() => !route.path.startsWith('/c/'))
 </script>

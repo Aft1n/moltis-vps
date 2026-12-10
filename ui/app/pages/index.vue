@@ -105,9 +105,7 @@ function command(action: string) {
         @voice-state="voiceState = $event"
         @command="command"
       />
-      <p class="mt-2 hidden text-center text-[12px] text-faint sm:block">
-        <UiKbd>Enter</UiKbd> to send · <UiKbd>Shift</UiKbd>+<UiKbd>Enter</UiKbd> new line · <UiKbd>⌘/Ctrl</UiKbd>+<UiKbd>Enter</UiKbd> steer (stops this reply) · <UiKbd>/</UiKbd> for commands
-      </p>
+      <ChatTips class="mt-2 hidden sm:flex" />
     </div>
   </div>
 </template>
