@@ -37,7 +37,25 @@ function getHighlighter() {
 </script>
 
 <script setup lang="ts">
+import { parseGenUi, splitGenUi, type GenBlock } from '~/utils/genui'
+
 const props = defineProps<{ text: string; streaming?: boolean }>()
+const genEnabled = ref(true)
+const tick = ref(0)
+interface Segment { kind: 'md' | 'ui'; html?: string; blocks?: GenBlock[]; raw?: string }
+const segments = computed<Segment[]>(() => {
+  if (!genEnabled.value) return [{ kind: 'md', html: renderMarkdown(props.text || '') }]
+  const out: Segment[] = []
+  for (const seg of splitGenUi(props.text || '')) {
+    if (seg.kind === 'md') out.push({ kind: 'md', html: renderMarkdown(seg.text) })
+    else {
+      const blocks = parseGenUi(seg.text)
+      out.push(blocks.length ? { kind: 'ui', blocks } : { kind: 'md', html: renderMarkdown('```' + (seg.lang || 'ui') + '\n' + seg.text + '```') })
+    }
+  }
+  return out
+})
+onMounted(() => { try { genEnabled.value = localStorage.getItem('moltis-genui-enabled') !== '0' } catch { /* private mode */ } })
 const emit = defineEmits<{ image: [src: string] }>()
 const root = useTemplateRef<HTMLElement>('root')
 const html = ref('')
@@ -70,7 +88,7 @@ async function highlight() {
     } catch { /* unknown language: keep plain */ }
   }
 }
-watch([html, () => props.streaming], () => nextTick(highlight), { flush: 'post' })
+watch([segments, tick, () => props.streaming], () => nextTick(highlight), { flush: 'post', deep: true })
 onMounted(highlight)
 
 const toast = useToast()
@@ -93,8 +111,13 @@ function onClick(e: MouseEvent) {
 </script>
 
 <template>
-  <!-- eslint-disable-next-line vue/no-v-html -- sanitized by DOMPurify -->
-  <div ref="root" :class="['md', streaming && 'md-streaming']" @click="onClick" v-html="html" />
+  <div ref="root" :class="['md', streaming && 'md-streaming']" @click="onClick">
+    <template v-for="(seg, si) in segments" :key="si">
+      <!-- eslint-disable-next-line vue/no-v-html -- sanitized by DOMPurify -->
+      <div v-if="seg.kind === 'md'" v-html="seg.html" />
+      <ChatGenUi v-else-if="seg.blocks?.length" :blocks="seg.blocks" class="my-2" @image="(u) => emit('image', u)" />
+    </template>
+  </div>
 </template>
 
 <style>

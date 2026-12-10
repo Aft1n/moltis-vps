@@ -6,7 +6,8 @@ const route = useRoute()
 const conn = useConnection()
 const collapsed = useLocalStorage('moltis-sidebar-collapsed', false)
 const onChat = computed(() => route.path === '/' || route.path.startsWith('/c/'))
-const main = NAV
+const main = NAV.filter((n) => n.to !== '/memory')
+const memory = NAV.find((n) => n.to === '/memory')!
 
 function isActive(to: string) {
   if (to === '/') return onChat.value
@@ -121,11 +122,17 @@ onMounted(() => window.addEventListener('moltis:toggle-sidebar', () => { collaps
     </div>
     <div v-else class="flex-1" />
 
-    <div :class="['flex shrink-0 items-center gap-1 border-t border-line pb-safe', collapsed ? 'justify-center p-2' : 'p-2']">
-      <ShellUserMenu :compact="collapsed" class="min-w-0 flex-1" />
-      <UiTooltip :text="`Settings · ${shortcutLabel(SHORTCUTS.settings)}`" side="top">
-        <UiIconButton icon="lucide:settings-2" label="Settings" variant="ghost" size="sm" to="/settings" />
-      </UiTooltip>
+    <div class="shrink-0 border-t border-line pt-1.5">
+      <!-- Memory sits at the bottom: it is your memory, not a workspace tool. -->
+      <div class="px-3 pb-1.5">
+        <ShellNavLink :item="memory" :active="isActive('/memory')" :collapsed="collapsed" />
+      </div>
+      <div :class="['flex items-center gap-1 border-t border-line/70 pb-safe', collapsed ? 'justify-center p-2' : 'p-2']">
+        <ShellUserMenu :compact="collapsed" class="min-w-0 flex-1" />
+        <UiTooltip :text="`Settings · ${shortcutLabel(SHORTCUTS.settings)}`" side="top">
+          <UiIconButton icon="lucide:settings-2" label="Settings" variant="ghost" size="sm" to="/settings" />
+        </UiTooltip>
+      </div>
     </div>
   </aside>
 </template>

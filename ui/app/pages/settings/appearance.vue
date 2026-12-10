@@ -2,6 +2,18 @@
 const toast = useToast()
 const { mode, resolved, cycle } = useTheme()
 const motion = useLocalStorage<'full' | 'reduced'>('moltis-motion', 'full')
+const genUi = useLocalStorage<string>('moltis-genui', 'native')
+const genUiOn = ref(true)
+function saveGenUi() {
+  try {
+    localStorage.setItem('moltis-genui', genUi.value)
+    localStorage.setItem('moltis-genui-enabled', genUiOn.value ? '1' : '0')
+  } catch { /* private mode */ }
+  toast.success('Rich replies updated', genUiOn.value ? 'Widgets are on.' : 'Plain text only.')
+}
+onMounted(() => {
+  try { genUiOn.value = localStorage.getItem('moltis-genui-enabled') !== '0' } catch { /* private mode */ }
+})
 
 
 const themeOptions = [
@@ -29,6 +41,20 @@ const motionOptions = [
         </div>
       </UiCard>
     </UiSection>
+    <UiSection title="Rich replies" description="Let replies include small charts, tables, checklists, timelines and cards instead of plain text.">
+      <UiCard class="flex flex-col gap-4">
+        <UiSwitch v-model="genUiOn" label="Generative UI blocks" description="The assistant can draw widgets by emitting a ```ui JSON block. Data only: no scripts, no HTML." @update:model-value="saveGenUi" />
+        <UiField label="Renderer" hint="Native is built on this app's components. A2UI maps Google's declarative protocol onto the same widgets. HTML artifacts are sandboxed and off by default because they can run scripts.">
+          <UiSelect v-model="genUi" :options="[
+            { value: 'native', label: 'Native blocks (default)' },
+            { value: 'a2ui', label: 'A2UI components' },
+            { value: 'html', label: 'Sandboxed HTML artifacts (experimental)' },
+          ]" @update:model-value="saveGenUi" />
+        </UiField>
+        <p class="text-[12.5px] leading-relaxed text-faint">Install the <strong class="text-fg">rich-replies</strong> skill in your agent so it actually uses these blocks; the skill ships with this stack.</p>
+      </UiCard>
+    </UiSection>
+
 
     <UiSection title="Motion" description="Reduce animation for calmer scrolling and transitions.">
       <UiCard>
