@@ -61,12 +61,12 @@ const routines = useRoutines()
 const projectOf = computed(() => projects.value.find((p) => p.id === session.value?.projectId) || null)
 
 // Assign this chat to a workspace project (or create one on the spot).
-const arenaOpen = ref(false)
-const dock = useTemplateRef<{ show: (tab?: 'activity' | 'ask', question?: string) => void }>('dock')
-const arenaActivity = computed(() => deriveActivity(chat.messages))
+const canvasOpen = ref(false)
+const dock = useTemplateRef<{ show: (tab?: 'visuals' | 'sources' | 'ask', question?: string) => void }>('dock')
+const canvasActivity = computed(() => deriveActivity(chat.messages))
 // Header status: only while the agent is working; tappable to open the dock.
-const arenaPill = computed<{ label: string } | null>(() => {
-  const a = arenaActivity.value
+const canvasPill = computed<{ label: string } | null>(() => {
+  const a = canvasActivity.value
   const n = a.steps.length
   if (!chat.status.thinking && !chat.status.replying) return null
   const browsing = /browser/.test(a.current?.name || '') || /browser/.test(a.steps.at(-1)?.toolName || '')
@@ -315,7 +315,7 @@ function openImage(url: string, all: { url: string; name?: string }[]) {
 </script>
 
 <template>
-  <div class="relative flex h-full flex-col transition-[padding] duration-300 ease-out" :class="arenaOpen ? 'md:pr-[384px]' : ''">
+  <div class="relative flex h-full flex-col transition-[padding] duration-300 ease-out" :class="canvasOpen ? 'md:pr-[384px]' : ''">
     <header class="flex h-12 shrink-0 items-center gap-2 border-b border-line px-3 sm:px-5">
       <div class="flex min-w-0 flex-1 items-center gap-2">
         <h1 class="truncate text-[15px] font-semibold text-fg">{{ title }}</h1>
@@ -345,19 +345,19 @@ function openImage(url: string, all: { url: string; name?: string }[]) {
         </template>
       </UiMenu>
       <button
-        v-if="arenaPill"
+        v-if="canvasPill"
         type="button"
         class="press flex h-8 shrink-0 items-center gap-1.5 rounded-pill border border-line bg-surface-2/60 pr-2.5 pl-1.5 text-[12px] font-medium text-muted transition-colors hover:border-line-strong hover:text-fg"
-        aria-controls="arena-dock"
-        :aria-expanded="arenaOpen"
-        :aria-label="`Arena: ${arenaPill.label}`"
-        @click="arenaOpen = true"
+        aria-controls="canvas-dock"
+        :aria-expanded="canvasOpen"
+        :aria-label="`Canvas: ${canvasPill.label}`"
+        @click="canvasOpen = true"
       >
         <UiOrb state="thinking" :size="18" />
-        <span class="tabular-nums max-sm:hidden">{{ arenaPill.label }}</span>
+        <span class="tabular-nums max-sm:hidden">{{ canvasPill.label }}</span>
       </button>
-      <UiTooltip v-else text="Arena: watch the agent work" side="bottom">
-        <UiIconButton icon="lucide:radar" label="Arena" size="sm" :active="arenaOpen" @click="arenaOpen = !arenaOpen" />
+      <UiTooltip v-else text="Canvas: watch the agent work" side="bottom">
+        <UiIconButton icon="lucide:radar" label="Canvas" size="sm" :active="canvasOpen" @click="canvasOpen = !canvasOpen" />
       </UiTooltip>
       <UiMenu :items="menu" label="Chat options" />
     </header>
@@ -408,7 +408,7 @@ function openImage(url: string, all: { url: string; name?: string }[]) {
 
     <SideDock
       ref="dock"
-      v-model:open="arenaOpen"
+      v-model:open="canvasOpen"
       :messages="chat.messages"
       :session-key="key"
       :status="{ replying: chat.status.replying, thinking: chat.status.thinking }"

@@ -532,7 +532,7 @@ export const useChatStore = defineStore('chat', () => {
         }
         case 'btw': {
           if (!args) throw new Error('Usage: /btw <question>')
-          // Side questions belong in the Arena panel, not the transcript.
+          // Side questions belong in the Canvas panel, not the transcript.
           if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('moltis:btw', { detail: { question: args, sessionKey: key } }))
           return
         }

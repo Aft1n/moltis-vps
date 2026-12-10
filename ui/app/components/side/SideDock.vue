@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// The Arena dock: one tap away on every screen. ≥768px it is a slim right-edge handle
+// Canvas: the agent side panel, one tap away on every screen. ≥768px a slim right-edge handle
 // that slides a drawer over the scroll area; below that the header opens a bottom sheet.
 import type { ChatMessage } from '~/api/chat'
 
@@ -15,16 +15,16 @@ const emit = defineEmits<{
 const open = defineModel<boolean>('open', { default: false })
 
 const desktop = useMediaQuery('(min-width: 768px)')
-const tab = ref<'activity' | 'ask'>('activity')
+const tab = ref<'visuals' | 'sources' | 'ask'>('visuals')
 const question = ref('')
 const panel = useTemplateRef<HTMLElement>('panel')
 const handle = useTemplateRef<HTMLElement>('handle')
-const STORAGE = 'moltis:arena-open'
+const STORAGE = 'moltis:canvas-open'
 let restore: HTMLElement | null = null
 
 // A "/btw" or a status pill calls show(): open on the right tab with the question prefilled.
-function show(t = 'activity', q = '') {
-  tab.value = t === 'ask' ? 'ask' : 'activity'
+function show(t: 'visuals' | 'sources' | 'ask' = 'visuals', q = '') {
+  tab.value = t
   question.value = q
   open.value = true
 }
@@ -124,22 +124,22 @@ defineExpose({ show })
     type="button"
     class="group absolute top-1/2 right-0 z-30 flex h-28 w-7 -translate-y-1/2 flex-col items-center justify-center gap-2 rounded-l-xl border border-r-0 border-line glass text-faint transition-colors hover:text-accent press"
     aria-expanded="false"
-    aria-controls="arena-dock"
-    aria-label="Open Arena"
+    aria-controls="canvas-dock"
+    aria-label="Open Canvas"
     @click="show()"
   >
     <span class="size-1.5 shrink-0 rounded-pill bg-line-strong group-hover:bg-accent" :class="status.thinking || status.replying ? 'bg-accent' : ''" aria-hidden="true" />
-    <span class="[writing-mode:vertical-rl] text-[10px] font-semibold tracking-[0.22em] text-faint uppercase group-hover:text-accent">Arena</span>
+    <span class="[writing-mode:vertical-rl] text-[10px] font-semibold tracking-[0.22em] text-faint uppercase group-hover:text-accent">Canvas</span>
   </button>
 
   <!-- Desktop: the drawer, over the scroll area only (the page pads its content). -->
   <Transition name="dock">
     <section
       v-if="open && desktop"
-      id="arena-dock"
+      id="canvas-dock"
       ref="panel"
       role="dialog"
-      aria-label="Arena"
+      aria-label="Canvas"
       tabindex="-1"
       class="absolute top-12 right-0 bottom-0 z-40 flex w-[384px] max-w-[92vw] flex-col overflow-hidden rounded-l-3xl border border-r-0 border-line glass shadow-lift outline-none"
     >
@@ -163,11 +163,11 @@ defineExpose({ show })
   <Transition name="sheet">
     <section
       v-if="open && !desktop"
-      id="arena-dock"
+      id="canvas-dock"
       ref="panel"
       role="dialog"
       aria-modal="true"
-      aria-label="Arena"
+      aria-label="Canvas"
       tabindex="-1"
       class="fixed inset-x-0 bottom-0 z-50 flex h-[75dvh] flex-col overflow-hidden rounded-t-3xl border-t border-line glass shadow-lift outline-none"
       :style="{

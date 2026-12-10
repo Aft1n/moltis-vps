@@ -1,6 +1,7 @@
-// What the agent is doing right now, derived from the chat timeline (Arena side panel).
+// What the agent is doing right now, derived from the chat timeline (Canvas side panel).
 // Tool results are server-shaped and loosely typed, so every read here is defensive.
 import type { ChatMessage, ChatToolCall } from '~/api/chat'
+import { parseGenUi, splitGenUi, type GenBlock } from '~/utils/genui'
 
 export type ActivityStatus = ChatToolCall['status']
 
@@ -32,17 +33,35 @@ export interface BrowserElement {
   placeholder?: string
 }
 
+export interface ActivitySource {
+  url: string
+  title?: string
+}
+
 export interface ActivityState {
   current: ActivityCurrent | null
   steps: ActivityStep[]
   screenshots: ActivityScreenshot[]
+  sources: ActivitySource[]
   browser: { elements: BrowserElement[] } | null
   updatedAt: number
 }
 
+/** A generative-UI payload from a recent reply, shown as a reusable artifact. */
+export interface SideArtifact {
+  id: string
+  blocks: GenBlock[]
+  raw: string
+  variant: 'native' | 'a2ui'
+}
+
 const MAX_STEPS = 12
-const MAX_SHOTS = 4
+const MAX_SHOTS = 6
 const MAX_ELEMENTS = 60
+const MAX_SOURCES = 8
+const MAX_ARTIFACTS = 2
+/** Tools whose args/results can name a page the agent opened. */
+const WEB_TOOL = /^(browser|web_search|web_fetch|fetch_url|read_url|open_url)/i
 
 /** Friendly labels, mirroring ChatToolCard's map (that component is not exported). */
 const FRIENDLY: Array<[RegExp, string]> = [
@@ -134,6 +153,36 @@ function browserOf(result: Record<string, unknown> | null): BrowserElement[] | n
   return null
 }
 
+function pushSource(out: ActivitySource[], url: unknown, title?: unknown) {
+  const u = str(url)
+  if (!/^https?:\/\/\S+$/.test(u) || u.length > 2048) return
+  let path = u
+  try { path = new URL(u).pathname } catch { /* keep raw */ }
+  if (/\.(png|jpe?g|gif|webp|svg|avif|ico|mp3|wav|mp4|webm|mov)$/i.test(path)) return // media, not a page
+  out.push({ url: u, title: str(title) || undefined })
+}
+
+/** Find `{url, title}` pairs (or bare URLs) anywhere in a web tool's args/result. */
+function linksIn(v: unknown, out: ActivitySource[], depth = 0) {
+  if (depth > 3 || out.length > 60) return
+  if (typeof v === 'string') {
+    for (const hit of v.match(/https?:\/\/[^\s)"'<>]+/g) ?? []) pushSource(out, hit)
+    return
+  }
+  if (Array.isArray(v)) {
+    for (const item of v) linksIn(item, out, depth + 1)
+    return
+  }
+  const o = obj(v)
+  if (!o) return
+  const url = o.url ?? o.href ?? o.uri ?? o.link ?? o.current_url
+  if (url) pushSource(out, url, o.title ?? o.name ?? o.label)
+  for (const [key, value] of Object.entries(o)) {
+    if (key === 'url' || key === 'href' || key === 'uri' || key === 'link' || key === 'current_url') continue
+    linksIn(value, out, depth + 1)
+  }
+}
+
 function screenshotsOf(tool: ChatToolCall, out: ActivityScreenshot[]) {
   const result = obj(tool.result)
   if (!result) return
@@ -170,13 +219,19 @@ export function deriveActivity(messages: ChatMessage[]): ActivityState {
     : null
 
   const shots: ActivityScreenshot[] = []
+  const rawSources: ActivitySource[] = []
   let browser: BrowserElement[] | null = null
   for (const m of tools) {
-    screenshotsOf(m.tool as ChatToolCall, shots)
+    const tool = m.tool as ChatToolCall
+    screenshotsOf(tool, shots)
     // Tool messages carry resolved media URLs (what history persists).
     for (const img of m.images ?? []) {
       const url = imageUrl(img.url)
       if (url) shots.push({ url, title: img.name })
+    }
+    if (WEB_TOOL.test(tool.name)) {
+      linksIn(tool.args, rawSources, 1)
+      linksIn(tool.result, rawSources, 1)
     }
   }
   for (let i = tools.length - 1; i >= 0 && !browser; i--) {
@@ -192,13 +247,47 @@ export function deriveActivity(messages: ChatMessage[]): ActivityState {
     byUrl.set(s.url, s)
   }
   const screenshots = Array.from(byUrl.values()).slice(-MAX_SHOTS).reverse()
+
+  const withTitles = new Map<string, ActivitySource>()
+  for (const s of rawSources) {
+    const before = withTitles.get(s.url)
+    withTitles.delete(s.url)
+    withTitles.set(s.url, { url: s.url, title: s.title || before?.title })
+  }
+  const sources = Array.from(withTitles.values()).slice(-MAX_SOURCES).reverse()
   const updatedAt = messages.at(-1)?.createdAt ?? 0
 
   return {
     current,
     steps,
     screenshots,
+    sources,
     browser: browser ? { elements: browser } : null,
     updatedAt,
+  }
+}
+
+/** The last generative-UI payloads in the reply thread, newest first. */
+export function deriveArtifacts(messages: ChatMessage[]): SideArtifact[] {
+  const out: SideArtifact[] = []
+  for (let i = messages.length - 1; i >= 0 && out.length < MAX_ARTIFACTS; i--) {
+    const m = messages[i]
+    if (!m || m.role !== 'assistant' || !m.text) continue
+    const segs = splitGenUi(m.text).filter((s) => s.kind === 'ui')
+    for (let j = segs.length - 1; j >= 0 && out.length < MAX_ARTIFACTS; j--) {
+      const seg = segs[j]!
+      const blocks = parseGenUi(seg.text)
+      if (!blocks.length) continue
+      out.push({ id: `${m.id}:${j}`, blocks, raw: prettyJson(seg.text), variant: seg.lang === 'a2ui' ? 'a2ui' : 'native' })
+    }
+  }
+  return out
+}
+
+function prettyJson(raw: string): string {
+  try {
+    return JSON.stringify(JSON.parse(raw), null, 2)
+  } catch {
+    return raw.trim()
   }
 }
