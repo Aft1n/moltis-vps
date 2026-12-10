@@ -4,6 +4,7 @@ import { useChatStore } from '~/stores/chat'
 import { errMsg } from '~/api/shared'
 import { isVoiceEnvPinned } from '~/utils/env-pins'
 import { useMoltis } from '~/composables/useMoltis'
+import { useConnection } from '~/stores/connection'
 import VoiceRoutingCard from '~/components/settings/voice/VoiceRoutingCard.vue'
 
 const toast = useToast()
@@ -31,14 +32,18 @@ const {
 
 const tab = ref<'stt' | 'tts' | 'routing' | 'personas' | 'input'>('stt')
 
+const connection = useConnection()
+/** True while the gateway socket is not ready; voice data cannot load before it. */
+const connecting = computed(() => connection.status !== 'connected')
+
 onMounted(() => {
   refreshVoice()
-  loadVoiceConfig()
   // Visiting settings re-checks engine availability (a provider may have just been configured).
   refreshCapabilities()
 })
 
-const { rpc } = useMoltis()
+const { rpc, onReady } = useMoltis()
+onReady(() => { void loadVoiceConfig() })
 /** Server-active providers (`voice.config.get`); the routing cards badge the matching row. */
 const voiceConfig = ref<{ tts?: { provider?: string | null }; stt?: { provider?: string | null } } | null>(null)
 async function loadVoiceConfig() {
@@ -340,7 +345,11 @@ function captureKey() {
       { value: 'input', label: 'Input settings' },
     ]" />
 
-    <div v-if="voiceLoading && !sttProviders.length && !ttsProviders.length" class="flex flex-col gap-3"><UiSkeleton class="h-20" /><UiSkeleton class="h-20" /></div>
+    <div v-if="(voiceLoading || connecting) && !sttProviders.length && !ttsProviders.length" class="flex flex-col gap-3">
+      <UiSkeleton class="h-20" />
+      <UiSkeleton class="h-20" />
+      <p v-if="connecting" class="px-1 text-[13px] text-faint">Connecting to the gateway…</p>
+    </div>
     <UiEmpty v-else-if="voiceError" icon="lucide:cloud-off" title="Couldn't load voice settings" :text="voiceError">
       <template #action><UiButton icon="lucide:rotate-ccw" @click="refreshVoice()">Try again</UiButton></template>
     </UiEmpty>
@@ -351,7 +360,7 @@ function captureKey() {
           kind="tts"
           :providers="ttsProviders"
           :active-id="voiceConfig?.tts?.provider ?? null"
-          :loading="voiceLoading"
+          :loading="voiceLoading || connecting"
           :error="voiceError"
           :device-supported="deviceTts"
         />
@@ -359,7 +368,7 @@ function captureKey() {
           kind="stt"
           :providers="sttProviders"
           :active-id="voiceConfig?.stt?.provider ?? null"
-          :loading="voiceLoading"
+          :loading="voiceLoading || connecting"
           :error="voiceError"
           :device-supported="deviceStt"
         />

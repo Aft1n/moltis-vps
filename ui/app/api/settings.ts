@@ -2,7 +2,7 @@
 // REST endpoints mirror the native Moltis UI; RPC methods come from the gateway method table.
 import { reactive, ref, shallowRef, computed } from 'vue'
 import { api, ApiError } from '~/core/api'
-import { useGon, createSharedComposable, asArray } from './shared'
+import { useGon, createSharedComposable, asArray, whenConnected } from './shared'
 
 // ── Types ────────────────────────────────────────────────────
 
@@ -226,7 +226,7 @@ export function playAudio(b64: string, mime = 'audio/mpeg'): string {
 // ── Store ────────────────────────────────────────────────────
 
 export const useSettings = createSharedComposable(() => {
-  const { rpc, on } = useMoltis()
+  const { rpc, on, onReady, state } = useMoltis()
   const { gon, refresh: refreshGon } = useGon()
 
   // Identity
@@ -541,9 +541,16 @@ export const useSettings = createSharedComposable(() => {
   const voiceLoading = ref(false)
   const voiceError = ref<string | null>(null)
 
+  /** Asked for at least once: a reconnect then refetches instead of leaving stale empties. */
+  const voiceWanted = ref(false)
+  const VOICE_TRANSIENT = /not connected|disconnected|connection (?:closed|lost)/i
+
   async function refreshVoice() {
+    voiceWanted.value = true
     voiceLoading.value = true
     try {
+      // The first render can beat the WebSocket; wait for the gateway instead of surfacing "not connected".
+      if (state.status !== 'connected') await whenConnected()
       const providers = await rpc<VoiceProviders>('voice.providers.all', {})
       voiceProviders.tts = providers?.tts ?? []
       voiceProviders.stt = providers?.stt ?? []
@@ -555,11 +562,14 @@ export const useSettings = createSharedComposable(() => {
       voxtralReqs.value = await rpc<VoxtralRequirements>('voice.config.voxtral_requirements', {}).catch(() => null)
       voiceError.value = null
     } catch (e) {
-      voiceError.value = (e as Error).message
+      const message = (e as Error).message || 'Voice settings unavailable'
+      // A dropped socket is a transient state, not an error the user can act on.
+      voiceError.value = VOICE_TRANSIENT.test(message) ? null : message
     } finally {
       voiceLoading.value = false
     }
   }
+  onReady(() => { if (voiceWanted.value) void refreshVoice() })
 
   async function toggleVoiceProvider(provider: string, enabled: boolean, type: string) {
     await rpc('voice.provider.toggle', { provider, enabled, type })
