@@ -15,7 +15,29 @@ services:
   skills-init:
     image: busybox:latest
     restart: 'no'
-    command: [sh, -c, 'mkdir -p /data/skills/rich-replies && cp /skill/SKILL.md /data/skills/rich-replies/SKILL.md']
+    command:
+      - sh
+      - -c
+      - |
+        set -e
+        mkdir -p /data/skills/rich-replies
+        cp /skill/SKILL.md /data/skills/rich-replies/SKILL.md
+        # Append the browser policy to the always-loaded workspace prompt once.
+        # Agents must use Chromium: lightpanda/obscura are DOM-only and cannot screenshot.
+        for _ in $(seq 1 30); do [ -f /data/AGENTS.md ] && break; sleep 1; done
+        if ! grep -q 'BROWSER-POLICY' /data/AGENTS.md 2>/dev/null; then
+          cat >> /data/AGENTS.md <<'EOF'
+
+        <!-- BROWSER-POLICY -->
+        ## Browser tool
+        Pixel screenshots require Chromium. Always call the browser tool with
+        "browser": "auto" (or "chromium"); never "lightpanda" or "obscura" - they
+        are DOM-only engines with no pixel renderer and are not installed in this
+        deployment. Ignore any memory or earlier note claiming lightpanda/obscura
+        is installed or usable. If a screenshot returns ScreenshotFailed, retry
+        with "browser": "auto".
+        EOF
+        fi
     volumes:
       - moltis-data:/data
       - type: bind
@@ -161,6 +183,10 @@ services:
       # With mode off, exec runs directly in this container and the browser uses the Chromium
       # already installed in the Moltis image (real screenshots, no extra service, and the
       # startup image pull is skipped). Trade-off: exec loses restricted-host env clearing/rlimits.
+      # Chromium is the only pixel-capable engine here. Do not add LIGHTPANDA_PATH/OBSCURA_PATH:
+      # those sidecars are DOM-only (screenshots fail) and are not in the image; /data is not on
+      # PATH, so a binary dropped there is not auto-detected. The skills-init service appends
+      # a browser policy to /data/AGENTS.md so agents pass "browser": "auto".
       MOLTIS_TOOLS__EXEC__SANDBOX__MODE: 'off'
       MOLTIS_TOOLS__BROWSER__CHROME_PATH: '/usr/bin/chromium'
 
