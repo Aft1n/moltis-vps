@@ -391,7 +391,7 @@ watch(() => selected.value?.messages.length, () => {
         :url="browser.url"
         @session="(id: string) => { handoff.state.sessionId = id }"
         @continue="(e) => emit('action', e.message)"
-        @done="(digest) => emit('action', digest)"
+        @done="(digest) => { emit('action', digest); backToCanvas() }"
       />
     </div>
 

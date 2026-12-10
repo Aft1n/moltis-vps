@@ -33,7 +33,11 @@ const toast = useToast()
 const sending = ref(false)
 
 onMounted(() => browser.start())
-onUnmounted(() => browser.stop())
+// A pane that goes away (back to Canvas, another thread, dock closed) takes its
+// browser with it: Chromium costs ~0.4 GB, so don't leave it to the idle TTL.
+onUnmounted(async () => {
+  if (await browser.close()) toast.success('Browser closed — RAM freed')
+})
 
 watch(() => browser.sessionId.value, (id) => {
   if (id && id !== props.sessionId) emit('session', id)
@@ -42,6 +46,13 @@ watch(() => browser.sessionId.value, (id) => {
 watch(() => props.url, (url) => {
   if (url) void browser.openUrl(url)
 }, { immediate: true })
+
+/** Stop polling, close the gateway session, forget it, and tell the user RAM is back. */
+async function kill(announce = true) {
+  const closed = await browser.close()
+  emit('session', '')
+  if (closed && announce) toast.success('Browser closed — RAM freed')
+}
 
 function send(message = CONTINUE_MESSAGE) {
   emit('continue', { message, sessionKey: props.sessionKey, sessionId: props.sessionId || browser.sessionId.value || undefined })
@@ -55,6 +66,8 @@ async function sendDigest() {
     handoff.noteDigest(pageUrl.value || props.url || '', digest)
     emit('done', digest)
     toast.success('Page sent to chat')
+    // The handoff is done: close after the digest so the page is not kept for nothing.
+    await kill(false)
   } catch (e) {
     toast.error("Couldn't read the page", errMsg(e))
   } finally {
@@ -77,6 +90,14 @@ async function sendDigest() {
         <p class="m-0 truncate text-[13px] font-semibold text-fg">{{ pageTitle || 'Browser' }}</p>
         <p class="m-0 truncate text-[11px] text-faint">{{ pageUrl || (active ? 'No page loaded' : 'No browser session') }}</p>
       </div>
+      <UiIconButton
+        v-if="active"
+        icon="lucide:power"
+        label="Kill browser"
+        variant="danger"
+        size="sm"
+        @click="kill()"
+      />
       <span class="shrink-0 text-[11px] text-faint" aria-live="polite">
         {{ !active ? 'Inactive' : pending ? 'Loading…' : busy ? 'Working…' : 'Live' }}
       </span>

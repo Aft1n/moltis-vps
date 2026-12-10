@@ -80,7 +80,9 @@ services:
       # 2048 which never fires on a 15.6 GB host. Measured: one such Chromium = 24 processes,
       # ~1.05 GB RSS, freed only by the 5-minute idle sweep.
       MOLTIS_TOOLS__BROWSER__MAX_INSTANCES: '1'
-      MOLTIS_TOOLS__BROWSER__IDLE_TIMEOUT_SECS: '120'
+      # 60s: a closed Canvas pane closes its browser at once, so this only catches
+      # chats that stopped mid-page. Processes are gone ~1s after the close call.
+      MOLTIS_TOOLS__BROWSER__IDLE_TIMEOUT_SECS: '60'
       MOLTIS_TOOLS__BROWSER__VIEWPORT_WIDTH: '1280'
       MOLTIS_TOOLS__BROWSER__VIEWPORT_HEIGHT: '800'
       # Pixel scale of the screenshot only: the UI still lays it out correctly from

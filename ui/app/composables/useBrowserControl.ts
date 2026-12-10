@@ -242,6 +242,26 @@ export function useBrowserControl(options: BrowserControlOptions = {}) {
     timer = null
   }
 
+  /**
+   * Stop polling, then close the session so Chromium exits now instead of
+   * waiting out the gateway's idle timeout. Closing an agent-owned session is
+   * deliberate: the agent's next browser call relaunches on the same id.
+   */
+  async function close(): Promise<boolean> {
+    stop()
+    const id = sessionId.value
+    if (!id) return false
+    sessionId.value = ''
+    screenshot.value = null
+    focusedRef.value = null
+    try {
+      await moltis.rpc<BrowserResponse>('browser.request', { session_id: id, action: 'close' }, 15000)
+    } catch {
+      // Already gone; the pool sweeps it anyway.
+    }
+    return true
+  }
+
   onScopeDispose(stop)
 
   return {
@@ -258,6 +278,7 @@ export function useBrowserControl(options: BrowserControlOptions = {}) {
     load,
     start,
     stop,
+    close,
     navigate,
     back,
     reload,
