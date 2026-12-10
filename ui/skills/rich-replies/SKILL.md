@@ -45,7 +45,7 @@ Rules:
 
 ## Sessions picker
 
-When the user's new task likely belongs to an existing conversation and you are unsure which, emit a `sessions` block with a short `query` instead of asking in prose or guessing. Do not invent session keys; query only.
+When the user's new task likely belongs to an existing conversation and you are unsure which, emit a `sessions` block with a short `query` instead of asking in prose or guessing. Use **1–2 distinctive topic words** (e.g. `"Cyprus rental"`, not a long sentence) — matching is per token, so extra words narrow it. Do not invent session keys; query only.
 
 ```ui
 { "blocks": [ { "type": "sessions", "title": "Which chat should this go in?", "description": "I found a few conversations about Cyprus.", "query": "cyprus", "limit": 4 } ] }

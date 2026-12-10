@@ -8,10 +8,17 @@ const { sessions } = useSessions()
 const router = useRouter()
 
 const SESSIONS_MAX = 8
-const sessionsQuery = (b: GenBlock) => (b.query ?? '').trim().toLowerCase()
 
-/** Known chats for a `sessions` block: exact `keys` win, else a case-insensitive title/preview query. */
-function sessionRows(b: GenBlock): { key: string; title: string; snippet: string; updatedAt: number; agentId: string | null }[] {
+interface SessionRow { key: string; title: string; snippet: string; updatedAt: number; agentId: string | null; divider?: boolean }
+
+const sessionText = (title: string, preview?: string | null) => `${title} ${preview ?? ''}`.toLowerCase().replace(/[_\-]+/g, ' ')
+/** Distinctive words (>=3 chars, punctuation stripped) for AND matching; the phrase is tried whole first. */
+function sessionTokens(q: string): string[] {
+  return q.replace(/[_\-]+/g, ' ').replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter((t) => t.length >= 3)
+}
+
+/** Known chats for a `sessions` block: exact `keys` win, else phrase-then-token matching plus recent fallback. */
+function sessionRows(b: GenBlock): SessionRow[] {
   const limit = Math.min(Math.max(1, Number(b.limit) || 4), SESSIONS_MAX)
   // Keys may arrive percent-encoded; match the store's raw key too.
   const rawKey = (k: string) => { try { return decodeURIComponent(k) } catch { return k } }
@@ -22,12 +29,30 @@ function sessionRows(b: GenBlock): { key: string; title: string; snippet: string
       return { key: k, title: hit?.title ?? '', snippet: hit?.preview ?? '', updatedAt: hit?.updatedAt ?? 0, agentId: hit?.agentId ?? null }
     })
   }
-  const q = sessionsQuery(b)
-  const rows = (q
-    ? sessions.value.filter((s) => `${s.title} ${s.preview ?? ''}`.toLowerCase().includes(q))
-    : sessions.value
-  ).slice(0, limit)
-  return rows.map((s) => ({ key: s.key, title: s.title, snippet: s.preview ?? '', updatedAt: s.updatedAt, agentId: s.agentId }))
+  const q = (b.query ?? '').trim().toLowerCase().replace(/[_\-]+/g, ' ').replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim()
+  const toks = sessionTokens(q)
+  const matches = (s: { title: string; preview: string | null }) => {
+    if (!q) return true
+    const hay = sessionText(s.title, s.preview)
+    if (hay.includes(q)) return true
+    return toks.length > 0 && toks.every((t) => hay.includes(t))
+  }
+  const row = (s: (typeof sessions.value)[number]): SessionRow =>
+    ({ key: s.key, title: s.title, snippet: s.preview ?? '', updatedAt: s.updatedAt, agentId: s.agentId })
+  const hitRows = sessions.value.filter(matches).slice(0, limit).map(row)
+  // Nothing close? Offer the newest chats so the picker still has choices; a divider keeps them honest.
+  if (hitRows.length < 2) {
+    const taken = new Set(hitRows.map((r) => r.key))
+    const extra = sessions.value
+      .filter((s) => !taken.has(s.key))
+      .slice(0, Math.min(limit - hitRows.length, 2 - hitRows.length))
+      .map(row)
+    if (extra.length) {
+      if (hitRows.length) hitRows.push({ key: '__recent__', title: '', snippet: '', updatedAt: 0, agentId: null, divider: true })
+      hitRows.push(...extra)
+    }
+  }
+  return hitRows
 }
 /** Session keys may arrive already encoded; decode first so the route helper never double-encodes. */
 function sessionHref(key: string): string {
@@ -885,8 +910,10 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
           <p v-if="b.description" class="mt-0.5 text-[12.5px] text-muted">{{ b.description }}</p>
         </div>
         <div class="max-h-64 overflow-y-auto divide-y divide-line">
+          <template v-for="row in sessionRows(b)" :key="row.divider ? `${row.key}-divider` : row.key">
+          <p v-if="row.divider" class="px-3 pt-2 pb-1 text-[10.5px] font-semibold tracking-[0.08em] text-faint uppercase">Recent</p>
           <div
-            v-for="row in sessionRows(b)" :key="row.key"
+            v-else
             class="flex items-center gap-2.5 px-3 py-2"
           >
             <UiAgentAvatar v-if="row.agentId" :id="row.agentId" :name="row.title || row.key" :size="24" />
@@ -906,6 +933,7 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
               @click="openSession(row.key)"
             >Open</button>
           </div>
+          </template>
           <p v-if="!sessionRows(b).length" class="px-3 py-3 text-[12.5px] text-muted">No related chats yet — start one</p>
         </div>
         <div class="border-t border-line px-3 py-1.5">

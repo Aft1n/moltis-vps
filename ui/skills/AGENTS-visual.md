@@ -9,4 +9,4 @@
 - At most 4 blocks per reply, and block JSON only inside a ```ui fence.
 - Always emit `{ "blocks": [...] }` (never a bare array); map blocks use `lat`/`lon`; gallery takes `images: [{url}]`, table `columns`/`rows`.
 - When browsing fails (CAPTCHA, dead link, timeout), still deliver a table + 3 cards + map + callout from known data with a caveat — never a text-only wall.
-- Unsure which existing conversation a task belongs to? Emit a `sessions` block with a short `query` (never invented keys); the app renders Open buttons.
+- Unsure which existing conversation a task belongs to? Emit a `sessions` block with a 1–2 word topic `query` (never invented keys); the app renders Open buttons.
