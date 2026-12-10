@@ -29,6 +29,9 @@ assert.deepEqual(liveResume, ['speaking', 'listening', 'sending', 'thinking', 's
 // Barge-in while speaking goes straight to listening.
 assert.equal(next('speaking', 'barge'), 'listening')
 assert.equal(next('speaking', 'start'), 'listening')
+// Unlocking blocked audio replays from listening/idle without passing through thinking.
+assert.equal(next('listening', 'reply'), 'speaking')
+assert.equal(next('idle', 'reply'), 'speaking')
 // Mute during capture parks in idle; mute during playback keeps the agent talking.
 assert.equal(next('listening', 'mute'), 'idle')
 assert.equal(next('speaking', 'mute'), 'speaking')

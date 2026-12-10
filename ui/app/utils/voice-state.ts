@@ -23,8 +23,8 @@ export type VoiceEvent =
   | 'error'
 
 const TRANSITIONS: Record<VoicePhase, Partial<Record<VoiceEvent, VoicePhase>>> = {
-  idle: { start: 'listening', unmute: 'listening', resume: 'listening', error: 'error' },
-  listening: { stop: 'transcribing', dictate: 'sending', empty: 'idle', mute: 'idle', cancel: 'idle', error: 'error' },
+  idle: { start: 'listening', unmute: 'listening', resume: 'listening', reply: 'speaking', error: 'error' },
+  listening: { stop: 'transcribing', dictate: 'sending', empty: 'idle', mute: 'idle', reply: 'speaking', cancel: 'idle', error: 'error' },
   transcribing: { transcribed: 'sending', fallback: 'listening', resume: 'listening', empty: 'idle', cancel: 'idle', error: 'error' },
   sending: { sent: 'thinking', reply: 'speaking', silent: 'idle', resume: 'listening', cancel: 'idle', error: 'error' },
   thinking: { reply: 'speaking', silent: 'idle', resume: 'listening', cancel: 'idle', error: 'error' },

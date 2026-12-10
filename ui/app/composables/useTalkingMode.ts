@@ -15,6 +15,7 @@ import {
 
 const BARS = 22
 const CAPTIONS_KEY = 'moltis:voice-captions'
+const SPEAKER_KEY = 'moltis:voice-speaker'
 const CALIBRATION_MS = 1200
 // A silent WAV played on the first tap: Safari only lets an Audio element start after a gesture.
 const SILENCE = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA='
@@ -41,6 +42,10 @@ export function useTalkingMode(sessionKey: string) {
   const recording = ref(false)
   const captionsEnabled = ref(true)
   try { if (localStorage.getItem(CAPTIONS_KEY) === '0') captionsEnabled.value = false } catch { /* private mode */ }
+  const speakerEnabled = ref(true)
+  try { if (localStorage.getItem(SPEAKER_KEY) === '0') speakerEnabled.value = false } catch { /* private mode */ }
+  const unlockPending = ref(false)
+  const speakerOffNote = ref(false)
 
   let stream: MediaStream | null = null
   let audioCtx: AudioContext | null = null
@@ -66,6 +71,7 @@ export function useTalkingMode(sessionKey: string) {
   let lastSendAt = 0
   let steering = false
   let disposed = false
+  let pendingSpeechMsg: ChatMessage | null = null
   const dictationFallback = ref(false)
 
   const canRecord = typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== 'undefined'
@@ -92,6 +98,7 @@ export function useTalkingMode(sessionKey: string) {
 
   const statusText = computed(() => {
     if (error.value) return error.value.title
+    if (speakerOffNote.value && (phase.value === 'listening' || phase.value === 'idle')) return 'Reply — speaker off'
     if (phase.value === 'idle' && !live.value) {
       if (sttMode.value === 'none') return 'Voice input isn’t available here — type in chat instead'
       if (ttsMode.value === 'none') return 'Tap to talk — replies will show as text'
@@ -101,6 +108,7 @@ export function useTalkingMode(sessionKey: string) {
   })
   const statusDetail = computed(() => {
     if (error.value) return error.value.detail
+    if (unlockPending.value) return 'Audio was blocked — tap Unlock audio.'
     if (pendingSend.value) return 'Sending in a moment…'
     if (muted.value && phase.value !== 'idle') return 'Mic off.'
     if (live.value) return note.value || undefined
@@ -170,55 +178,103 @@ export function useTalkingMode(sessionKey: string) {
     phase.value = next(phase.value, 'error')
   }
 
-  function playAudioUrl(url: string, owned: boolean) {
+  function voiceUnavailable() {
     releaseAudio()
-    if (!player) {
-      player = new Audio()
-      player.preload = 'auto'
-    }
+    pendingSpeechMsg = null
+    unlockPending.value = false
+    speakerOffNote.value = false
+    error.value = { kind: 'tts', title: 'Voice unavailable', detail: 'The reply is on screen.' }
+    backToListening()
+  }
+
+  function playbackBlocked(e: unknown): boolean {
+    const name = (e as { name?: string } | null)?.name
+    return name === 'NotAllowedError' || name === 'SecurityError' || /not allowed|autoplay|gesture/i.test(String(e))
+  }
+
+  function backToListening() {
+    if (phase.value === 'speaking') phase.value = next(phase.value, live.value && !muted.value ? 'start' : 'spoken')
+    else phase.value = next(phase.value, live.value && !muted.value ? 'resume' : 'silent')
+  }
+
+  function handleBlocked(msg: ChatMessage) {
+    pendingSpeechMsg = msg
+    unlockPending.value = true
+    note.value = 'Audio was blocked — tap Unlock audio to hear the reply.'
+    backToListening()
+  }
+
+  /** The audio element we can pause. 'blocked' means the browser wants a gesture first. */
+  async function startPlayback(url: string, owned: boolean): Promise<'started' | 'blocked' | 'failed'> {
+    releaseAudio()
+    const el = ensurePlayer()
     ownedUrl = owned ? url : null
-    player.volume = 1 // the unlock pass played silence at volume 0
-    player.src = url
-    player.onended = finishSpeaking
-    player.onerror = () => speakError()
-    void player.play().catch(() => speakError())
+    el.volume = 1 // the unlock pass played silence at volume 0
+    el.src = url
+    el.onended = finishSpeaking
+    el.onerror = () => { if (phase.value === 'speaking') voiceUnavailable() }
+    phase.value = next(phase.value, 'reply')
+    try {
+      await el.play()
+      return 'started'
+    } catch (e) {
+      releaseAudio()
+      if (playbackBlocked(e)) return 'blocked'
+      return 'failed'
+    }
   }
 
   /** Same decoding as `playAudio` in api/settings, but through the element we can pause. */
-  function playBase64(b64: string, mime: string) {
+  async function playBase64(b64: string, mime: string) {
     const normalized = b64.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(b64.length / 4) * 4, '=')
     const bytes = Uint8Array.from(atob(normalized), (c) => c.charCodeAt(0))
-    playAudioUrl(URL.createObjectURL(new Blob([bytes], { type: mime })), true)
+    return startPlayback(URL.createObjectURL(new Blob([bytes], { type: mime })), true)
   }
 
   async function speakText(msg: ChatMessage) {
     spokenReply = msg.id
+    speakerOffNote.value = false
+    pendingSpeechMsg = null
+    unlockPending.value = false
+    if (!speakerEnabled.value) return
     const seq = ++speechSeq
     vadState = { ...VAD_INITIAL }
-    phase.value = next(phase.value, 'reply')
     await probeVoiceCapabilities()
-    if (seq !== speechSeq || phase.value !== 'speaking') return
+    if (seq !== speechSeq || !speakerEnabled.value) return
+
     if (msg.audio) {
-      playAudioUrl(msg.audio, false)
-      return
+      const state = await startPlayback(msg.audio, false)
+      if (state === 'blocked') handleBlocked(msg)
+      else if (state === 'started') return
+      if (seq !== speechSeq || !speakerEnabled.value) return
     }
+
     if (serverTtsConfigured.value) {
-      try {
-        const res = await moltis.rpc<ConvertResult>('tts.convert', { text: plainSpeech(msg.text) }, 120_000)
-        if (seq !== speechSeq || phase.value !== 'speaking') return
-        if (res?.audio) {
-          playBase64(res.audio, res.mimeType || res.content_type || 'audio/mpeg')
-          return
-        }
-      } catch { /* fall through to the device engine */ }
+      let res: ConvertResult | null = null
+      // One retry: a transient provider hiccup should not silence the reply.
+      for (let attempt = 0; attempt < 2 && !res; attempt++) {
+        try { res = await moltis.rpc<ConvertResult>('tts.convert', { text: plainSpeech(msg.text) }, 120_000) } catch { /* retry once */ }
+        if (seq !== speechSeq || !speakerEnabled.value) return
+      }
+      if (res?.audio) {
+        const state = await playBase64(res.audio, res.mimeType || res.content_type || 'audio/mpeg')
+        if (state === 'blocked') handleBlocked(msg)
+        return
+      }
     }
+
     if (deviceSpeechSupported()) {
-      if (seq !== speechSeq || phase.value !== 'speaking') return
-      await speakOnDevice(msg.text)
-      finishSpeaking()
+      if (seq !== speechSeq || !speakerEnabled.value) return
+      phase.value = next(phase.value, 'reply')
+      try {
+        await speakOnDevice(msg.text)
+        finishSpeaking()
+      } catch {
+        voiceUnavailable()
+      }
       return
     }
-    speakError()
+    voiceUnavailable()
   }
 
   function byFloor(): ChatMessage[] {
@@ -232,6 +288,14 @@ export function useTalkingMode(sessionKey: string) {
     const after = byFloor()
     const msg = after.findLast((m) => m.role === 'assistant')
     if (msg && !msg.streaming && !msg.aborted && msg.text.trim() && msg.id !== spokenReply) {
+      if (!speakerEnabled.value) {
+        spokenReply = msg.id
+        speakerOffNote.value = true
+        pendingSpeechMsg = null
+        unlockPending.value = false
+        phase.value = next(phase.value, live.value && !muted.value ? 'resume' : 'silent')
+        return
+      }
       void speakText(msg)
       return
     }
@@ -261,6 +325,9 @@ export function useTalkingMode(sessionKey: string) {
     phase.value = next(phase.value, source)
     error.value = null
     note.value = ''
+    speakerOffNote.value = false
+    unlockPending.value = false
+    pendingSpeechMsg = null
     replyFloor = view.value?.messages.length ?? 0
     // Talking mode is reasoning-off: the base model id, for this call only (Off = no suffix).
     const model = withoutReasoning(chat.model || '')
@@ -419,6 +486,10 @@ export function useTalkingMode(sessionKey: string) {
   }
 
   function onSpeechStart() {
+    speakerOffNote.value = false
+    unlockPending.value = false
+    pendingSpeechMsg = null
+    if (error.value?.kind === 'tts') error.value = null
     if (muted.value || deviceDictation.value || recorder) return
     if (phase.value === 'listening' || phase.value === 'speaking') startUtterance()
   }
@@ -518,11 +589,23 @@ export function useTalkingMode(sessionKey: string) {
     return true
   }
 
+  function ensurePlayer(): HTMLAudioElement {
+    if (!player) {
+      // Detached media works in Chrome, but some Safari builds want the element in the document.
+      player = new Audio()
+      player.preload = 'auto'
+      player.style.display = 'none'
+      document.body.append(player)
+    }
+    return player
+  }
+
   function unlockPlayer() {
     if (player || typeof window === 'undefined') return
-    player = new Audio(SILENCE)
-    player.volume = 0
-    void player.play().catch(() => {})
+    const el = ensurePlayer()
+    el.volume = 0
+    el.src = SILENCE
+    void el.play().catch(() => {})
   }
 
   function canStartVoice(): boolean {
@@ -623,6 +706,32 @@ export function useTalkingMode(sessionKey: string) {
     try { localStorage.setItem(CAPTIONS_KEY, captionsEnabled.value ? '1' : '0') } catch { /* private mode */ }
   }
 
+  function toggleSpeaker() {
+    speakerEnabled.value = !speakerEnabled.value
+    try { localStorage.setItem(SPEAKER_KEY, speakerEnabled.value ? '1' : '0') } catch { /* private mode */ }
+    if (!speakerEnabled.value) {
+      pendingSpeechMsg = null
+      unlockPending.value = false
+      stopSpeech()
+      if (phase.value === 'speaking') {
+        speakerOffNote.value = true
+        phase.value = next(phase.value, live.value && !muted.value ? 'start' : 'spoken')
+      }
+    } else {
+      speakerOffNote.value = false
+      if (error.value?.kind === 'tts') error.value = null
+    }
+  }
+
+  function unlockAudio() {
+    resumeAudio()
+    const msg = pendingSpeechMsg
+    pendingSpeechMsg = null
+    unlockPending.value = false
+    note.value = ''
+    if (msg && speakerEnabled.value) void speakText(msg)
+  }
+
   function dispose() {
     if (disposed) return
     disposed = true
@@ -631,6 +740,8 @@ export function useTalkingMode(sessionKey: string) {
     stopClock()
     releaseMic()
     stopSpeech()
+    player?.remove()
+    player = null
     phase.value = 'idle'
     live.value = false
     if (typeof window !== 'undefined') {
@@ -648,13 +759,13 @@ export function useTalkingMode(sessionKey: string) {
 
   watch(
     [() => view.value?.messages.length, () => view.value?.messages.at(-1)?.text, () => status.value.replying],
-    () => { if (phase.value === 'sending' || phase.value === 'thinking') settleReply() },
+    () => { if (phase.value === 'sending' || phase.value === 'thinking' || (muted.value && phase.value === 'idle')) settleReply() },
   )
 
   return {
     messages: computed(() => view.value?.messages ?? []),
-    phase, caption, captionsEnabled, levels, level, elapsed, recording,
+    phase, caption, captionsEnabled, speakerEnabled, unlockPending, levels, level, elapsed, recording,
     mic, orb, statusText, statusDetail, live, muted,
-    enterLive, toggleMic, toggleCaptions, dispose,
+    enterLive, toggleMic, toggleCaptions, toggleSpeaker, unlockAudio, dispose,
   }
 }

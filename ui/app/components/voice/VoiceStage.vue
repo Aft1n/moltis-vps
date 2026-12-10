@@ -7,11 +7,13 @@ const props = defineProps<{
   statusText: string
   statusDetail?: string
   caption: string
+  unlockPending?: boolean
   recording: boolean
   levels: number[]
   level: number
   elapsed: string
 }>()
+const emit = defineEmits<{ unlock: [] }>()
 
 const narrow = useMediaQuery('(max-width: 639px)')
 const short = useMediaQuery('(max-height: 700px)')
@@ -38,6 +40,9 @@ const orbSize = computed(() => (short.value ? 148 : narrow.value ? 184 : 232))
       :tone="phase === 'error' ? 'danger' : 'neutral'"
       :busy="phase === 'transcribing' || phase === 'sending'"
     />
+    <UiButton v-if="unlockPending" variant="solid" size="sm" icon="lucide:volume-2" @click="emit('unlock')">
+      Unlock audio — tap to hear
+    </UiButton>
     <p v-if="recording" class="font-mono text-[12px] text-faint tabular-nums" aria-hidden="true">{{ elapsed }}</p>
     <VoiceWave :levels="levels" :mode="phase === 'speaking' ? 'speaking' : phase === 'listening' ? 'live' : 'idle'" />
   </section>

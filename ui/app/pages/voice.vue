@@ -59,6 +59,13 @@ useEventListener(window, 'keydown', onKey)
         <p class="text-[11px] font-medium tracking-[0.08em] text-faint uppercase">Talking mode</p>
       </div>
       <UiIconButton
+        :icon="tm.speakerEnabled.value ? 'lucide:volume-2' : 'lucide:volume-x'"
+        :label="tm.speakerEnabled.value ? 'Mute agent voice' : 'Unmute agent voice'"
+        :active="tm.speakerEnabled.value"
+        size="sm"
+        @click="tm.toggleSpeaker()"
+      />
+      <UiIconButton
         :icon="tm.captionsEnabled.value ? 'lucide:eye' : 'lucide:eye-off'"
         :label="tm.captionsEnabled.value ? 'Captions on' : 'Captions off'"
         :active="tm.captionsEnabled.value"
@@ -76,10 +83,12 @@ useEventListener(window, 'keydown', onKey)
         :status-text="tm.statusText.value"
         :status-detail="tm.statusDetail.value"
         :caption="tm.caption.value"
+        :unlock-pending="tm.unlockPending.value"
         :recording="tm.recording.value"
         :levels="tm.levels.value"
         :level="tm.level.value"
         :elapsed="tm.elapsed.value"
+        @unlock="tm.unlockAudio()"
       />
 
       <div class="shrink-0 px-4 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-6">
