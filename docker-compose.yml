@@ -197,6 +197,14 @@ services:
       # MOLTIS_TOOLS__BROWSER__CONTAINER_HOST=host.docker.internal, and remove the
       # MOLTIS_TOOLS__EXEC__SANDBOX__MODE=off override above (it forces in-container execution).
       # - /var/run/docker.sock:/var/run/docker.sock
+    # Moltis's push client pins both IPv4 and IPv6 addresses into one isahc ResolveMap; libcurl
+    # keeps the last entry (IPv6), and this container has no IPv6 route, so every push dies with
+    # an "unspecified" error. Pin one live IPv4 per push host so getaddrinfo returns v4 only.
+    # Remove when Moltis fixes push_client resolver pinning. 216.239.38.55 / 17.188.143.142
+    # were verified answering TLS for these names on 2026-12-10.
+    extra_hosts:
+      - 'fcm.googleapis.com:216.239.38.55'
+      - 'web.push.apple.com:17.188.143.142'
     healthcheck:
       test: [CMD-SHELL, 'curl -Ssf http://localhost:13131/health || exit 1']
       interval: 30s
