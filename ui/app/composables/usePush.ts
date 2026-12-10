@@ -1,4 +1,5 @@
 import { api } from '~/core/api'
+import { errMsg } from '~/api/shared'
 
 // Web push (server endpoints under /api/push/*, same protocol as the native Moltis UI).
 const STATE_CACHE = 'moltis-state'
@@ -22,7 +23,11 @@ function withTimeout<T>(p: Promise<T>, ms: number, message: string): Promise<T> 
 const subscribed = ref(false)
 const busy = ref(false)
 const permission = ref<NotificationPermission>(supported ? Notification.permission : 'denied')
-let endpoint: string | null = null
+/** Why the last enable attempt failed — shown in Settings → Notifications. */
+const lastError = ref('')
+/** Registration probe: does a controlling worker exist, and does its URL carry the per-build `?v=`? */
+const registration = ref<{ ready: boolean; scriptURL: string | null } | null>(null)
+const endpoint = ref<string | null>(null)
 let sequence = 0
 let lastPresence = ''
 const clientId = (() => {
@@ -65,16 +70,32 @@ async function refresh() {
   }
   const reg = await navigator.serviceWorker.getRegistration()
   const sub = await reg?.pushManager.getSubscription()
-  endpoint = sub?.endpoint ?? null
+  endpoint.value = sub?.endpoint ?? null
   subscribed.value = !!sub
 }
 
+/** Resolve the worker without hanging: Settings shows whether the phone's registration is live. */
+async function probeRegistration() {
+  if (!supported) { registration.value = { ready: false, scriptURL: null }; return }
+  const reg = await Promise.race([
+    navigator.serviceWorker.ready,
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), 4_000)),
+  ]).catch(() => null)
+  registration.value = { ready: !!reg, scriptURL: reg?.active?.scriptURL ?? null }
+}
+
+async function refreshDevice() {
+  await refresh()
+  await probeRegistration()
+}
+
 async function enable() {
-  if (!supported) throw new Error('Notifications are not supported on this device')
-  if (needsInstall.value) throw new Error('On Safari, add Moltis to your Dock or Home Screen first, then turn notifications on.')
-  if (permission.value === 'denied') throw new Error('Notifications are blocked in your browser settings for this site.')
   busy.value = true
+  lastError.value = ''
   try {
+    if (!supported) throw new Error('Notifications are not supported on this device')
+    if (needsInstall.value) throw new Error('On Safari, add Moltis to your Dock or Home Screen first, then turn notifications on.')
+    if (permission.value === 'denied') throw new Error('Notifications are blocked in your browser settings for this site.')
     permission.value = await withTimeout(Notification.requestPermission(), 10_000, 'The permission prompt did not answer. Try again.')
     if (permission.value !== 'granted') throw new Error('Notifications were blocked. Allow them in your browser settings.')
     const { public_key } = await api<{ public_key: string }>('/api/push/vapid-key')
@@ -90,10 +111,15 @@ async function enable() {
       // revive: an explicit Enable clears a durable revocation marker (server answers 410 without it).
       body: { endpoint: sub.endpoint, keys: { p256dh: b64url(sub.getKey('p256dh')), auth: b64url(sub.getKey('auth')) }, revive: true },
     })
-    endpoint = sub.endpoint
+    endpoint.value = sub.endpoint
     subscribed.value = true
     await setIntent(true)
     reportPresence(true)
+  } catch (e) {
+    // Surface the exact text: a silent failure is what left phones unregistered.
+    lastError.value = errMsg(e)
+    useToast().error("Couldn't enable notifications", lastError.value)
+    throw e
   } finally {
     busy.value = false
   }
@@ -110,7 +136,7 @@ async function disable() {
       await api('/api/push/unsubscribe', { method: 'POST', body: { endpoint: sub.endpoint } }).catch(() => {})
     }
     await setIntent(false)
-    endpoint = null
+    endpoint.value = null
     subscribed.value = false
   } finally {
     busy.value = false
@@ -119,7 +145,7 @@ async function disable() {
 
 /** Tell the server which chat this device is looking at so it doesn't push what you're already reading. */
 function reportPresence(force = false, sessionKey: string | null = currentSession()) {
-  if (!endpoint) return
+  if (!endpoint.value) return
   const visible = document.visibilityState === 'visible'
   const state = `${visible}:${sessionKey}`
   if (!force && state === lastPresence) return
@@ -128,7 +154,7 @@ function reportPresence(force = false, sessionKey: string | null = currentSessio
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     keepalive: true,
-    body: JSON.stringify({ endpoint, session_key: visible ? sessionKey : null, visible, client_id: clientId, sequence: ++sequence, intent_generation: 0 }),
+    body: JSON.stringify({ endpoint: endpoint.value, session_key: visible ? sessionKey : null, visible, client_id: clientId, sequence: ++sequence, intent_generation: 0 }),
   }).catch(() => { lastPresence = '' })
 }
 
@@ -139,5 +165,20 @@ function currentSession() {
 
 /** `const push = usePush(); await push.enable()`. */
 export function usePush() {
-  return { supported, subscribed: readonly(subscribed), busy: readonly(busy), permission: readonly(permission), needsInstall, enable, disable, refresh, reportPresence }
+  return {
+    supported,
+    subscribed: readonly(subscribed),
+    busy: readonly(busy),
+    permission: readonly(permission),
+    lastError: readonly(lastError),
+    registration: readonly(registration),
+    endpoint: readonly(endpoint),
+    needsInstall,
+    enable,
+    disable,
+    refresh,
+    probeRegistration,
+    refreshDevice,
+    reportPresence,
+  }
 }

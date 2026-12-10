@@ -63,7 +63,7 @@ export interface VoxtralRequirements {
 }
 
 export interface PushSubscriptionInfo { endpoint: string; device?: string; ip?: string; created_at?: string }
-export interface PushServerStatus { subscription_count?: number; subscriptions?: PushSubscriptionInfo[] }
+export interface PushServerStatus { enabled?: boolean; subscription_count?: number; subscriptions?: PushSubscriptionInfo[] }
 export interface FileEntry {
   name: string; path: string; kind: 'file' | 'directory' | 'other'
   sizeBytes: number | null; modifiedAt: string | null
@@ -632,7 +632,7 @@ export const useSettings = createSharedComposable(() => {
     }
   }
   async function testPush() {
-    const result = await api<{ sent?: number; error?: string }>('/api/push/test', { method: 'POST', body: {} })
+    const result = await api<{ sent?: number; targeted?: number; failed?: number; error?: string }>('/api/push/test', { method: 'POST', body: {} })
     await refreshPushStatus()
     return result
   }
