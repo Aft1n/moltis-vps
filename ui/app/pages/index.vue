@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useModels, withReasoning } from '~/api/models'
+import { useAgents } from '~/api/agents'
 import { errMsg } from '~/api/shared'
 
 useHead({ title: 'New chat' })
@@ -7,6 +8,8 @@ const chat = useChatStore()
 const conn = useConnection()
 const toast = useToast()
 const { choices } = useModels()
+const { agents: crew, setSession } = useAgents()
+const mentionAgent = ref('')
 
 const text = ref('')
 const files = ref<{ id: string; file: File; url: string; kind: 'image' | 'file' }[]>([])
@@ -44,6 +47,10 @@ async function start(run: () => Promise<unknown>) {
   }
 }
 
+async function useAgentOnce(key = 'main') {
+  if (!mentionAgent.value) return
+  try { await setSession(key, mentionAgent.value) } catch (e) { toast.error("Couldn't switch crew member", errMsg(e)) }
+}
 function send() {
   const payload = {
     text: text.value.trim(),
@@ -53,7 +60,7 @@ function send() {
   files.value.forEach((f) => URL.revokeObjectURL(f.url))
   text.value = ''
   files.value = []
-  start(() => chat.send(payload))
+  start(async () => { await useAgentOnce(); await chat.send(payload) })
 }
 function steer() {
   const payload = {
@@ -65,11 +72,15 @@ function steer() {
   files.value.forEach((f) => URL.revokeObjectURL(f.url))
   text.value = ''
   files.value = []
-  start(() => chat.steer(payload))
+  start(async () => { await useAgentOnce(); await chat.steer(payload) })
 }
 function voice(blob: Blob) {
   voiceState.value = 'transcribing'
   start(() => chat.sendVoice(blob)).finally(() => (voiceState.value = 'idle'))
+}
+function quickSend(text: string) {
+  if (!text.trim()) return
+  start(async () => { await useAgentOnce(); await chat.send({ text, model: model.value ? withReasoning(model.value, reasoning.value) : undefined }) })
 }
 function pick(s: string) {
   text.value = s
@@ -93,6 +104,8 @@ function command(action: string) {
         v-model:files="files"
         v-model:model="model"
         v-model:reasoning="reasoning"
+        v-model:agentId="mentionAgent"
+        :agents="crew"
         :models="choices"
         :disabled="conn.status !== 'connected' || sending"
         :transcribing="voiceState === 'transcribing'"

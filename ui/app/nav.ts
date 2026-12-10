@@ -18,6 +18,7 @@ export const NAV: NavItem[] = [
 ]
 
 export const SETTINGS_HUB: NavItem[] = [
+  { to: '/skills', label: 'Skills', icon: 'lucide:sparkles', hint: 'Things your assistant knows how to do, install or remove' },
   { to: '/channels', label: 'Channels', icon: 'lucide:messages-square', hint: 'Telegram, Discord, WhatsApp and more' },
   { to: '/tools', label: 'Tools', icon: 'lucide:plug-zap', hint: 'Connected apps and MCP servers' },
   { to: '/models', label: 'Models', icon: 'lucide:cpu', hint: 'AI providers and the models you can use' },

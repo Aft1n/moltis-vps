@@ -16,7 +16,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   loadOlder: []; retry: []; continue: []; share: []
   fork: [msg: ChatMessage]; speak: [msg: ChatMessage]; rate: [msg: ChatMessage, signal: 'positive' | 'negative']
-  edit: [text: string]; dismiss: [id: string]; image: [url: string, all: Media[]]
+  edit: [text: string]; dismiss: [id: string]; image: [url: string, all: Media[]]; action: [text: string]
 }>()
 
 const scroller = useTemplateRef<HTMLElement>('scroller')
@@ -165,6 +165,7 @@ defineExpose({ toBottom })
               @edit="(t) => emit('edit', t)"
               @dismiss="emit('dismiss', b.msg.id)"
               @image="(u, all) => emit('image', u, all)"
+              @action="(t) => emit('action', t)"
             />
           </Motion>
         </template>

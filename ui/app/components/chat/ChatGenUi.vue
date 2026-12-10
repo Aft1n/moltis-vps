@@ -4,7 +4,7 @@
 import type { GenBlock } from '~/utils/genui'
 
 const props = defineProps<{ blocks: GenBlock[] }>()
-const emit = defineEmits<{ image: [url: string] }>()
+const emit = defineEmits<{ image: [url: string]; action: [text: string] }>()
 
 const toneClass: Record<string, string> = {
   accent: 'border-accent/40 bg-accent-soft text-accent',
@@ -48,6 +48,40 @@ function chartScale(blocks: GenBlock[]) {
   return { min: min > 0 ? 0 : min, max: max === min ? min + 1 : max }
 }
 
+const donutTotal = computed(() => (props.blocks.flatMap((b) => b.segments ?? []).reduce((n, seg) => n + (seg.value || 0), 0)))
+function donutArcs(segments: { label: string; value: number; color?: string }[]) {
+  const total = segments.reduce((n, s) => n + (s.value || 0), 0) || 1
+  let at = 0
+  return segments.map((seg, i) => {
+    const sweep = (seg.value / total) * 360
+    const arc = { start: at, sweep, color: seg.color || `var(--c-${['accent', 'c1', 'c2', 'c3', 'c4'][i % 5]})`, label: seg.label, value: seg.value }
+    at += sweep
+    return arc
+  })
+}
+function heatLevel(v: number | null | undefined) {
+  if (v == null) return 'bg-surface-2'
+  if (v <= 0) return 'bg-surface-2'
+  if (v < 25) return 'bg-accent/20'
+  if (v < 50) return 'bg-accent/40'
+  if (v < 75) return 'bg-accent/65'
+  return 'bg-accent'
+}
+function osmSrc(b: GenBlock) {
+  const zoom = b.zoom ?? 12
+  if (typeof b.lat === 'number' && typeof b.lon === 'number') {
+    const span = 360 / 2 ** zoom
+    const bbox = [b.lon - span, b.lat - span / 2, b.lon + span, b.lat + span / 2].map((n) => n.toFixed(4)).join(',')
+    return `https://www.openstreetmap.org/export/embed.html?bbox=${bbox}&marker=${b.lat},${b.lon}&zoom=${zoom}`
+  }
+  return null
+}
+function kanbanColumns(b: GenBlock): { title: string; items: string[] }[] {
+  const cols = b.columns ?? []
+  return Array.isArray(cols) && cols.length && typeof cols[0] === 'string'
+    ? [{ title: b.title || 'Items', items: cols as string[] }]
+    : (cols as { title: string; items: string[] }[])
+}
 const htmlOn = ref(false)
 onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 'html' } catch { /* private mode */ } })
 </script>
@@ -177,6 +211,109 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
           <span v-if="l.hint" class="ml-auto shrink-0 text-[11px] text-faint">{{ l.hint }}</span>
         </a>
       </div>
+
+      <!-- quick actions: chips that send a message when clicked -->
+      <div v-else-if="b.type === 'actions'" class="flex flex-wrap gap-2">
+        <button v-for="(a, ai) in b.actions || []" :key="ai" type="button"
+          class="press flex items-center gap-1.5 rounded-pill border border-line bg-surface-2/70 px-3.5 py-2 text-[13px] font-medium text-fg transition-colors hover:border-accent hover:bg-accent-soft"
+          @click="emit('action', a.send || a.label)">
+          <Icon :name="a.icon || 'lucide:arrow-right'" class="size-3.5 text-accent" aria-hidden="true" />{{ a.label }}
+        </button>
+      </div>
+
+      <!-- choices: expressive clickable cards -->
+      <div v-else-if="b.type === 'choices'" class="grid gap-2 sm:grid-cols-2">
+        <button v-for="(c, ci) in b.choices || []" :key="ci" type="button"
+          class="press flex items-start gap-3 rounded-2xl border border-line bg-surface/70 p-3.5 text-left transition-colors hover:border-accent hover:bg-accent-soft/40"
+          @click="emit('action', c.send || c.title)">
+          <Icon :name="c.icon || 'lucide:circle-dot'" class="mt-0.5 size-4.5 shrink-0 text-accent" aria-hidden="true" />
+          <span class="min-w-0"><span class="block text-[14px] font-medium text-fg">{{ c.title }}</span>
+            <span v-if="c.text" class="mt-0.5 block text-[12.5px] leading-relaxed text-muted">{{ c.text }}</span></span>
+        </button>
+      </div>
+
+      <!-- gauge: one value against a range -->
+      <div v-else-if="b.type === 'gauge'" class="rounded-2xl border border-line bg-surface-2/60 p-4">
+        <svg viewBox="0 0 200 110" class="h-28 w-full" role="img" :aria-label="b.title || 'gauge'">
+          <path d="M20,100 A80,80 0 0 1 180,100" fill="none" stroke="var(--c-line)" stroke-width="10" />
+          <path d="M20,100 A80,80 0 0 1 180,100" fill="none" stroke="var(--c-accent)" stroke-width="10"
+            :stroke-dasharray="`${(Math.min(1, Math.max(1/((b.max ?? 100)/(b.value as number ?? 0)) , 0)) * Math.PI * 80).toFixed(1)} 999`" />
+        </svg>
+        <p class="-mt-2 text-center text-xl font-semibold text-fg tabular-nums">{{ b.value }}</p>
+        <p class="text-center text-[12px] text-faint">{{ b.title }}<template v-if="b.max"> · of {{ b.max }}</template></p>
+      </div>
+
+      <!-- donut -->
+      <UiCard v-else-if="b.type === 'donut'" class="p-4">
+        <div class="flex items-center gap-5">
+          <svg viewBox="0 0 100 100" class="size-28 shrink-0" role="img" :aria-label="b.title || 'donut'">
+            <circle cx="50" cy="50" r="40" fill="none" stroke="var(--c-surface-3)" stroke-width="14" />
+            <circle v-for="(arc, ai) in donutArcs(b.segments || [])" :key="ai" cx="50" cy="50" r="40" fill="none" :stroke="arc.color" stroke-width="14"
+              :stroke-dasharray="`${(arc.sweep / 360) * 251.3} 251.3`" :transform="`rotate(${arc.start - 90} 50 50)`" />
+            <text x="50" y="54" text-anchor="middle" class="fill-current text-fg" font-size="16" font-weight="600">{{ donutTotal }}</text>
+          </svg>
+          <ul class="flex min-w-0 flex-col gap-1.5 text-[13px]">
+            <li v-for="(arc, ai) in donutArcs(b.segments || [])" :key="ai" class="flex items-center gap-2">
+              <span class="size-2.5 rounded-full" :style="{ background: arc.color }" /><span class="truncate text-fg">{{ arc.label }}</span>
+              <span class="ml-auto pl-2 text-faint tabular-nums">{{ Math.round((arc.value / donutTotal) * 100) }}%</span>
+            </li>
+          </ul>
+        </div>
+        <p v-if="b.title" class="mt-2 text-[13px] font-medium text-fg">{{ b.title }}</p>
+      </UiCard>
+
+      <!-- heatmap: weeks × weekdays -->
+      <UiCard v-else-if="b.type === 'heatmap'" class="p-4">
+        <div class="flex justify-between"><p class="text-[13px] font-medium text-fg">{{ b.title }}</p><span class="text-[11px] text-faint">less → more</span></div>
+        <div class="mt-2 grid grid-cols-7 gap-1">
+          <span v-for="d in ['M','T','W','T','F','S','S']" :key="d" class="text-center text-[10px] text-faint">{{ d }}</span>
+          <span v-for="(cell, ci) in b.cells || []" :key="ci" :class="['aspect-square rounded-[4px]', heatLevel(cell.value)]" :title="cell.value == null ? 'No data' : String(cell.value)" />
+        </div>
+      </UiCard>
+
+      <!-- kanban -->
+      <div v-else-if="b.type === 'kanban'" class="grid gap-2 overflow-x-auto sm:grid-cols-3">
+        <div v-for="(col, ci) in kanbanColumns(b)" :key="ci" class="min-w-44 rounded-2xl border border-line bg-surface/60 p-3">
+          <p class="mb-2 flex items-center justify-between text-[12px] font-semibold tracking-wide text-faint uppercase">{{ col.title }}<span class="text-fg">{{ col.items.length }}</span></p>
+          <div class="flex flex-col gap-1.5">
+            <p v-for="(it, ii) in col.items" :key="ii" class="rounded-xl border border-line bg-surface-2/70 px-2.5 py-1.5 text-[12.5px] text-fg">{{ it }}</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- quote -->
+      <blockquote v-else-if="b.type === 'quote'" class="rounded-2xl border-l-4 border-accent bg-accent-soft/40 py-3 pr-4 pl-4">
+        <p class="text-[15px] leading-relaxed text-fg italic">“{{ b.text }}”</p>
+        <p v-if="b.by" class="mt-1.5 text-[12px] text-faint">— {{ b.by }}</p>
+      </blockquote>
+
+      <!-- audio player -->
+      <div v-else-if="b.type === 'audio' && b.src" class="rounded-2xl border border-line bg-surface-2/60 p-3">
+        <p class="mb-1.5 flex items-center gap-2 text-[12.5px] text-muted"><Icon name="lucide:volume-2" class="size-4 text-accent" aria-hidden="true" />{{ b.title || 'Audio' }}</p>
+        <audio :src="b.src" controls preload="metadata" class="w-full" />
+      </div>
+
+      <!-- unified diff -->
+      <div v-else-if="b.type === 'diff'" class="overflow-hidden rounded-2xl border border-line">
+        <pre class="max-h-72 overflow-auto bg-surface-2 p-3 font-mono text-[12px] leading-relaxed"><code>
+<span v-for="(line, li) in (b.diff || b.text || '').split('\n')" :key="li" :class="line.startsWith('+') ? 'text-success' : line.startsWith('-') ? 'text-danger' : line.startsWith('@@') ? 'text-accent' : 'text-muted'">{{ line }}
+</span></code></pre>
+      </div>
+
+      <!-- map (OpenStreetMap embed from coordinates) -->
+      <div v-else-if="b.type === 'map' && osmSrc(b)" class="overflow-hidden rounded-2xl border border-line">
+        <iframe :src="osmSrc(b)!" loading="lazy" class="h-56 w-full" title="Map" />
+        <div class="flex items-center justify-between bg-surface-2 px-3 py-2 text-[12px] text-faint">
+          <span>{{ b.title || 'Map' }}</span><a :href="`https://www.openstreetmap.org/?mlat=${b.lat}&mlon=${b.lon}#map=${b.zoom ?? 12}`" target="_blank" rel="noopener noreferrer" class="text-accent underline-offset-2 hover:underline">Open</a>
+        </div>
+      </div>
+
+      <!-- generic embed (sandboxed, no same-origin) -->
+      <div v-else-if="b.type === 'embed' && b.embed && /^https:\/\//.test(b.embed)" class="overflow-hidden rounded-2xl border border-line">
+        <iframe :src="b.embed" sandbox="allow-scripts allow-popups" loading="lazy" class="h-72 w-full bg-white" :title="b.title || 'Embed'" />
+      </div>
+
+      <template v-else-if="b.type === 'embed'" />
 
       <!-- raw HTML artifact: only when the user opted in (Settings → Appearance) -->
       <iframe v-else-if="b.type === 'html' && b.html && htmlOn" :srcdoc="b.html" sandbox="allow-scripts" class="h-72 w-full rounded-2xl border border-line bg-white" />

@@ -5,7 +5,7 @@ interface Media { url: string; name?: string }
 const props = defineProps<{ msg: ChatMessage; sessionKey: string; agentEmoji?: string; canRetry?: boolean; showAvatar?: boolean; feedback?: boolean }>()
 const emit = defineEmits<{
   retry: []; fork: []; share: []; continue: []; speak: []; edit: [text: string]; dismiss: []
-  rate: [signal: 'positive' | 'negative']; image: [url: string, all: Media[]]
+  rate: [signal: 'positive' | 'negative']; image: [url: string, all: Media[]]; action: [text: string]
 }>()
 
 const images = computed<Media[]>(() => props.msg.images ?? [])
@@ -91,7 +91,7 @@ function openImage(url: string) {
     </div>
     <div class="min-w-0 flex-1">
       <ChatThinking v-if="msg.reasoning" :text="msg.reasoning" :duration-ms="msg.usage?.durationMs" />
-      <ChatMarkdown v-if="msg.text" :text="msg.text" :streaming="msg.streaming" @image="openImage" />
+      <ChatMarkdown v-if="msg.text" :text="msg.text" :streaming="msg.streaming" @image="openImage" @action="(t) => emit('action', t)" />
       <p v-if="msg.aborted" class="mt-1 flex items-center gap-1.5 text-[13px] text-faint"><Icon name="lucide:square" class="size-3" />Stopped</p>
       <div v-if="images.length" class="mt-2 flex flex-wrap gap-2">
         <ChatMediaFrame v-for="m in images" :key="m.url" :url="m.url" :name="m.name" :compact="images.length > 1" @open="openImage(m.url)" />

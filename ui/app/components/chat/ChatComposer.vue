@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import type { AgentPersona } from '~/api/agents'
+
 interface ModelInfo { id: string; displayName?: string; provider?: string; supportsVision?: boolean; supportsReasoning?: boolean }
 interface ComposerAttachment { id: string; file: File; url: string; kind: 'image' | 'file' }
 type CommandAction = 'new' | 'clear' | 'compact' | 'fork' | 'abort' | 'model' | 'text'
@@ -6,6 +8,7 @@ type CommandAction = 'new' | 'clear' | 'compact' | 'fork' | 'abort' | 'model' | 
 const props = withDefaults(defineProps<{
   transcribing?: boolean
   models?: ModelInfo[]
+  agents?: AgentPersona[]
   busy?: boolean
   disabled?: boolean
   placeholder?: string
@@ -33,6 +36,9 @@ const picker = useTemplateRef<HTMLInputElement>('picker')
 const camera = useTemplateRef<HTMLInputElement>('camera')
 const slash = useTemplateRef<{ move: (d: number) => void; choose: () => boolean; count: number }>('slash')
 const modelOpen = ref(false)
+const agent = defineModel<string>('agentId', { default: '' })
+const mention = useTemplateRef<{ move: (d: number) => void; choose: () => boolean; count: number }>('mention')
+const mentionQuery = ref<string | null>(null)
 const coarse = useMediaQuery('(pointer: coarse)')
 const dragging = ref(false)
 const MAX_BYTES = 20 * 1024 * 1024
@@ -66,8 +72,39 @@ function onPaste(e: ClipboardEvent) {
     addFiles(pasted)
   }
 }
+function refreshMention() {
+  const el = document.activeElement as HTMLTextAreaElement | null
+  if (!el || el.tagName !== 'TEXTAREA') { mentionQuery.value = null; return }
+  const before = el.value.slice(0, el.selectionStart ?? 0)
+  const m = before.match(/@([\w -]{0,24})$/)
+  mentionQuery.value = m ? (m[1] ?? '') : null
+}
+const agentName = computed(() => (props.agents ?? []).find((a) => a.id === agent.value)?.name || '')
+function pickAgent(a: { id: string; name: string }) {
+  const el = document.activeElement as HTMLTextAreaElement | null
+  const before = el ? el.value.slice(0, el.selectionStart ?? 0) : ''
+  const after = el ? el.value.slice(el.selectionStart ?? 0) : ''
+  if (el) text.value = before.replace(/@[\w -]*$/, '') + after
+  agent.value = a.id
+  mentionQuery.value = null
+  nextTick(() => area.value?.focus())
+}
+function clearAgent() { agent.value = '' }
 function onKeydown(e: KeyboardEvent) {
   if (e.isComposing) return
+  if (mentionQuery.value !== null && mention.value?.count) {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault()
+      mention.value.move(e.key === 'ArrowDown' ? 1 : -1)
+      return
+    }
+    if (e.key === 'Enter' || e.key === 'Tab') {
+      e.preventDefault()
+      mention.value.choose()
+      return
+    }
+    if (e.key === 'Escape') { e.preventDefault(); mentionQuery.value = null; return }
+  }
   if (slashQuery.value !== null && slash.value?.count) {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
@@ -99,6 +136,7 @@ function submit() {
     text.value = ''
     return runCommand(action, m[2] ?? '')
   }
+  mentionQuery.value = null
   if (canSend.value) emit('send')
 }
 function runCommand(action: CommandAction, arg: string) {
@@ -150,6 +188,7 @@ defineExpose({ focus: () => area.value?.focus(), addFiles })
     <Transition name="pop">
       <div v-if="slashQuery !== null" class="absolute inset-x-0 bottom-full z-20 mb-2">
         <ChatSlashMenu ref="slash" :query="slashQuery" @select="onSlash" />
+      <ChatMentionMenu ref="mention" v-if="mentionQuery !== null" :query="mentionQuery" :agents="agents ?? []" @select="pickAgent" />
       </div>
     </Transition>
 
@@ -179,6 +218,12 @@ defineExpose({ focus: () => area.value?.focus(), addFiles })
           </button>
         </div>
       </TransitionGroup>
+      <div v-if="agentName" class="flex items-center px-3 pt-2">
+        <span class="flex items-center gap-1.5 rounded-pill bg-accent-soft px-2.5 py-1 text-[12px] font-medium text-accent">
+          <Icon name="lucide:at-sign" class="size-3.5" aria-hidden="true" />{{ agentName }}
+          <button type="button" class="press grid size-4 place-items-center rounded-full hover:bg-accent/20" :aria-label="`Stop mentioning ${agentName}`" @click="clearAgent"><Icon name="lucide:x" class="size-3" /></button>
+        </span>
+      </div>
       <p v-if="visionWarning" class="flex items-center gap-1.5 px-4 pt-2 text-[12px] text-warning">
         <Icon name="lucide:eye-off" class="size-3.5" aria-hidden="true" />This model can't see images. Pick one that can, or I'll only get the text.
       </p>
@@ -194,6 +239,10 @@ defineExpose({ focus: () => area.value?.focus(), addFiles })
         enterkeyhint="send"
         class="!rounded-none !border-0 !bg-transparent !px-4 !pt-3.5 !pb-1 !text-[16px] !shadow-none"
         @keydown="onKeydown"
+        @input="refreshMention"
+        @keyup="refreshMention"
+        @click="refreshMention"
+        @blur="mentionQuery = null"
         @paste="onPaste"
       />
 

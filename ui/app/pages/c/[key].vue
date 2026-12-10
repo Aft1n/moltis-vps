@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { ChatMessage } from '~/api/chat'
+import { useAgents } from '~/api/agents'
 import { useModels, parseModelId, withReasoning } from '~/api/models'
 import { useSessions } from '~/api/sessions'
 import { errMsg } from '~/api/shared'
@@ -44,10 +45,20 @@ const effort = computed<string>({
   get: () => parsed.value?.effort ?? '',
   set: (e) => applyModel(modelBase.value, e),
 })
+const { agents: crew, setSession } = useAgents()
+const mentionAgent = ref('')
 function applyModel(base: string | null, e: string) {
   chat.setModel(base ? withReasoning(base, e) : '', key.value).catch((err) => toast.error("Couldn't switch model", errMsg(err)))
 }
 
+async function quickSend(text: string) {
+  if (!text.trim()) return
+  list.value?.toBottom()
+  try {
+    if (mentionAgent.value) await setSession(key.value, mentionAgent.value)
+    await chat.send({ text })
+  } catch (e) { toast.error("Couldn't send that", errMsg(e)) }
+}
 async function send() {
   const payload = {
     text: text.value.trim(),
@@ -58,6 +69,7 @@ async function send() {
   files.value = []
   list.value?.toBottom()
   try {
+    if (mentionAgent.value) await setSession(key.value, mentionAgent.value)
     await chat.send(payload)
   } catch (e) {
     toast.error("Couldn't send that", errMsg(e))
@@ -273,6 +285,7 @@ function openImage(url: string, all: { url: string; name?: string }[]) {
       @edit="edit"
       @dismiss="chat.dismiss"
       @image="openImage"
+          @action="quickSend"
     />
 
     <div class="mx-auto w-full max-w-3xl shrink-0 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-5">

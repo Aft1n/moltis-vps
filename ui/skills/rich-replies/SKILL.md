@@ -96,6 +96,70 @@ Rules:
 { "blocks": [ { "type": "links", "links": [ { "label": "Tailscale docs", "href": "https://tailscale.com/kb/1151/", "hint": "tailnet HTTPS" } ] } ] }
 ```
 
+### actions — clickable chips that send a follow-up
+```ui
+{ "blocks": [ { "type": "actions", "actions": [
+  { "label": "Do it", "send": "Yes, go ahead", "icon": "lucide:check" },
+  { "label": "Show me options", "send": "Show me the options" } ] } ] }
+```
+Clicking a chip sends `send` (or its label) as your next message, so use it for confirmations and next steps.
+
+### choices — expressive cards, one click picks it
+```ui
+{ "blocks": [ { "type": "choices", "choices": [
+  { "title": "Fast", "text": "cheap, short answers", "send": "Use the fast model" },
+  { "title": "Deep", "text": "slower, more reasoning", "send": "Use the deep model" } ] } ] }
+```
+
+### gauge / donut — one number against a scale, or a split
+```ui
+{ "blocks": [ { "type": "gauge", "title": "Budget used", "value": 62, "max": 100 } ] }
+```
+```ui
+{ "blocks": [ { "type": "donut", "title": "Where time went",
+  "segments": [ { "label": "Build", "value": 40 }, { "label": "Review", "value": 25 }, { "label": "Meetings", "value": 35 } ] } ] }
+```
+
+### heatmap — activity per day (cells are week/day slots)
+```ui
+{ "blocks": [ { "type": "heatmap", "title": "Activity", "cells": [
+  { "day": "M", "week": 0, "value": 3 }, { "day": "T", "week": 0, "value": 8 }, { "day": "W", "week": 0, "value": 1 },
+  { "day": "T", "week": 1, "value": 0 }, { "day": "F", "week": 1, "value": 12 } ] } ] }
+```
+
+### kanban — items in columns
+```ui
+{ "blocks": [ { "type": "kanban", "columns": [
+  { "title": "Todo", "items": ["Domain", "Passkey"] },
+  { "title": "Doing", "items": ["Deploy"] },
+  { "title": "Done", "items": ["Build"] } ] } ] }
+```
+
+### quote — a person's words
+```ui
+{ "blocks": [ { "type": "quote", "text": "Simplicity is the soul of efficiency.", "by": "Austin Freeman" } ] }
+```
+
+### audio — player for audio you produced or received
+```ui
+{ "blocks": [ { "type": "audio", "title": "Voice note", "src": "/api/sessions/main/media/voice.mp3" } ] }
+```
+
+### diff — code change
+```ui
+{ "blocks": [ { "type": "diff", "diff": "@@ -1 +1 @@\n-old\n+new" } ] }
+```
+
+### map — a place, from coordinates
+```ui
+{ "blocks": [ { "type": "map", "title": "Helsinki", "lat": 60.17, "lon": 24.94, "zoom": 11 } ] }
+```
+
+### embed — a sandboxed https page (no same-origin)
+```ui
+{ "blocks": [ { "type": "embed", "title": "Dashboard", "embed": "https://example.com/embed" } ] }
+```
+
 ## Style
 - Open with one short sentence, then the widget(s), then at most one follow-up line with the takeaway.
 - Numbers: formatted (`$1,284`, `12.4k`, `38%`), no long decimals.

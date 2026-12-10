@@ -56,7 +56,7 @@ const segments = computed<Segment[]>(() => {
   return out
 })
 onMounted(() => { try { genEnabled.value = localStorage.getItem('moltis-genui-enabled') !== '0' } catch { /* private mode */ } })
-const emit = defineEmits<{ image: [src: string] }>()
+const emit = defineEmits<{ image: [src: string]; action: [text: string] }>()
 const root = useTemplateRef<HTMLElement>('root')
 const html = ref('')
 let raf = 0
@@ -115,7 +115,7 @@ function onClick(e: MouseEvent) {
     <template v-for="(seg, si) in segments" :key="si">
       <!-- eslint-disable-next-line vue/no-v-html -- sanitized by DOMPurify -->
       <div v-if="seg.kind === 'md'" v-html="seg.html" />
-      <ChatGenUi v-else-if="seg.blocks?.length" :blocks="seg.blocks" class="my-2" @image="(u) => emit('image', u)" />
+      <ChatGenUi v-else-if="seg.blocks?.length" :blocks="seg.blocks" class="my-2" @image="(u) => emit('image', u)" @action="(t) => emit('action', t)" />
     </template>
   </div>
 </template>

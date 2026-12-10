@@ -47,6 +47,16 @@ npm run build      # npx nuxt generate -> .output/public
 
 `MOLTIS_URL=http://box:13131 npm run dev` points the dev proxy at another server. The container build is `docker build ui/` (needs no build args).
 
+## Local voice (TTS/STT)
+
+Speech runs entirely on the server — no API key, no external provider.
+
+- **Coqui (default, in-stack):** the `tts` service (`ghcr.io/idiap/coqui-tts-cpu:latest`) serves Tacotron2 on `http://tts:5002`, and Moltis is wired to it via `MOLTIS_VOICE__TTS__PROVIDER=coqui` + `MOLTIS_VOICE__TTS__COQUI__ENDPOINT=http://tts:5002`. CPU only, roughly **2 GB RAM** on top of Moltis; the model downloads once into the `tts-cache` volume. No ports are published.
+- **Piper instead:** needs the `piper` binary plus an ONNX voice model baked into the Moltis image (or placed in the data volume); switch the provider to `piper` in Settings → Voice once they are in place.
+- **Local STT:** `whisper-cli` or `sherpa-onnx` also needs binaries (and a model) available inside the Moltis container — again, baked into the image or the volume.
+
+Each mode is picked in **Settings → Voice** (TTS tab for speech output, STT tab for transcription).
+
 ## Notes
 
 - **docker.sock is NOT mounted** (safe on a shared host): exec uses Moltis' restricted-host sandbox. On a dedicated VPS, uncomment the socket line in the compose for container-isolated exec and browser tools.

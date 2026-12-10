@@ -156,6 +156,13 @@ services:
       MOLTIS_PROVIDERS__CUSTOM-OPENDESIGN__FETCH_MODELS: 'false'
       MOLTIS_PROVIDERS__CUSTOM-OPENDESIGN__MODELS: '${OPENDESIGN_MODELS:-["deepseek-v4.1-flash","deepseek-v4-pro","gpt-6-luna","claude-haiku-5.5","glm-5.4","kimi-k2.7-code","minimax-m4","mimo-v2.6-pro","glm-5.3-flash","deepseek-v4.1-flash-eco"]}'
       MOLTIS_PROVIDERS__CUSTOM-OPENDESIGN__ALIAS: opendesign
+
+      # Local text-to-speech: Coqui's HTTP server sidecar below, no API key and no external provider.
+      MOLTIS_VOICE__TTS__PROVIDER: coqui
+      MOLTIS_VOICE__TTS__COQUI__ENDPOINT: http://tts:5002
+    depends_on:
+      tts:
+        condition: service_started
     volumes:
       - moltis-data:/data
       # Optional, dedicated VPS only (root-equivalent on the host): uncomment for container-isolated
@@ -169,6 +176,26 @@ services:
       timeout: 10s
       retries: 5
       start_period: 30s
+
+  # On-server text-to-speech (Moltis: voice.tts.provider=coqui, endpoint http://tts:5002).
+  # CPU-only Tacotron2; the model (~110 MB) downloads on first run into the ml cache volume.
+  # Budget ~2 GB RAM (Python + torch + model); no API key and no external provider.
+  # No published ports: only moltis over the compose network reaches it.
+  tts:
+    image: ghcr.io/idiap/coqui-tts-cpu:latest
+    restart: unless-stopped
+    command: [python3, TTS/server/server.py, --model_name, tts_models/en/ljspeech/tacotron2-DDC]
+    volumes:
+      # Keeps the downloaded model across restarts (and avoids a re-download per deploy).
+      - tts-cache:/root/.local/share/tts
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - python3 -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:5002/').read()" || exit 1
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
 
   tailscale:
     image: tailscale/tailscale:stable
@@ -227,3 +254,4 @@ services:
 volumes:
   moltis-data:
   moltis-tailscale:
+  tts-cache:
