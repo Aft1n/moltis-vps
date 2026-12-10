@@ -16,6 +16,8 @@
 export interface GenBlock {
   type: 'stat' | 'chart' | 'table' | 'checklist' | 'timeline' | 'cards' | 'progress' | 'kv' | 'callout' | 'gallery' | 'links' | 'html'
     | 'actions' | 'choices' | 'gauge' | 'donut' | 'heatmap' | 'kanban' | 'quote' | 'audio' | 'diff' | 'map' | 'embed'
+    | 'flow' | 'funnel' | 'treemap' | 'radar' | 'scatter' | 'waterfall' | 'bullet' | 'tree' | 'stepper' | 'comparison'
+    | 'summary' | 'gantt' | 'matrix'
   title?: string
   // stat
   value?: string | number
@@ -23,15 +25,15 @@ export interface GenBlock {
   hint?: string
   trend?: number
   // chart
-  kind?: 'line' | 'bar' | 'spark'
-  series?: { label: string; values: (number | null)[]; color?: string }[]
+  kind?: 'line' | 'bar' | 'spark' | 'area' | 'stacked-bar'
+  series?: { label: string; values?: (number | null)[]; color?: string; points?: { x: number; y: number }[] }[]
   labels?: string[]
   unit?: string
   // table
-  columns?: string[] | { title: string; items: string[] }[]
+  columns?: (string | { title: string; items?: string[]; cards?: string[] })[]
   rows?: (string | number | null)[][]
   // checklist
-  items?: { text: string; done?: boolean; hint?: string }[]
+  items?: { text?: string; done?: boolean; hint?: string; label?: string; value?: number; x?: number; y?: number }[]
   // timeline
   events?: { title: string; at?: string; text?: string; tone?: 'default' | 'success' | 'warning' | 'danger' }[]
   // cards
@@ -64,8 +66,29 @@ export interface GenBlock {
   embed?: string
   tone?: 'accent' | 'success' | 'warning' | 'danger' | 'neutral'
   text?: string
+  // structured visuals (all data-only; renderers read these collections defensively)
+  nodes?: { id: string; label: string; kind?: string }[] // flow
+  edges?: { from: string; to: string; label?: string }[] // flow
+  stages?: { label: string; value: number }[] // funnel
+  axes?: { label: string; value: number; max?: number }[] // radar
+  steps?: { label: string; value?: number; kind?: 'start' | 'delta' | 'total'; status?: 'done' | 'current' | 'todo'; hint?: string }[] // waterfall / stepper
+  target?: number // bullet
+  root?: GenTreeNode // tree
+  left?: { title: string; points?: string[] } // comparison
+  right?: { title: string; points?: string[] } // comparison
+  verdict?: string // comparison
+  headline?: string // summary
+  points?: string[] // summary / comparison sides use nested points
+  tasks?: { label: string; start: number | string; end: number | string }[] // gantt
+  xAxis?: string // matrix
+  yAxis?: string // matrix
   // html artifact (only rendered when the user explicitly enabled it in Settings)
   html?: string
+}
+
+export interface GenTreeNode {
+  label: string
+  children?: GenTreeNode[]
 }
 
 export interface GenUiSpec {
@@ -142,7 +165,7 @@ export function parseGenUi(raw: string): GenBlock[] {
   }
 }
 
-const KNOWN: Record<string, true> = { stat: true, chart: true, table: true, checklist: true, timeline: true, cards: true, progress: true, kv: true, callout: true, gallery: true, links: true, html: true, actions: true, choices: true, gauge: true, donut: true, heatmap: true, kanban: true, quote: true, audio: true, diff: true, map: true, embed: true }
+const KNOWN: Record<string, true> = { flow: true, funnel: true, treemap: true, radar: true, scatter: true, waterfall: true, bullet: true, tree: true, stepper: true, comparison: true, summary: true, gantt: true, matrix: true, stat: true, chart: true, table: true, checklist: true, timeline: true, cards: true, progress: true, kv: true, callout: true, gallery: true, links: true, html: true, actions: true, choices: true, gauge: true, donut: true, heatmap: true, kanban: true, quote: true, audio: true, diff: true, map: true, embed: true }
 function normalizeBlocks(blocks: AnyBlock[]): GenBlock[] {
   const out: GenBlock[] = []
   for (const b of blocks.slice(0, 24)) {

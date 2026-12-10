@@ -40,7 +40,8 @@ Rules:
   "labels": ["Jan","Feb","Mar","Apr"], 
   "series": [ { "label": "This year", "values": [1200, 1480, 1610, 1900] } ] } ] }
 ```
-`kind`: `line` | `bar`. `values` may contain `null` for gaps. Add an optional `"color"` per series (CSS colour).
+`kind`: `line` | `bar` | `area` | `stacked-bar`. `values` may contain `null` for gaps. Add an optional `"color"` per series (CSS colour).
+`area` and `stacked-bar` stack the series (each series sits on the previous one), so use them for parts of a whole over time.
 
 ### table — comparisons and lists
 ```ui
@@ -159,6 +160,103 @@ Clicking a chip sends `send` (or its label) as your next message, so use it for 
 ```ui
 { "blocks": [ { "type": "embed", "title": "Dashboard", "embed": "https://example.com/embed" } ] }
 ```
+
+### flow — a process or pipeline
+```ui
+{ "blocks": [ { "type": "flow", "title": "Checkout",
+  "nodes": [ { "id": "cart", "label": "Cart" }, { "id": "pay", "label": "Payment" }, { "id": "ok", "label": "Receipt" } ],
+  "edges": [ { "from": "cart", "to": "pay" }, { "from": "pay", "to": "ok", "label": "approved" } ] } ] }
+```
+Nodes are layered left→right from the edges; arrows list each node's next steps. Cycles fall into one trailing column.
+
+### funnel — staged conversion
+```ui
+{ "blocks": [ { "type": "funnel", "title": "Signup",
+  "stages": [ { "label": "Visited", "value": 12400 }, { "label": "Signed up", "value": 3100 }, { "label": "Paid", "value": 380 } ] } ] }
+```
+Bars taper by value; each row shows conversion against the previous stage.
+
+### treemap — part-to-whole by area
+```ui
+{ "blocks": [ { "type": "treemap", "title": "Spend", "items": [
+  { "label": "Infra", "value": 42 }, { "label": "Models", "value": 28 }, { "label": "Design", "value": 12 } ] } ] }
+```
+
+### radar — several axes at once
+```ui
+{ "blocks": [ { "type": "radar", "title": "Fit", "axes": [
+  { "label": "Backend", "value": 85 }, { "label": "Frontend", "value": 60 }, { "label": "Ops", "value": 72 } ] } ] }
+```
+`max` defaults to 100 per axis.
+
+### scatter — correlation between two numbers
+```ui
+{ "blocks": [ { "type": "scatter", "title": "Latency vs load", "series": [
+  { "label": "Edge", "points": [ { "x": 10, "y": 42 }, { "x": 40, "y": 63 } ] },
+  { "label": "Origin", "points": [ { "x": 10, "y": 68 }, { "x": 40, "y": 118 } ] } ] } ] }
+```
+
+### waterfall — cumulative change
+```ui
+{ "blocks": [ { "type": "waterfall", "title": "MRR", "steps": [
+  { "label": "Start", "value": 8200, "kind": "start" },
+  { "label": "New", "value": 1400, "kind": "delta" },
+  { "label": "Churn", "value": -620, "kind": "delta" },
+  { "label": "End", "value": 9460, "kind": "total" } ] } ] }
+```
+`kind`: `start` | `delta` | `total`. Deltas may be negative.
+
+### bullet — one KPI with a target tick
+```ui
+{ "blocks": [ { "type": "bullet", "title": "Uptime", "value": 99.82, "target": 99.9, "max": 100 } ] }
+```
+
+### tree — nested hierarchy
+```ui
+{ "blocks": [ { "type": "tree", "title": "Workspace", "root": { "label": "repo", "children": [
+  { "label": "ui", "children": [ { "label": "app" }, { "label": "skills" } ] },
+  { "label": "docs" } ] } } ] }
+```
+
+### stepper — numbered progress
+```ui
+{ "blocks": [ { "type": "stepper", "title": "Release", "steps": [
+  { "label": "Build", "status": "done" },
+  { "label": "Verify", "status": "done", "hint": "typecheck + generate" },
+  { "label": "Publish", "status": "current" },
+  { "label": "Deploy", "status": "todo" } ] } ] }
+```
+`status`: `done` | `current` | `todo`.
+
+### comparison — two sides with a verdict
+```ui
+{ "blocks": [ { "type": "comparison", "title": "Renderer",
+  "left": { "title": "Native", "points": ["Full tokens", "All blocks"] },
+  "right": { "title": "A2UI", "points": ["Portable", "Core widgets only"] },
+  "verdict": "Native for chat; A2UI for interchange." } ] }
+```
+
+### summary — TL;DR card
+```ui
+{ "blocks": [ { "type": "summary", "tone": "success", "headline": "Typecheck and generate passed",
+  "points": ["All blocks render on mobile", "SVG only, no chart lib", "Release asset updated"] } ] }
+```
+`tone`: `accent` | `success` | `warning` | `danger` | `neutral` (default accent).
+
+### gantt — tasks on a relative timeline
+```ui
+{ "blocks": [ { "type": "gantt", "title": "Migration", "tasks": [
+  { "label": "Schema", "start": "2026-10-05", "end": "2026-10-09" },
+  { "label": "Backfill", "start": "2026-10-08", "end": "2026-10-16" } ] } ] }
+```
+`start`/`end` are ISO dates or plain day numbers.
+
+### matrix — items in 2×2 quadrants
+```ui
+{ "blocks": [ { "type": "matrix", "title": "Risk vs impact", "xAxis": "impact →", "yAxis": "risk →",
+  "items": [ { "label": "Auth rewrite", "x": 0.9, "y": 0.8 }, { "label": "Copy pass", "x": 0.3, "y": 0.2 } ] } ] }
+```
+`x`/`y` are 0–1, origin bottom-left.
 
 ## Style
 - Open with one short sentence, then the widget(s), then at most one follow-up line with the takeaway.

@@ -22,6 +22,27 @@ export const SAMPLES: GenBlock[] = [
   { type: 'links', links: [{ label: 'Tailscale docs', href: 'https://tailscale.com/kb/1151/', hint: 'HTTPS' }, { label: 'Moltis docs', href: 'https://docs.moltis.org', hint: 'reference' }] },
   { type: 'actions', actions: [{ label: 'Do it', send: 'Yes, go ahead', icon: 'lucide:check' }, { label: 'Show options', send: 'Show me the options' }] },
   { type: 'choices', choices: [{ title: 'Fast', text: 'cheap, short answers', send: 'Use the fast model' }, { title: 'Deep', text: 'slower, more reasoning', send: 'Use the deep model' }] },
+  { type: 'chart', title: 'Requests by tier', kind: 'area', unit: 'req/s', labels: ['09:00', '12:00', '15:00', '18:00', '21:00'],
+    series: [{ label: 'Free', values: [120, 180, 240, 210, 150] }, { label: 'Pro', values: [40, 70, 90, 85, 60] }, { label: 'Team', values: [10, 25, 35, 40, 30] }] },
+  { type: 'flow', title: 'Checkout', nodes: [{ id: 'cart', label: 'Cart', kind: 'entry' }, { id: 'auth', label: 'Sign in' }, { id: 'pay', label: 'Payment' }, { id: 'ok', label: 'Receipt', kind: 'exit' }, { id: 'fail', label: 'Retry', kind: 'error' }],
+    edges: [{ from: 'cart', to: 'auth' }, { from: 'auth', to: 'pay' }, { from: 'pay', to: 'ok', label: 'approved' }, { from: 'pay', to: 'fail', label: 'declined' }, { from: 'fail', to: 'pay', label: 'retry' }] },
+  { type: 'funnel', title: 'Signup funnel', stages: [{ label: 'Visited', value: 12400 }, { label: 'Signed up', value: 3100 }, { label: 'Activated', value: 1420 }, { label: 'Paid', value: 380 }] },
+  { type: 'treemap', title: 'Spend by area', items: [{ label: 'Infra', value: 42 }, { label: 'Models', value: 28 }, { label: 'Design', value: 12 }, { label: 'Support', value: 9 }, { label: 'Other', value: 5 }] },
+  { type: 'radar', title: 'Candidate fit', axes: [{ label: 'Backend', value: 85 }, { label: 'Frontend', value: 60 }, { label: 'Ops', value: 72 }, { label: 'Comms', value: 90 }, { label: 'Design', value: 45 }] },
+  { type: 'scatter', title: 'Latency vs load', series: [
+    { label: 'Edge', points: [{ x: 10, y: 42 }, { x: 25, y: 51 }, { x: 40, y: 63 }, { x: 60, y: 88 }] },
+    { label: 'Origin', points: [{ x: 10, y: 68 }, { x: 25, y: 92 }, { x: 40, y: 118 }, { x: 60, y: 173 }] }] },
+  { type: 'waterfall', title: 'MRR movement', steps: [{ label: 'Start', value: 8200, kind: 'start' }, { label: 'New', value: 1400, kind: 'delta' }, { label: 'Churn', value: -620, kind: 'delta' }, { label: 'Expansion', value: 480, kind: 'delta' }, { label: 'End', value: 9460, kind: 'total' }] },
+  { type: 'bullet', title: 'Uptime', value: 99.82, target: 99.9, max: 100, hint: 'rolling 30 days' },
+  { type: 'tree', title: 'Workspace', root: { label: 'moltis-vps', children: [
+    { label: 'ui', children: [{ label: 'app' }, { label: 'skills' }] },
+    { label: 'docs', children: [{ label: 'CONTRACT.md' }, { label: 'API-MAP.md' }] },
+    { label: 'docker-compose.yml' }] } },
+  { type: 'stepper', title: 'Release', steps: [{ label: 'Build', status: 'done' }, { label: 'Verify', status: 'done', hint: 'typecheck + generate' }, { label: 'Publish', status: 'current' }, { label: 'Deploy', status: 'todo' }] },
+  { type: 'comparison', title: 'Renderer choice', left: { title: 'Native', points: ['Full token set', 'All block types', 'Slightly larger payload'] }, right: { title: 'A2UI', points: ['Portable protocol', 'Flat, no nested visuals', 'Only core widgets'] }, verdict: 'Native for chat; A2UI when another agent must read the surface.' },
+  { type: 'summary', headline: 'Ship it: typecheck and generate passed', points: ['All 14 block types render on mobile', 'Charts stay SVG-only, no chart lib', 'Release asset updated after CI'], tone: 'success' },
+  { type: 'gantt', title: 'Migration', tasks: [{ label: 'Schema', start: '2026-10-05', end: '2026-10-09' }, { label: 'Backfill', start: '2026-10-08', end: '2026-10-16' }, { label: 'Cutover', start: '2026-10-17', end: '2026-10-20' }] },
+  { type: 'matrix', title: 'Risk vs impact', xAxis: 'impact →', yAxis: 'risk →', items: [{ label: 'Auth rewrite', x: 0.9, y: 0.8 }, { label: 'Copy pass', x: 0.3, y: 0.2 }, { label: 'Cache', x: 0.7, y: 0.45 }, { label: 'Docs', x: 0.35, y: 0.6 }] },
 ]
 
 export const SAMPLE_HTML = `<body style="font-family:ui-sans-serif;background:#0f0e0d;color:#f6efe7;display:grid;place-items:center;height:100%;margin:0"><div style="text-align:center"><div style="font-size:44px">🛰️</div><h2 style="margin:8px 0">Sandboxed artifact</h2><p style="opacity:.7">Rendered in an isolated iframe. Opt-in only.</p></div></body>`

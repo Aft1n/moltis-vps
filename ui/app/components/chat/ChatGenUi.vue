@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Renders agent-authored UI blocks (see app/utils/genui.ts) with the app's design tokens.
 // Data-only: JSON in, curated components out. Raw HTML artifacts are opt-in (Settings → Appearance).
-import type { GenBlock } from '~/utils/genui'
+import type { GenBlock, GenTreeNode } from '~/utils/genui'
 
 const props = withDefaults(defineProps<{ blocks: GenBlock[]; variant?: 'native' | 'a2ui' }>(), { variant: 'native' })
 const emit = defineEmits<{ image: [url: string]; action: [text: string] }>()
@@ -42,19 +42,332 @@ function chartPath(values: (number | null)[], w: number, h: number, min: number,
   return { line, bars: [] }
 }
 function chartScale(blocks: GenBlock[]) {
-  const vals = blocks.flatMap((b) => (b.series ?? []).flatMap((s) => s.values)).filter((v): v is number => typeof v === 'number')
+  const vals = blocks.flatMap((b) => (b.series ?? []).flatMap((s) => s.values ?? [])).filter((v): v is number => typeof v === 'number')
   const min = vals.length ? Math.min(...vals) : 0
   const max = vals.length ? Math.max(...vals) : 1
   return { min: min > 0 ? 0 : min, max: max === min ? min + 1 : max }
 }
 
-const donutTotal = computed(() => (props.blocks.flatMap((b) => b.segments ?? []).reduce((n, seg) => n + (seg.value || 0), 0)))
+// ── expressive visuals ──────────────────────────────────────────────────────
+const PALETTE = ['var(--c-accent)', 'var(--c-peach)', 'var(--c-periwinkle)', 'var(--c-success)', 'var(--c-warning)']
+function colorAt(i: number): string { return PALETTE[i % PALETTE.length] ?? 'var(--c-accent)' }
+
+// Agents sometimes use a sibling key (e.g. kanban `cards` for `items`). Every collection defaults to an
+// array so a wrong-typed payload renders an empty widget instead of throwing.
+const COLLECTIONS = ['columns', 'items', 'cards', 'rows', 'events', 'segments', 'pairs', 'actions', 'choices', 'points', 'series', 'nodes', 'edges', 'stages', 'axes', 'steps', 'tasks', 'links', 'images', 'cells'] as const
+function safeBlock(b: GenBlock): GenBlock {
+  const o = { ...b } as unknown as Record<string, unknown>
+  for (const k of COLLECTIONS) {
+    const v = o[k]
+    o[k] = Array.isArray(v) ? (v as unknown[]).slice(0, k === 'series' ? 12 : 40) : []
+  }
+  if (b.type === 'kanban' && Array.isArray(o.cards)) {
+    const cols = Array.isArray(o.columns) ? (o.columns as unknown[]) : []
+    if (!cols.length) o.columns = o.cards
+  }
+  return o as unknown as GenBlock
+}
+const blocks = computed(() => props.blocks.map(safeBlock))
+
+interface FlowCell { label: string; kind: string; out: { label: string; hint: string }[] }
+function flowLayers(b: GenBlock): FlowCell[][] {
+  const nodes = b.nodes ?? []
+  const edges = b.edges ?? []
+  const idx = new Map(nodes.map((n, i) => [n.id, i] as const))
+  const outs: number[][] = nodes.map(() => [])
+  const indeg = nodes.map(() => 0)
+  for (const e of edges) {
+    const a = idx.get(e.from)
+    const z = idx.get(e.to)
+    if (a === undefined || z === undefined || a === z) continue
+    outs[a]!.push(z)
+    indeg[z]! += 1
+  }
+  const layer = nodes.map(() => -1)
+  const queue = nodes.map((_, i) => i).filter((i) => indeg[i] === 0)
+  for (const q of queue) layer[q] = 0
+  let head = 0
+  while (head < queue.length) {
+    const cur = queue[head++]!
+    for (const z of outs[cur]!) {
+      indeg[z]! -= 1
+      if (layer[z]! < layer[cur]! + 1) layer[z] = layer[cur]! + 1
+      if (indeg[z] === 0) queue.push(z)
+    }
+  }
+  // Cycles leave nodes unvisited; put them in one fallback column after the resolved layers.
+  let max = 0
+  for (const l of layer) if (l > max) max = l
+  for (let i = 0; i < layer.length; i++) if (layer[i] === -1) layer[i] = max + 1
+  const layers: FlowCell[][] = []
+  nodes.forEach((n, i) => {
+    const cell = (layers[layer[i] ?? 0] ??= [])
+    cell.push({
+      label: n.label,
+      kind: n.kind ?? '',
+      out: outs[i]!.map((z) => ({
+        label: nodes[z]?.label ?? '',
+        hint: edges.find((e) => e.from === n.id && e.to === nodes[z]?.id)?.label ?? '',
+      })),
+    })
+  })
+  return layers.filter(Boolean)
+}
+
+function funnelRows(b: GenBlock) {
+  const stages = b.stages ?? []
+  const max = Math.max(1, ...stages.map((s) => Math.max(0, Number(s.value)) || 0))
+  return stages.map((s, i) => {
+    const v = Math.max(0, Number(s.value) || 0)
+    const prev = i > 0 ? Math.max(0, Number(stages[i - 1]?.value) || 0) : v
+    return { label: s.label, value: v, width: (v / max) * 100, pct: prev > 0 ? Math.round((v / prev) * 100) : 0 }
+  })
+}
+
+interface Tile { x: number; y: number; w: number; h: number; label: string; value: number; color: string }
+// Squarified treemap: lay rows along the shorter side until the worst aspect ratio stops improving.
+function treemapRects(b: GenBlock): Tile[] {
+  const items = (b.items ?? [])
+    .map((it, i) => ({ label: (it.label ?? it.text ?? '').trim(), value: Math.max(0, Number(it.value) || 0), i }))
+    .filter((d) => d.value > 0)
+  const total = items.reduce((n, d) => n + d.value, 0)
+  if (!total) return []
+  const W = 320
+  const H = 180
+  const out: Tile[] = []
+  let x = 0
+  let y = 0
+  let w = W
+  let h = H
+  let rest = items.map((d) => ({ ...d, area: (d.value / total) * W * H }))
+  const worst = (row: { area: number }[], side: number) => {
+    let sum = 0
+    let min = Infinity
+    let max = 0
+    for (const r of row) { sum += r.area; min = Math.min(min, r.area); max = Math.max(max, r.area) }
+    if (!sum || !Number.isFinite(min) || min <= 0) return Infinity
+    return Math.max((side * side * max) / (sum * sum), (sum * sum) / (side * side * min))
+  }
+  while (rest.length) {
+    const side = Math.min(w, h)
+    if (side <= 0.01) break // float drift at the tail: leave the remaining items unplaced rather than divide by ~0
+    const row = [rest[0]!]
+    let best = worst(row, side)
+    for (let i = 1; i < rest.length; i++) {
+      const cand = [...row, rest[i]!]
+      const wr = worst(cand, side)
+      if (wr <= best) { row.push(rest[i]!); best = wr } else break
+    }
+    rest = rest.slice(row.length)
+    const rowSum = row.reduce((n, r) => n + r.area, 0)
+    if (w >= h) {
+      const sw = rowSum / Math.max(h, 1)
+      let ry = y
+      for (const r of row) {
+        const rh = r.area / Math.max(sw, 0.01)
+        out.push({ x, y: ry, w: sw, h: rh, label: r.label, value: r.value, color: colorAt(r.i) })
+        ry += rh
+      }
+      x += sw
+      w -= sw
+    } else {
+      const sh = rowSum / Math.max(w, 1)
+      let rx = x
+      for (const r of row) {
+        const rw = r.area / Math.max(sh, 0.01)
+        out.push({ x: rx, y, w: rw, h: sh, label: r.label, value: r.value, color: colorAt(r.i) })
+        rx += rw
+      }
+      y += sh
+      h -= sh
+    }
+  }
+  return out
+}
+function tileText(t: Tile) { return t.label.length > Math.floor(Math.max(0, t.w) / 5.4) ? t.label.slice(0, Math.max(2, Math.floor(Math.max(0, t.w) / 5.4))) : t.label }
+
+function radarPlot(b: GenBlock) {
+  const axes = b.axes ?? []
+  const n = axes.length
+  const cx = 120
+  const cy = 118
+  const r = 78
+  const pt = (i: number, v: number) => {
+    const a = -Math.PI / 2 + (i * 2 * Math.PI) / Math.max(1, n)
+    const rr = r * Math.min(1, Math.max(0, v))
+    return [cx + Math.cos(a) * rr, cy + Math.sin(a) * rr] as const
+  }
+  const rings = [1, 0.75, 0.5, 0.25].map((f) => ({
+    points: axes.map((_, i) => pt(i, f)).map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' '),
+  }))
+  const spokes = axes.map((a, i) => ({ x1: cx, y1: cy, x2: pt(i, 1)[0], y2: pt(i, 1)[1], label: a.label }))
+  const polygon = axes.map((a, i) => {
+    const [px, py] = pt(i, Number(a.value) / Math.max(1, Number(a.max) || 100))
+    return `${px.toFixed(1)},${py.toFixed(1)}`
+  }).join(' ')
+  const labels = axes.map((a, i) => {
+    const [x, y] = pt(i, 1.16)
+    return { x, y, text: a.label, anchor: x < cx - 4 ? 'end' : x > cx + 4 ? 'start' : 'middle' }
+  })
+  return { rings, spokes, polygon, labels }
+}
+
+function scatterPlot(b: GenBlock) {
+  const W = 320
+  const H = 152
+  const L = 34
+  const T = 8
+  const R = 8
+  const B = 24
+  const groups = (b.series ?? []).map((s, si) => ({
+    color: s.color || colorAt(si),
+    label: s.label,
+    points: (s.points ?? []).filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y)),
+  }))
+  const all = groups.flatMap((g) => g.points)
+  if (!all.length) return { dots: [], xticks: [] as { x: number; text: string }[], yticks: [] as { y: number; text: string }[], legend: groups }
+  let xmin = Math.min(...all.map((p) => p.x))
+  let xmax = Math.max(...all.map((p) => p.x))
+  let ymin = Math.min(...all.map((p) => p.y))
+  let ymax = Math.max(...all.map((p) => p.y))
+  if (xmin === xmax) { xmin -= 1; xmax += 1 }
+  if (ymin === ymax) { ymin -= 1; ymax += 1 }
+  const px = (x: number) => L + ((x - xmin) / (xmax - xmin)) * (W - L - R)
+  const py = (y: number) => T + (1 - (y - ymin) / (ymax - ymin)) * (H - T - B)
+  const fmt = (v: number) => (Math.abs(v) >= 1000 ? `${Math.round(v / 1000)}k` : String(Number(v.toFixed(2))))
+  const dots = groups.flatMap((g) => g.points.map((p) => ({ cx: px(p.x), cy: py(p.y), color: g.color })))
+  const xticks = [xmin, (xmin + xmax) / 2, xmax].map((v) => ({ x: px(v), text: fmt(v) }))
+  const yticks = [ymin, (ymin + ymax) / 2, ymax].map((v) => ({ y: py(v), text: fmt(v) }))
+  return { dots, xticks, yticks, legend: groups }
+}
+
+function stackSeries(b: GenBlock) {
+  const series = b.series ?? []
+  const n = series.reduce((m, s) => Math.max(m, (s.values ?? []).length), 0)
+  const cum = (si: number, i: number) => {
+    let v = 0
+    for (let k = 0; k <= si; k++) v += Number(series[k]?.values?.[i] ?? 0) || 0
+    return v
+  }
+  const max = Math.max(1, ...Array.from({ length: n }, (_, i) => cum(series.length - 1, i)))
+  return { series, n, cum, max }
+}
+function areaPaths(b: GenBlock, w = 320, h = 96) {
+  const { series, n, cum, max } = stackSeries(b)
+  const x = (i: number) => (n === 1 ? w / 2 : (i / Math.max(1, n - 1)) * w)
+  const y = (v: number) => h - (v / max) * h
+  return series.map((s, si) => {
+    let d = ''
+    for (let i = 0; i < n; i++) d += `${i ? 'L' : 'M'}${x(i).toFixed(2)},${y(cum(si, i)).toFixed(2)}`
+    for (let i = n - 1; i >= 0; i--) d += `L${x(i).toFixed(2)},${y(si > 0 ? cum(si - 1, i) : 0).toFixed(2)}`
+    return { d: `${d}Z`, color: s.color || colorAt(si) }
+  })
+}
+function stackedBars(b: GenBlock, w = 320, h = 96) {
+  const { series, n, cum, max } = stackSeries(b)
+  const bw = (w / Math.max(1, n)) * 0.62
+  return series.flatMap((s, si) => Array.from({ length: n }, (_, i) => {
+    const base = si > 0 ? cum(si - 1, i) : 0
+    const top = cum(si, i)
+    return { x: ((n === 1 ? w / 2 : (i / (n - 1)) * w) - bw / 2), y: h - (top / max) * h, w: bw, h: Math.max(0, ((top - base) / max) * h), color: s.color || colorAt(si) }
+  }))
+}
+
+function waterfallPlot(b: GenBlock) {
+  let run = 0
+  const steps = (b.steps ?? []).map((s, i) => {
+    const v = Number(s.value) || 0
+    const kind = s.kind ?? 'delta'
+    let from = run
+    let to = run
+    if (kind === 'start' || kind === 'total') { from = 0; to = v; run = v }
+    else { to = run + v; run = to }
+    return { label: s.label, from, to, value: v, kind, i }
+  })
+  const lo = Math.min(0, ...steps.map((s) => Math.min(s.from, s.to)))
+  const hi = Math.max(1, ...steps.map((s) => Math.max(s.from, s.to)))
+  const W = 320
+  const H = 150
+  const T = 12
+  const B = 34
+  const y = (v: number) => T + (1 - (v - lo) / (hi - lo || 1)) * (H - T - B)
+  const slot = W / Math.max(1, steps.length)
+  const bw = Math.min(36, slot * 0.66)
+  const bars = steps.map((s, i) => {
+    const top = y(Math.max(s.from, s.to))
+    return {
+      x: slot * i + (slot - bw) / 2,
+      y: top,
+      w: bw,
+      h: Math.max(1, Math.abs(y(s.from) - y(s.to))),
+      color: s.kind === 'start' || s.kind === 'total' ? 'var(--c-accent)' : s.value >= 0 ? 'var(--c-success)' : 'var(--c-danger)',
+      label: s.label,
+      value: `${s.value > 0 && s.kind === 'delta' ? '+' : ''}${s.value}`,
+      center: slot * i + slot / 2,
+      short: s.label.length > Math.floor(slot / 5.4) ? s.label.slice(0, Math.max(2, Math.floor(slot / 5.4))) : s.label,
+    }
+  })
+  return { bars, zero: y(0) }
+}
+
+interface TreeRow { label: string; depth: number; last: boolean }
+function treeRows(root?: GenTreeNode): TreeRow[] {
+  const rows: TreeRow[] = []
+  const walk = (nodes: GenTreeNode[], depth: number) => {
+    nodes.forEach((n, i) => {
+      if (rows.length >= 40) return
+      rows.push({ label: n.label, depth, last: i === nodes.length - 1 })
+      if (n.children?.length) walk(n.children, depth + 1)
+    })
+  }
+  if (root) walk([root], 0)
+  return rows
+}
+
+function timeNum(v: number | string): number {
+  if (typeof v === 'number') return v
+  const d = Date.parse(v)
+  return Number.isFinite(d) ? d : NaN
+}
+function ganttPlot(b: GenBlock) {
+  const tasks = (b.tasks ?? []).slice(0, 20).map((t) => ({ label: t.label, start: timeNum(t.start), end: timeNum(t.end), from: t.start, to: t.end }))
+    .filter((t) => Number.isFinite(t.start) && Number.isFinite(t.end) && t.end >= t.start)
+  if (!tasks.length) return { rows: [], startLabel: '', endLabel: '' }
+  const lo = Math.min(...tasks.map((t) => t.start))
+  const hi = Math.max(...tasks.map((t) => t.end))
+  const span = hi - lo || 1
+  const dates = tasks.some((t) => typeof t.from === 'string')
+  const label = (v: number) => (dates ? new Date(v).toISOString().slice(5, 10) : String(v))
+  const rows = tasks.map((t) => ({
+    label: t.label,
+    left: ((t.start - lo) / span) * 100,
+    width: Math.max(2, ((t.end - t.start) / span) * 100),
+    range: dates ? `${label(t.start)} → ${label(t.end)}` : `${t.start}–${t.end}`,
+  }))
+  return { rows, startLabel: label(lo), endLabel: label(hi) }
+}
+
+function matrixDots(b: GenBlock) {
+  const W = 240
+  const H = 240
+  const P = 20
+  return (b.items ?? [])
+    .filter((it) => Number.isFinite(Number(it.x)) && Number.isFinite(Number(it.y)))
+    .slice(0, 40)
+    .map((it, i) => {
+      const x = Math.min(1, Math.max(0, Number(it.x)))
+      const y = Math.min(1, Math.max(0, Number(it.y)))
+      return { cx: P + x * (W - 2 * P), cy: H - P - y * (H - 2 * P), label: (it.label ?? it.text ?? '').trim(), color: colorAt(i) }
+    })
+}
+
+const donutTotal = computed(() => (blocks.value.flatMap((b) => b.segments ?? []).reduce((n, seg) => n + (seg.value || 0), 0)))
 function donutArcs(segments: { label: string; value: number; color?: string }[]) {
   const total = segments.reduce((n, s) => n + (s.value || 0), 0) || 1
   let at = 0
   return segments.map((seg, i) => {
     const sweep = (seg.value / total) * 360
-    const arc = { start: at, sweep, color: seg.color || `var(--c-${['accent', 'c1', 'c2', 'c3', 'c4'][i % 5]})`, label: seg.label, value: seg.value }
+    const arc = { start: at, sweep, color: seg.color || colorAt(i), label: seg.label, value: seg.value }
     at += sweep
     return arc
   })
@@ -78,9 +391,12 @@ function osmSrc(b: GenBlock) {
 }
 function kanbanColumns(b: GenBlock): { title: string; items: string[] }[] {
   const cols = b.columns ?? []
-  return Array.isArray(cols) && cols.length && typeof cols[0] === 'string'
-    ? [{ title: b.title || 'Items', items: cols as string[] }]
-    : (cols as { title: string; items: string[] }[])
+  if (!Array.isArray(cols) || !cols.length) return []
+  if (typeof cols[0] === 'string') return [{ title: b.title || 'Items', items: cols as string[] }]
+  return (cols as { title?: string; items?: string[]; cards?: string[] }[]).map((c) => ({
+    title: typeof c?.title === 'string' ? c.title : '',
+    items: Array.isArray(c?.items) ? c.items : Array.isArray(c?.cards) ? c.cards : [],
+  }))
 }
 const htmlOn = ref(false)
 onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 'html' } catch { /* private mode */ } })
@@ -106,16 +422,24 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
         <p v-if="b.title" class="mb-2 text-[13px] font-medium text-fg">{{ b.title }}</p>
         <svg viewBox="0 0 320 120" class="h-32 w-full" role="img" :aria-label="b.title || 'chart'" preserveAspectRatio="none">
           <line v-for="g in [0, 0.5, 1]" :key="g" x1="0" :y1="8 + g * 96" x2="320" :y2="8 + g * 96" stroke="var(--c-line)" stroke-width="1" />
-          <template v-for="(s, si) in b.series || []" :key="si">
-            <path v-if="b.kind !== 'bar'" :d="chartPath(s.values, 320, 96, chartScale(blocks).min, chartScale(blocks).max, b.kind).line" fill="none"
-              :stroke="s.color || `var(--c-${['accent', 'c1', 'c2', 'c3'][si % 4]})`" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" transform="translate(0 8)" />
-            <rect v-for="(bar, bi) in (b.kind === 'bar' ? chartPath(s.values, 320, 96, chartScale(blocks).min, chartScale(blocks).max, 'bar').bars : [])" :key="bi"
-              :x="bar.x" :y="bar.y + 8" :width="bar.w" :height="bar.h" rx="2" :fill="s.color || 'var(--c-accent)'" opacity="0.85" />
+          <template v-if="b.kind === 'area'">
+            <path v-for="(seg, ai) in areaPaths(b)" :key="'a' + ai" :d="seg.d" :fill="seg.color" fill-opacity="0.26" :stroke="seg.color" stroke-width="1.5" stroke-linejoin="round" transform="translate(0 8)" />
+          </template>
+          <template v-else-if="b.kind === 'stacked-bar'">
+            <rect v-for="(bar, bi) in stackedBars(b)" :key="'sb' + bi" :x="bar.x" :y="bar.y + 8" :width="bar.w" :height="bar.h" :fill="bar.color" opacity="0.85" />
+          </template>
+          <template v-else>
+            <template v-for="(s, si) in b.series || []" :key="si">
+              <path v-if="b.kind !== 'bar'" :d="chartPath(s.values || [], 320, 96, chartScale(blocks).min, chartScale(blocks).max, b.kind).line" fill="none"
+                :stroke="s.color || colorAt(si)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" transform="translate(0 8)" />
+              <rect v-for="(bar, bi) in (b.kind === 'bar' ? chartPath(s.values || [], 320, 96, chartScale(blocks).min, chartScale(blocks).max, 'bar').bars : [])" :key="bi"
+                :x="bar.x" :y="bar.y + 8" :width="bar.w" :height="bar.h" rx="2" :fill="s.color || colorAt(si)" opacity="0.85" />
+            </template>
           </template>
         </svg>
         <div class="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-faint">
           <span v-for="(s, si) in b.series || []" :key="si" class="flex items-center gap-1.5">
-            <span class="size-2 rounded-full" :style="{ background: s.color || `var(--c-${['accent', 'c1', 'c2', 'c3'][si % 4]})` }" />
+            <span class="size-2 rounded-full" :style="{ background: s.color || colorAt(si) }" />
             {{ s.label }}<template v-if="b.unit"> · {{ b.unit }}</template>
           </span>
         </div>
@@ -280,6 +604,203 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
           </div>
         </div>
       </div>
+
+      <!-- flow: layered process boxes with arrows -->
+      <div v-else-if="b.type === 'flow'" class="rounded-2xl border border-line bg-surface/60 p-3">
+        <p v-if="b.title" class="mb-2 text-[13px] font-medium text-fg">{{ b.title }}</p>
+        <div class="flex gap-2 overflow-x-auto pb-1">
+          <div v-for="(layer, li) in flowLayers(b)" :key="li" class="flex min-w-36 flex-1 flex-col gap-2">
+            <div v-for="(n, ni) in layer" :key="ni" class="rounded-xl border border-line bg-surface-2/70 px-2.5 py-2">
+              <p class="text-[12.5px] font-medium text-fg">{{ n.label }}</p>
+              <p v-if="n.kind" class="text-[10.5px] tracking-wide text-faint uppercase">{{ n.kind }}</p>
+              <p v-for="(o, oi) in n.out" :key="oi" class="mt-1 flex gap-1 text-[11px] text-muted">
+                <span class="shrink-0 text-accent" aria-hidden="true">→</span>
+                <span class="min-w-0 truncate">{{ o.label }}<template v-if="o.hint"> · {{ o.hint }}</template></span>
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- funnel: taper bars with conversion -->
+      <div v-else-if="b.type === 'funnel'" class="rounded-2xl border border-line bg-surface/60 p-4">
+        <p v-if="b.title" class="mb-2.5 text-[13px] font-medium text-fg">{{ b.title }}</p>
+        <div class="flex flex-col gap-1.5">
+          <div v-for="(s, si) in funnelRows(b)" :key="si" class="flex items-center gap-2">
+            <span class="w-20 shrink-0 truncate text-[12px] text-muted">{{ s.label }}</span>
+            <div class="h-7 min-w-0 flex-1 rounded-md bg-surface-2">
+              <div class="h-7 rounded-md bg-accent/80 transition-[width] duration-300" :style="{ width: `${s.width}%` }" />
+            </div>
+            <span class="w-14 shrink-0 text-right text-[12px] text-fg tabular-nums">{{ s.value }}</span>
+            <span class="w-10 shrink-0 text-right text-[11px] text-faint tabular-nums">{{ si === 0 ? '—' : `${s.pct}%` }}</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- treemap: squarified area proportions -->
+      <UiCard v-else-if="b.type === 'treemap'" class="p-4">
+        <p v-if="b.title" class="mb-2 text-[13px] font-medium text-fg">{{ b.title }}</p>
+        <svg viewBox="0 0 320 180" class="h-44 w-full" role="img" :aria-label="b.title || 'Treemap'">
+          <g v-for="(t, ti) in treemapRects(b)" :key="ti">
+            <rect :x="t.x" :y="t.y" :width="Math.max(0, t.w)" :height="Math.max(0, t.h)" rx="3" :fill="t.color" fill-opacity="0.26" stroke="var(--c-bg)" stroke-width="1" />
+            <text v-if="t.w > 26 && t.h > 14" :x="t.x + 5" :y="t.y + 14" fill="var(--c-fg)" font-size="10">{{ tileText(t) }}</text>
+            <text v-if="t.w > 34 && t.h > 28" :x="t.x + 5" :y="t.y + 26" fill="var(--c-muted)" font-size="9">{{ t.value }}</text>
+          </g>
+        </svg>
+      </UiCard>
+
+      <!-- radar: spider chart -->
+      <UiCard v-else-if="b.type === 'radar'" class="p-4">
+        <p v-if="b.title" class="mb-1 text-[13px] font-medium text-fg">{{ b.title }}</p>
+        <svg viewBox="0 0 240 236" class="h-56 w-full" role="img" :aria-label="b.title || 'Radar'">
+          <polygon v-for="(ring, ri) in radarPlot(b).rings" :key="ri" :points="ring.points" fill="none" stroke="var(--c-line)" stroke-width="1" />
+          <line v-for="(ln, li) in radarPlot(b).spokes" :key="`s${li}`" :x1="ln.x1" :y1="ln.y1" :x2="ln.x2" :y2="ln.y2" stroke="var(--c-line)" stroke-width="1" />
+          <polygon :points="radarPlot(b).polygon" fill="var(--c-accent)" fill-opacity="0.26" stroke="var(--c-accent)" stroke-width="2" stroke-linejoin="round" />
+          <text v-for="(t, ti) in radarPlot(b).labels" :key="`t${ti}`" :x="t.x" :y="t.y" :text-anchor="t.anchor" fill="var(--c-muted)" font-size="9.5">{{ t.text }}</text>
+        </svg>
+      </UiCard>
+
+      <!-- scatter: points with axes -->
+      <UiCard v-else-if="b.type === 'scatter'" class="p-4">
+        <p v-if="b.title" class="mb-2 text-[13px] font-medium text-fg">{{ b.title }}</p>
+        <div class="overflow-x-auto">
+          <svg viewBox="0 0 320 152" class="h-44 w-full min-w-64" role="img" :aria-label="b.title || 'Scatter'">
+            <line v-for="(t, ti) in scatterPlot(b).yticks" :key="`yg${ti}`" x1="34" :y1="t.y" x2="312" :y2="t.y" stroke="var(--c-line)" stroke-width="1" />
+            <text v-for="(t, ti) in scatterPlot(b).yticks" :key="`yt${ti}`" x="30" :y="t.y + 3" text-anchor="end" fill="var(--c-faint)" font-size="8.5">{{ t.text }}</text>
+            <text v-for="(t, ti) in scatterPlot(b).xticks" :key="`xt${ti}`" :x="t.x" y="148" text-anchor="middle" fill="var(--c-faint)" font-size="8.5">{{ t.text }}</text>
+            <circle v-for="(d, di) in scatterPlot(b).dots" :key="`d${di}`" :cx="d.cx" :cy="d.cy" r="3.4" :fill="d.color" fill-opacity="0.9" />
+          </svg>
+        </div>
+        <div class="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-faint">
+          <span v-for="(g, gi) in b.series || []" :key="gi" class="flex items-center gap-1.5">
+            <span class="size-2 rounded-full" :style="{ background: g.color || colorAt(gi) }" />{{ g.label }}
+          </span>
+        </div>
+      </UiCard>
+
+      <!-- waterfall: cumulative change per step -->
+      <UiCard v-else-if="b.type === 'waterfall'" class="p-4">
+        <p v-if="b.title" class="mb-1 text-[13px] font-medium text-fg">{{ b.title }}</p>
+        <svg viewBox="0 0 320 150" class="h-40 w-full" role="img" :aria-label="b.title || 'Waterfall'">
+          <line x1="0" :y1="waterfallPlot(b).zero" x2="320" :y2="waterfallPlot(b).zero" stroke="var(--c-line)" stroke-width="1" />
+          <g v-for="(bar, bi) in waterfallPlot(b).bars" :key="bi">
+            <rect :x="bar.x" :y="bar.y" :width="bar.w" :height="bar.h" rx="2" :fill="bar.color" opacity="0.85" />
+            <text :x="bar.center" :y="bar.y - 3" text-anchor="middle" fill="var(--c-muted)" font-size="8.5">{{ bar.value }}</text>
+            <text :x="bar.center" y="142" text-anchor="middle" fill="var(--c-faint)" font-size="9">{{ bar.short }}</text>
+          </g>
+        </svg>
+      </UiCard>
+
+      <!-- bullet: one KPI against a target -->
+      <UiCard v-else-if="b.type === 'bullet'" class="p-4">
+        <div class="flex items-baseline justify-between gap-2">
+          <p class="min-w-0 truncate text-[12px] text-muted">{{ b.title }}</p>
+          <p class="shrink-0 text-[15px] font-semibold text-fg tabular-nums">{{ b.value }}<span class="text-[11px] font-normal text-faint"> / {{ b.max ?? 100 }}</span></p>
+        </div>
+        <div class="relative mt-2 h-3 rounded-pill bg-surface-3">
+          <div class="h-3 rounded-pill bg-accent" :style="{ width: `${Math.min(100, (Number(b.value) / Math.max(1, Number(b.max ?? 100))) * 100)}%` }" />
+          <span v-if="typeof b.target === 'number'" class="absolute inset-y-0 w-0.5 bg-fg" :style="{ left: `${Math.min(100, (b.target / Math.max(1, Number(b.max ?? 100))) * 100)}%` }" />
+        </div>
+        <p v-if="b.hint" class="mt-1.5 text-[11.5px] text-faint">{{ b.hint }}<template v-if="typeof b.target === 'number'"> · target {{ b.target }}</template></p>
+      </UiCard>
+
+      <!-- tree: indented hierarchy -->
+      <div v-else-if="b.type === 'tree'" class="rounded-2xl border border-line bg-surface/60 p-4">
+        <p v-if="b.title" class="mb-2 text-[13px] font-medium text-fg">{{ b.title }}</p>
+        <ul class="flex flex-col gap-0.5">
+          <li v-for="(r, ri) in treeRows(b.root)" :key="ri" class="flex items-center gap-1" :style="{ paddingLeft: `${r.depth * 16}px` }">
+            <span v-if="r.depth" class="w-3 shrink-0 font-mono text-[11px] text-faint" aria-hidden="true">{{ r.last ? '└' : '├' }}</span>
+            <span class="text-[13px]" :class="r.depth ? 'text-muted' : 'font-medium text-fg'">{{ r.label }}</span>
+          </li>
+        </ul>
+      </div>
+
+      <!-- stepper: numbered progress -->
+      <div v-else-if="b.type === 'stepper'" class="overflow-x-auto rounded-2xl border border-line bg-surface/60 p-4">
+        <p v-if="b.title" class="mb-2.5 text-[13px] font-medium text-fg">{{ b.title }}</p>
+        <div class="flex min-w-max items-start">
+          <div v-for="(s, si) in b.steps || []" :key="si" class="flex min-w-24 flex-col items-center">
+            <div class="flex w-full items-center">
+              <span class="h-px flex-1" :class="si > 0 ? (s.status === 'todo' ? 'bg-line' : 'bg-accent') : 'bg-transparent'" />
+              <span :class="['flex size-6 shrink-0 items-center justify-center rounded-full border text-[11px] font-semibold',
+                s.status === 'done' ? 'border-accent bg-accent text-accent-fg' : s.status === 'current' ? 'border-accent bg-accent-soft text-accent' : 'border-line bg-surface-2 text-faint']">{{ s.status === 'done' ? '✓' : si + 1 }}</span>
+              <span class="h-px flex-1" :class="si < (b.steps || []).length - 1 ? ((b.steps?.[si + 1]?.status === 'todo') ? 'bg-line' : 'bg-accent') : 'bg-transparent'" />
+            </div>
+            <p class="mt-1 px-1 text-center text-[12px]" :class="s.status === 'todo' ? 'text-muted' : 'font-medium text-fg'">{{ s.label }}</p>
+            <p v-if="s.hint" class="px-1 text-center text-[10.5px] text-faint">{{ s.hint }}</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- comparison: two sides plus a verdict -->
+      <UiCard v-else-if="b.type === 'comparison'" class="p-4">
+        <p v-if="b.title" class="mb-2 text-[13px] font-medium text-fg">{{ b.title }}</p>
+        <div class="grid gap-2 sm:grid-cols-2">
+          <div class="min-w-0 rounded-xl border border-line bg-surface-2/50 p-3">
+            <p class="text-[13px] font-semibold text-fg">{{ b.left?.title }}</p>
+            <ul class="mt-1.5 flex flex-col gap-1">
+              <li v-for="(p, pi) in b.left?.points || []" :key="pi" class="flex gap-1.5 text-[12.5px] leading-relaxed text-muted">
+                <span class="shrink-0 text-faint" aria-hidden="true">·</span><span class="min-w-0">{{ p }}</span>
+              </li>
+            </ul>
+          </div>
+          <div class="min-w-0 rounded-xl border border-line bg-surface-2/50 p-3">
+            <p class="text-[13px] font-semibold text-fg">{{ b.right?.title }}</p>
+            <ul class="mt-1.5 flex flex-col gap-1">
+              <li v-for="(p, pi) in b.right?.points || []" :key="pi" class="flex gap-1.5 text-[12.5px] leading-relaxed text-muted">
+                <span class="shrink-0 text-faint" aria-hidden="true">·</span><span class="min-w-0">{{ p }}</span>
+              </li>
+            </ul>
+          </div>
+        </div>
+        <p v-if="b.verdict" class="mt-2 rounded-xl border border-accent/40 bg-accent-soft px-3 py-2 text-[12.5px] text-fg"><span class="font-semibold">Verdict:</span> {{ b.verdict }}</p>
+      </UiCard>
+
+      <!-- summary: TL;DR card -->
+      <div v-else-if="b.type === 'summary'" :class="['rounded-2xl border-l-4 px-4 py-3',
+        b.tone === 'warning' ? 'border-warning bg-warning-soft' : b.tone === 'danger' ? 'border-danger bg-danger-soft' : b.tone === 'success' ? 'border-success bg-success-soft' : 'border-accent bg-accent-soft/40']">
+        <p class="text-[10.5px] font-semibold tracking-wide text-faint uppercase">TL;DR</p>
+        <p class="mt-0.5 text-[15px] font-medium text-fg">{{ b.headline || b.title }}</p>
+        <ul class="mt-1.5 flex flex-col gap-1">
+          <li v-for="(p, pi) in b.points || []" :key="pi" class="flex gap-2 text-[13px] leading-relaxed text-muted">
+            <span class="shrink-0 text-accent" aria-hidden="true">•</span><span class="min-w-0">{{ p }}</span>
+          </li>
+        </ul>
+      </div>
+
+      <!-- gantt: bars on a relative timeline -->
+      <UiCard v-else-if="b.type === 'gantt'" class="p-4">
+        <p v-if="b.title" class="mb-2 text-[13px] font-medium text-fg">{{ b.title }}</p>
+        <div class="flex flex-col gap-1">
+          <div v-for="(row, ri) in ganttPlot(b).rows" :key="ri" class="flex items-center gap-2">
+            <span class="w-24 shrink-0 truncate text-[11.5px] text-muted">{{ row.label }}</span>
+            <div class="relative h-3.5 min-w-0 flex-1 rounded-sm bg-surface-2/60">
+              <div class="absolute inset-y-0 rounded-sm bg-accent/80" :style="{ left: `${row.left}%`, width: `${row.width}%` }" />
+            </div>
+            <span class="w-20 shrink-0 text-right text-[10.5px] text-faint">{{ row.range }}</span>
+          </div>
+        </div>
+        <div class="mt-1 flex justify-between text-[10px] text-faint"><span>{{ ganttPlot(b).startLabel }}</span><span>{{ ganttPlot(b).endLabel }}</span></div>
+      </UiCard>
+
+      <!-- matrix: 2×2 quadrant plot -->
+      <UiCard v-else-if="b.type === 'matrix'" class="p-4">
+        <p v-if="b.title" class="mb-1 text-[13px] font-medium text-fg">{{ b.title }}</p>
+        <svg viewBox="0 0 240 240" class="h-60 w-full" role="img" :aria-label="b.title || 'Matrix'">
+          <rect x="20" y="20" width="100" height="100" rx="6" fill="var(--c-warning-soft)" fill-opacity="0.5" />
+          <rect x="120" y="20" width="100" height="100" rx="6" fill="var(--c-danger-soft)" fill-opacity="0.5" />
+          <rect x="20" y="120" width="100" height="100" rx="6" fill="var(--c-surface-2)" fill-opacity="0.5" />
+          <rect x="120" y="120" width="100" height="100" rx="6" fill="var(--c-success-soft)" fill-opacity="0.5" />
+          <line x1="120" y1="20" x2="120" y2="220" stroke="var(--c-line-strong)" stroke-width="1" />
+          <line x1="20" y1="120" x2="220" y2="120" stroke="var(--c-line-strong)" stroke-width="1" />
+          <g v-for="(d, di) in matrixDots(b)" :key="di">
+            <circle :cx="d.cx" :cy="d.cy" r="4.2" :fill="d.color" fill-opacity="0.9" />
+            <text :x="d.cx + 7" :y="d.cy + 3" fill="var(--c-muted)" font-size="9">{{ d.label }}</text>
+          </g>
+          <text x="120" y="235" text-anchor="middle" fill="var(--c-faint)" font-size="9">{{ b.xAxis || 'x' }}</text>
+          <text x="9" y="120" :transform="'rotate(-90 9 120)'" text-anchor="middle" fill="var(--c-faint)" font-size="9">{{ b.yAxis || 'y' }}</text>
+        </svg>
+      </UiCard>
 
       <!-- quote -->
       <blockquote v-else-if="b.type === 'quote'" class="rounded-2xl border-l-4 border-accent bg-accent-soft/40 py-3 pr-4 pl-4">
