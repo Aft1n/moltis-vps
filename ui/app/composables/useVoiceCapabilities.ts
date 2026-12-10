@@ -1,0 +1,140 @@
+// Which voice engines this app can use: the server's configured TTS/STT providers, or the
+// device's own Web Speech engine. Probed once when the gateway is ready and shared by chat + settings.
+import { computed, ref } from 'vue'
+import { playAudio } from '~/api/settings'
+import { moltis } from '~/core/rpc'
+import { dictationSupported, deviceSpeechSupported, plainSpeech, speakOnDevice } from '~/utils/speech'
+
+interface VoiceProviderInfo { id: string; name?: string; available?: boolean; configured?: boolean; enabled?: boolean; preferred?: boolean }
+interface VoiceStatus { enabled?: boolean; configured?: boolean; provider?: string }
+
+const AUTO_READ_KEY = 'moltis:auto-read'
+
+export const serverTtsConfigured = ref(false)
+const serverSttConfigured = ref(false)
+const serverTtsProvider = ref('')
+const serverSttProvider = ref('')
+const probed = ref(false)
+export const autoRead = ref(false)
+const pendingDictation = ref(false)
+let probing: Promise<void> | null = null
+let started = false
+
+/** `server` = provider configured on Moltis; `device` = this browser's own engine; `none` = unavailable. */
+export const ttsMode = computed<'server' | 'device' | 'none'>(() =>
+  serverTtsConfigured.value ? 'server' : deviceSpeechSupported() ? 'device' : 'none')
+export const sttMode = computed<'server' | 'device' | 'none'>(() =>
+  serverSttConfigured.value ? 'server' : dictationSupported() ? 'device' : 'none')
+
+function usable(p: VoiceProviderInfo | undefined): boolean {
+  return !!p && (p.available === true || p.configured === true) && p.enabled !== false
+}
+
+/** A provider list item wins; the plain status endpoint is the fallback signal. */
+function choose(list: VoiceProviderInfo[] | undefined, status: VoiceStatus | null): { ok: boolean; name: string } {
+  // A status endpoint saying off wins over a configured provider (user disabled voice in config).
+  if (status && (status.enabled === false || status.configured === false)) return { ok: false, name: '' }
+  const ready = (list ?? []).find((p) => p.preferred && usable(p)) ?? (list ?? []).find(usable)
+  if (ready) return { ok: true, name: ready.name || ready.id }
+  if (status?.configured === true && status.enabled !== false) return { ok: true, name: status.provider || '' }
+  return { ok: false, name: '' }
+}
+
+async function safe<T>(method: string, params: Record<string, unknown> = {}): Promise<T | null> {
+  try { return await moltis.rpc<T>(method, params, 15_000) } catch { return null }
+}
+
+/** Probe the gateway; never throws. `force` re-probes (settings visit). Resolves when done. */
+export function probeVoiceCapabilities(force = false): Promise<void> {
+  if (typeof window === 'undefined') return Promise.resolve()
+  if (probing) return probing
+  if (probed.value && !force) return Promise.resolve()
+  if (moltis.state.status !== 'connected') return Promise.resolve()
+  probing = (async () => {
+    const [all, ttsStatus, sttStatus] = await Promise.all([
+      safe<{ tts?: VoiceProviderInfo[]; stt?: VoiceProviderInfo[] }>('voice.providers.all'),
+      safe<VoiceStatus>('tts.status'),
+      safe<VoiceStatus>('stt.status'),
+    ])
+    const ttsList = all?.tts?.length ? all.tts : await safe<VoiceProviderInfo[]>('tts.providers') ?? []
+    const sttList = all?.stt?.length ? all.stt : await safe<VoiceProviderInfo[]>('stt.providers') ?? []
+    const tts = choose(ttsList, ttsStatus)
+    const stt = choose(sttList, sttStatus)
+    serverTtsConfigured.value = tts.ok
+    serverSttConfigured.value = stt.ok
+    serverTtsProvider.value = tts.name
+    serverSttProvider.value = stt.name
+    probed.value = true
+  })().finally(() => { probing = null })
+  return probing
+}
+
+/** Speak text with the best available engine. Returns which one actually spoke. */
+export async function speak(text: string, opts: { rate?: number } = {}): Promise<'server' | 'device'> {
+  const clean = plainSpeech(text)
+  if (!clean) return 'device'
+  await probeVoiceCapabilities()
+  if (serverTtsConfigured.value) {
+    try {
+      const res = await moltis.rpc<{ audio?: string; mimeType?: string; content_type?: string }>('tts.convert', { text: clean }, 120_000)
+      if (res?.audio) {
+        playAudio(res.audio, res.mimeType || res.content_type || 'audio/mpeg')
+        return 'server'
+      }
+    } catch { /* server voice failed: use the device instead */ }
+  }
+  if (deviceSpeechSupported()) {
+    await speakOnDevice(text, opts)
+    return 'device'
+  }
+  throw new Error('Text to speech is not available')
+}
+
+/** True when an STT upload failed because the server has no provider (not for real audio errors). */
+export function sttUnavailable(error: unknown): boolean {
+  if (!dictationSupported()) return false
+  const text = (error instanceof Error ? error.message : String(error ?? '')).toLowerCase()
+  return /transcri|speech.to.text|\bstt\b|no provider|not configured/.test(text)
+}
+
+/** Ask the mounted composer to start browser dictation (used after a failed server transcription). */
+export function requestDictation() {
+  pendingDictation.value = true
+}
+
+export function consumeDictation(): boolean {
+  if (!pendingDictation.value) return false
+  pendingDictation.value = false
+  return true
+}
+
+export function setAutoRead(value: boolean) {
+  autoRead.value = value
+  try { localStorage.setItem(AUTO_READ_KEY, value ? '1' : '0') } catch { /* private mode */ }
+}
+
+function init() {
+  if (started || typeof window === 'undefined') return
+  started = true
+  try { autoRead.value = localStorage.getItem(AUTO_READ_KEY) === '1' } catch { /* private mode */ }
+  moltis.onReady(() => {
+    if (!probed.value) probeVoiceCapabilities().catch(() => {})
+  })
+}
+
+/** `const caps = useVoiceCapabilities()`: shared state + a force refresh for settings. */
+export function useVoiceCapabilities() {
+  init()
+  return {
+    serverTtsConfigured,
+    serverSttConfigured,
+    serverTtsProvider,
+    serverSttProvider,
+    ttsMode,
+    sttMode,
+    autoRead,
+    setAutoRead,
+    pendingDictation,
+    refresh: () => probeVoiceCapabilities(true),
+  }
+}

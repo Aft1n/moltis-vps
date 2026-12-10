@@ -6,13 +6,18 @@ import { errMsg } from '~/api/shared'
 const toast = useToast()
 const { confirm } = useConfirm()
 const chat = useChatStore()
+const { serverTtsProvider, serverSttProvider, ttsMode, sttMode, autoRead, setAutoRead, refresh: refreshCapabilities } = useVoiceCapabilities()
 const {
   voiceProviders, personas, voxtralReqs, voiceLoading, voiceError, refreshVoice,
   toggleVoiceProvider, saveVoiceKey, saveVoiceSettings, testTts, setTtsProvider,
   createPersona, updatePersona, deletePersona, setActivePersona, gon,
 } = useSettings()
 
-onMounted(() => refreshVoice())
+onMounted(() => {
+  refreshVoice()
+  // Visiting settings re-checks engine availability (a provider may have just been configured).
+  refreshCapabilities()
+})
 
 const tab = ref<'stt' | 'tts' | 'personas' | 'input'>('stt')
 const busy = ref<string | null>(null)
@@ -197,6 +202,48 @@ function captureKey() {
 
 <template>
   <div class="flex animate-fade-up flex-col gap-6">
+    <UiSection title="Voice engines" description="What speaks for you, and what turns your speech into text.">
+      <div class="grid gap-3 sm:grid-cols-2">
+        <UiCard>
+          <div class="flex items-start justify-between gap-3">
+            <div class="min-w-0">
+              <p class="text-[15px] font-medium text-fg">Text to speech</p>
+              <p class="mt-0.5 text-[13px] text-muted">
+                {{ ttsMode === 'server' ? `Server${serverTtsProvider ? ` (${serverTtsProvider})` : ''}` : ttsMode === 'device' ? 'This device (system voice)' : 'Not available' }}
+              </p>
+              <p class="mt-1 text-[13px] text-faint">
+                {{ ttsMode === 'server' ? 'Replies are spoken by the server’s voice.' : ttsMode === 'device' ? 'Uses the voice built into your phone or browser. Nothing extra to set up.' : 'This browser has no built-in voice, and no server voice is set up.' }}
+              </p>
+            </div>
+            <UiBadge :tone="ttsMode === 'none' ? 'neutral' : 'success'" dot>{{ ttsMode === 'none' ? 'Off' : 'Ready' }}</UiBadge>
+          </div>
+        </UiCard>
+        <UiCard>
+          <div class="flex items-start justify-between gap-3">
+            <div class="min-w-0">
+              <p class="text-[15px] font-medium text-fg">Speech to text</p>
+              <p class="mt-0.5 text-[13px] text-muted">
+                {{ sttMode === 'server' ? `Server${serverSttProvider ? ` (${serverSttProvider})` : ''}` : sttMode === 'device' ? 'This device (browser dictation)' : 'Not available' }}
+              </p>
+              <p class="mt-1 text-[13px] text-faint">
+                {{ sttMode === 'server' ? 'Your recordings are turned into text by the server.' : sttMode === 'device' ? 'Dictation types what you say. Audio stays on this device.' : 'Voice typing isn’t available in this browser.' }}
+              </p>
+            </div>
+            <UiBadge :tone="sttMode === 'none' ? 'neutral' : 'success'" dot>{{ sttMode === 'none' ? 'Off' : 'Ready' }}</UiBadge>
+          </div>
+        </UiCard>
+      </div>
+      <UiCard>
+        <UiSwitch
+          :model-value="autoRead"
+          :disabled="ttsMode === 'none'"
+          label="Auto read replies"
+          description="Speak each new reply aloud as it arrives."
+          @update:model-value="setAutoRead"
+        />
+      </UiCard>
+    </UiSection>
+
     <UiTabs v-model="tab" :tabs="[
       { value: 'stt', label: 'Speech to text' },
       { value: 'tts', label: 'Text to speech' },

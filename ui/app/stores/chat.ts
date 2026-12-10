@@ -13,6 +13,7 @@ import type {
 import { baseName, errMsg, uuid, whenConnected } from '~/api/shared'
 import { useMoltis } from '~/composables/useMoltis'
 import { api, mediaUrl } from '~/core/api'
+import { autoRead, probeVoiceCapabilities, serverTtsConfigured, speak } from '~/composables/useVoiceCapabilities'
 import { deviceSpeechSupported, speakOnDevice } from '~/utils/speech'
 import { useConnection } from '~/stores/connection'
 import { compressImage } from '~/utils/images'
@@ -441,8 +442,15 @@ export const useChatStore = defineStore('chat', () => {
     approvals.value = approvals.value.filter((a) => a.requestId !== requestId)
   }
 
-  /** Speak an assistant message (TTS); sets `msg.audio`. */
+  /** Speak an assistant message (TTS); sets `msg.audio` when the server has a voice. */
   async function voiceIt(msg: ChatMessage) {
+    if (!msg.text.trim()) throw new Error('Nothing to read aloud')
+    await probeVoiceCapabilities()
+    // No server provider: any message text can be spoken on the device right away.
+    if (!serverTtsConfigured.value) {
+      if (deviceSpeechSupported()) return speakOnDevice(msg.text)
+      throw new Error('Text to speech is not available')
+    }
     const key = activeKey.value
     const params: Record<string, unknown> = { key }
     if (msg.runId) params.runId = msg.runId
@@ -453,7 +461,7 @@ export const useChatStore = defineStore('chat', () => {
       if (!res?.audio) throw new Error('Voice generation failed')
       msg.audio = mediaUrl(key, baseName(res.audio))
     } catch (err) {
-      // No server voice (provider not configured): fall back to the device's own speech engine.
+      // Server voice failed: fall back to the device's own speech engine.
       if (msg.text && deviceSpeechSupported()) {
         await speakOnDevice(msg.text)
         return
@@ -737,6 +745,10 @@ export const useChatStore = defineStore('chat', () => {
       usage: { input: p.inputTokens ?? 0, output: p.outputTokens ?? 0, cacheRead: p.cacheReadTokens ?? 0, cacheWrite: p.cacheWriteTokens ?? 0, durationMs: p.durationMs ?? 0 },
     })
     if (p.audio) msg.audio = mediaUrl(p.sessionKey || key, baseName(p.audio))
+    // "Auto read replies": speak each final answer with the best engine (server or device).
+    if (key === activeKey.value && autoRead.value && msg.text.trim() && !msg.audio) {
+      speak(msg.text).catch(() => {})
+    }
   }
 
   function onAborted(key: string, st: SessionStatus, v: SessionView | undefined, p: ChatPayload) {

@@ -30,6 +30,9 @@ const emit = defineEmits<{
 }>()
 
 const toast = useToast()
+const { sttMode, pendingDictation } = useVoiceCapabilities()
+const voice = useTemplateRef<{ dictate: () => void }>('voice')
+const dictationBase = ref('')
 const area = useTemplateRef<{ focus: () => void }>('area')
 onMounted(() => window.addEventListener('moltis:focus-composer', () => area.value?.focus()))
 const picker = useTemplateRef<HTMLInputElement>('picker')
@@ -48,6 +51,18 @@ const modelLabel = computed(() => selectedModel.value?.displayName || 'Auto')
 const slashQuery = computed(() => (/^\/\S*$/.test(text.value) ? text.value.slice(1) : null))
 const canSend = computed(() => !props.disabled && (text.value.trim().length > 0 || files.value.length > 0))
 const visionWarning = computed(() => files.value.some((f) => f.kind === 'image') && selectedModel.value && selectedModel.value.supportsVision === false)
+
+// Browser dictation replaces the tail it started at; the user can still edit afterwards.
+function onDictationStart() { dictationBase.value = text.value }
+function onDictation(transcript: string) {
+  const base = dictationBase.value
+  text.value = base + (base && !base.endsWith(' ') ? ' ' : '') + transcript
+}
+watch(pendingDictation, (want) => {
+  if (!want) return
+  pendingDictation.value = false
+  nextTick(() => voice.value?.dictate())
+}, { immediate: true })
 
 function addFiles(list: FileList | File[] | null | undefined) {
   for (const file of Array.from(list ?? [])) {
@@ -180,7 +195,7 @@ const attachItems = computed(() => [
 ])
 
 onMounted(() => { if (props.autofocus && !coarse.value) area.value?.focus() })
-defineExpose({ focus: () => area.value?.focus(), addFiles })
+defineExpose({ focus: () => area.value?.focus(), addFiles, dictate: () => voice.value?.dictate() })
 </script>
 
 <template>
@@ -269,11 +284,15 @@ defineExpose({ focus: () => area.value?.focus(), addFiles })
         </button>
         <div class="flex-1" />
         <ChatVoiceButton
+          ref="voice"
+          :mode="sttMode"
           :disabled="disabled"
           :busy="transcribing"
           @recorded="emit('voice', $event)"
           @level="emit('voiceLevel', $event)"
           @state="emit('voiceState', $event)"
+          @dictation-start="onDictationStart"
+          @dictation="onDictation"
         />
         <Transition name="pop" mode="out-in">
           <UiIconButton v-if="busy && !canSend" key="stop" icon="lucide:square" label="Stop replying" variant="soft" class="!bg-fg !text-bg" @click="emit('abort')" />

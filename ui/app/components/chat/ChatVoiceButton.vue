@@ -1,11 +1,20 @@
 <script setup lang="ts">
-// Tap to record, tap again to send; Escape cancels. The parent transcribes + sends the blob (busy = transcribing).
-const props = defineProps<{ disabled?: boolean; busy?: boolean }>()
+// Tap to talk. `server` uploads audio for transcription; `device` streams browser dictation into
+// the composer; `none` explains that voice typing is unavailable instead of silently hiding.
+const props = withDefaults(defineProps<{
+  disabled?: boolean
+  busy?: boolean
+  mode?: 'server' | 'device' | 'none'
+}>(), { mode: 'server' })
 const emit = defineEmits<{
   recorded: [blob: Blob]
   level: [level: number]
   state: [state: 'idle' | 'recording' | 'transcribing']
+  dictation: [text: string]
+  dictationStart: []
 }>()
+import { dictationSupported, microphonePermission, startDictation } from '~/utils/speech'
+
 const toast = useToast()
 const state = ref<'idle' | 'recording' | 'transcribing'>('idle')
 const bars = ref<number[]>(Array(18).fill(0.08))
@@ -16,10 +25,15 @@ let chunks: Blob[] = []
 let cancelled = false
 let ctx: AudioContext | null = null
 let raf = 0
+let wave = 0
 let started = 0
-const supported = typeof window !== 'undefined' && !!navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== 'undefined'
+let dictation: { stop: () => void } | null = null
+const dictating = ref(false)
 
+const canRecord = computed(() => typeof window !== 'undefined' && !!navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== 'undefined')
 watch(state, (s) => emit('state', s))
+// A capability probe may flip the mode mid-dictation; stop rather than hide the running session.
+watch(() => props.mode, (mode) => { if (mode !== 'device' && dictation) stopDictation() })
 
 function meter(analyser: AnalyserNode) {
   const data = new Uint8Array(analyser.frequencyBinCount)
@@ -37,7 +51,7 @@ function meter(analyser: AnalyserNode) {
 }
 
 async function start() {
-  if (!supported || props.disabled) return
+  if (!canRecord.value || props.disabled) return
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
   } catch (e) {
@@ -60,6 +74,56 @@ async function start() {
   meter(analyser)
   state.value = 'recording'
 }
+
+/** Browser dictation: text streams into the composer, nothing is uploaded. */
+async function dictate() {
+  if (props.disabled) return
+  if (dictation) { stopDictation(); return }
+  if (!dictationSupported()) {
+    toast.error("Voice typing isn't available on this browser", 'Try Chrome, Edge or Safari, served over HTTPS.')
+    return
+  }
+  if (state.value === 'recording') return // a server recording is in flight; never swap engines mid-capture
+  const permission = await microphonePermission()
+  if (permission === 'denied') {
+    toast.error('Microphone blocked', 'Allow microphone access for this site in your browser settings.')
+    return
+  }
+  try {
+    dictation = startDictation({
+      onText: (text) => { bars.value = [...bars.value.slice(1), 0.08 + Math.abs(Math.sin((wave += 1) / 6)) * 0.75]; emit('dictation', text) },
+      onEnd: (text, error) => {
+        dictation = null
+        dictating.value = false
+        if (error === 'not-allowed' || error === 'service-not-allowed') toast.error('Microphone blocked', 'Allow microphone access for this site in your browser settings.')
+        else if (error === 'audio-capture') toast.error('No microphone found')
+        state.value = 'idle'
+        bars.value = Array(18).fill(0.08)
+        emit('level', 0)
+        if (text) emit('dictation', text)
+      },
+    })
+    started = performance.now()
+    seconds.value = 0
+    dictating.value = true
+    emit('dictationStart')
+    state.value = 'recording'
+  } catch (e) {
+    dictation = null
+    toast.error("Voice typing isn't available on this browser", (e as Error).message)
+  }
+}
+
+function stopDictation() {
+  dictation?.stop()
+  dictation = null
+  dictating.value = false
+  state.value = 'idle'
+  bars.value = Array(18).fill(0.08)
+  emit('level', 0)
+}
+
+function explainUnavailable() { toast.error("Voice typing isn't available on this browser", 'Try Chrome, Edge or Safari, served over HTTPS.') }
 
 function teardown() {
   cancelAnimationFrame(raf)
@@ -90,19 +154,22 @@ async function finish() {
   emit('recorded', blob)
 }
 
-onKeyStroke('Escape', () => stop(true))
+onKeyStroke('Escape', () => (dictation ? stopDictation() : stop(true)))
 onBeforeUnmount(() => {
   if (recorder?.state === 'recording') {
     cancelled = true
     recorder.stop()
   }
+  dictation?.stop()
+  dictation = null
+  dictating.value = false
   teardown()
 })
-defineExpose({ start, stop, state })
+defineExpose({ start, stop, state, dictate })
 </script>
 
 <template>
-  <div v-if="supported" class="flex items-center gap-1.5">
+  <div class="flex items-center gap-1.5">
     <Transition name="pop">
       <div v-if="state === 'recording'" class="flex h-11 items-center gap-2 rounded-pill bg-danger-soft pr-1 pl-3" role="status" aria-live="polite">
         <span class="size-2 animate-pulse rounded-pill bg-danger" aria-hidden="true" />
@@ -110,16 +177,40 @@ defineExpose({ start, stop, state })
         <span class="flex h-6 items-center gap-[2px]" aria-hidden="true">
           <span v-for="(b, i) in bars" :key="i" class="w-[3px] rounded-pill bg-danger transition-[height] duration-75" :style="{ height: `${Math.round(4 + b * 20)}px` }" />
         </span>
-        <UiIconButton icon="lucide:x" label="Cancel recording" size="sm" @click="stop(true)" />
+        <UiIconButton icon="lucide:x" label="Cancel" size="sm" @click="dictating ? stopDictation() : stop(true)" />
       </div>
     </Transition>
     <UiIconButton
-      :icon="state === 'recording' ? 'lucide:arrow-up' : 'lucide:mic'"
-      :label="state === 'recording' ? 'Send voice message' : busy ? 'Transcribing' : 'Talk'"
-      :variant="state === 'recording' ? 'solid' : 'ghost'"
-      :loading="busy"
+      v-if="mode === 'none'"
+      icon="lucide:mic-off"
+      label="Voice typing isn't available on this browser"
+      :variant="'ghost'"
       :disabled="disabled"
-      @click="state === 'recording' ? stop() : start()"
+      @click="explainUnavailable"
+    />
+    <UiIconButton
+      v-else-if="mode === 'device'"
+      :icon="state === 'recording' ? 'lucide:square' : 'lucide:sparkles'"
+      :label="state === 'recording' ? 'Stop dictating' : 'Dictate with your voice'"
+      :variant="state === 'recording' ? 'solid' : 'ghost'"
+      :disabled="disabled"
+      @click="dictate"
+    />
+    <UiIconButton
+      v-else-if="canRecord"
+      :icon="(state === 'recording' && !dictating) ? 'lucide:arrow-up' : 'lucide:mic'"
+      :label="dictating ? 'Stop dictating' : state === 'recording' ? 'Send voice message' : busy ? 'Transcribing' : 'Talk'"
+      :variant="state === 'recording' ? 'solid' : 'ghost'"
+      :loading="busy && !dictating"
+      :disabled="disabled"
+      @click="dictating ? stopDictation() : state === 'recording' ? stop() : start()"
+    />
+    <UiIconButton
+      v-else
+      icon="lucide:mic-off"
+      label="Voice typing isn't available on this browser"
+      :disabled="disabled"
+      @click="explainUnavailable"
     />
   </div>
 </template>

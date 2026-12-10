@@ -89,7 +89,15 @@ function steer() {
 }
 function voice(blob: Blob) {
   voiceState.value = 'transcribing'
-  start(() => chat.sendVoice(blob)).finally(() => (voiceState.value = 'idle'))
+  // Server transcription unavailable: switch to the browser's own dictation instead of failing.
+  start(async () => {
+    try {
+      await chat.sendVoice(blob)
+    } catch (e) {
+      if (!sttUnavailable(e)) throw e
+      requestDictation()
+    }
+  }).finally(() => (voiceState.value = 'idle'))
 }
 function pick(s: string) {
   text.value = s

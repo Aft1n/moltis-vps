@@ -189,7 +189,8 @@ async function voice(blob: Blob) {
   try {
     await chat.sendVoice(blob)
   } catch (e) {
-    toast.error('Voice message failed', errMsg(e))
+    if (sttUnavailable(e)) requestDictation()
+    else toast.error('Voice message failed', errMsg(e))
   } finally {
     voiceState.value = 'idle'
   }
