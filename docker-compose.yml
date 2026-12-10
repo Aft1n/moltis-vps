@@ -155,12 +155,21 @@ services:
       MOLTIS_PROVIDERS__CUSTOM-OPENDESIGN__MODELS: '${OPENDESIGN_MODELS:-["deepseek-v4.1-flash","deepseek-v4-pro","gpt-6-luna","claude-haiku-5.5","glm-5.4","kimi-k2.7-code","minimax-m4","mimo-v2.6-pro","glm-5.3-flash","deepseek-v4.1-flash-eco"]}'
       MOLTIS_PROVIDERS__CUSTOM-OPENDESIGN__ALIAS: opendesign
 
+      # Browser + exec sandbox. Browser sandbox mode follows the session sandbox mode, so the
+      # default "all" makes Moltis demand a browserless container it cannot start without a
+      # docker.sock (boot then logs a failing `docker pull docker.io/browserless/chrome`).
+      # With mode off, exec runs directly in this container and the browser uses the Chromium
+      # already installed in the Moltis image (real screenshots, no extra service, and the
+      # startup image pull is skipped). Trade-off: exec loses restricted-host env clearing/rlimits.
+      MOLTIS_TOOLS__EXEC__SANDBOX__MODE: 'off'
+      MOLTIS_TOOLS__BROWSER__CHROME_PATH: '/usr/bin/chromium'
+
     volumes:
       - moltis-data:/data
       # Optional, dedicated VPS only (root-equivalent on the host): uncomment for container-isolated
-      # exec/browser sandboxes, plus `extra_hosts: ['host.docker.internal:host-gateway']` and
-      # MOLTIS_TOOLS__BROWSER__CONTAINER_HOST=host.docker.internal. Without it Moltis uses its
-      # restricted-host sandbox (env clearing + rlimits, no filesystem isolation).
+      # exec/browser sandboxes, plus `extra_hosts: ['host.docker.internal:host-gateway']`,
+      # MOLTIS_TOOLS__BROWSER__CONTAINER_HOST=host.docker.internal, and remove the
+      # MOLTIS_TOOLS__EXEC__SANDBOX__MODE=off override above (it forces in-container execution).
       # - /var/run/docker.sock:/var/run/docker.sock
     healthcheck:
       test: [CMD-SHELL, 'curl -Ssf http://localhost:13131/health || exit 1']
