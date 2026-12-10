@@ -27,14 +27,14 @@ const COMPACT_DEBOUNCE_MS = 500
 const CHAT_CACHE_CAP = 400
 const CHAT_CACHE_KEYS = 40
 const CHAT_KEYS_INDEX = 'chat-keys'
-// Default ("entry") chat hygiene: compact when it is 70% full, digest every 20 user messages.
+// Launchpad ("entry") chat hygiene: compact when it is 70% full, digest every 20 user messages.
 const ENTRY_COMPACT_PCT = 70
 const ENTRY_COMPACT_WINDOW_MS = 10 * 60_000
 const ENTRY_LEAN_KEY = 'moltis-entry-lean'
 const ENTRY_DIGEST_COUNT_KEY = 'moltis-entry-digest-count'
 const ENTRY_DIGEST_EVERY = 20
 const ENTRY_DIGEST_PROMPT = [
-  'Housekeeping for the entry chat. Do not reply with chatter.',
+  'Housekeeping for Launchpad. Do not reply with chatter.',
   'Read the last 40 messages of session `main` with sessions_history (key: "main", limit: 40).',
   'Choose the 5 most durable facts — stable preferences, ongoing projects, people, decisions — that should survive a context wipe.',
   'Save them with memory_save: file "MEMORY.md", append true, content starting with "<!-- entry-digest -->" followed by a dated markdown bullet list of exactly those facts.',
@@ -534,7 +534,7 @@ export const useChatStore = defineStore('chat', () => {
       if (!usage || usage.percent < ENTRY_COMPACT_PCT) return
       entryCompactAt = Date.now()
       await rpc('chat.compact', { _session_key: 'main' }, 300_000)
-      notice('main', 'Compacted the entry chat')
+      notice('main', 'Compacted Launchpad')
       if (activeKey.value === 'main') scheduleContext()
     } catch { /* best effort: the next final turn retries */ }
     finally { entryCompactInFlight = false }

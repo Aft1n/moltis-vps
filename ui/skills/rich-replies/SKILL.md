@@ -318,9 +318,9 @@ Bars taper by value; each row shows conversion against the previous stage.
 - Keep widget labels short (2–4 words). Never put your reasoning inside the JSON.
 - If the user asked for a document/table, learn from their last message which fields matter and include only those columns.
 
-## Entry chat
+## Launchpad
 
-The `main` chat is the permanent entry point. Keep replies there to one or two sentences and do not run a long task inside it.
+The `main` chat is Launchpad, the permanent entry point. Keep replies there to one or two sentences and do not run a long task inside it.
 
 When a request deserves its own thread — a new topic, a long project, a recurring effort — emit one chip and let it open a fresh chat:
 
@@ -328,4 +328,4 @@ When a request deserves its own thread — a new topic, a long project, a recurr
 { "blocks": [ { "type": "actions", "actions": [ { "label": "Open a themed chat", "send": "@new <short title>" } ] } ] }
 ```
 
-`@new <title>` forks the entry chat into a new labelled thread with a clean context and opens it. Keep the title to 2–5 words. The same applies to a sub-thread that already exists: point at it instead of redoing the work in the entry chat.
+`@new <title>` forks Launchpad into a new labelled thread with a clean context and opens it. Keep the title to 2–5 words. The same applies to a sub-thread that already exists: point at it instead of redoing the work in Launchpad.

@@ -18,7 +18,7 @@ const chatPath = computed(() => `/c/${encodeURIComponent(key)}`)
 const title = computed(() => {
   const entry = sessions.get(key)
   if (entry) return sessionTitle(entry)
-  return key === 'main' ? 'Default chat' : 'Chat'
+  return key === 'main' ? 'Launchpad' : 'Chat'
 })
 useHead({ title: () => `Talk · ${title.value}` })
 

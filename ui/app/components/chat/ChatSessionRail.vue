@@ -28,7 +28,7 @@ async function saveRename() {
   try { await rename(renaming.value.key, newLabel.value); renaming.value = null } catch (e) { toast.error("Couldn't rename", String(e)) }
 }
 
-const activeKey = computed(() => (route.path.startsWith('/c/') ? decodeURIComponent(String(route.params.key ?? '')) : route.path === '/' ? 'main' : ''))
+const activeKey = computed(() => (route.path.startsWith('/c/') ? decodeURIComponent(String(route.params.key ?? '')) : ''))
 const recent = computed(() => sessions.value.filter((s) => s.kind !== 'main').slice(0, 18))
 function symbol(s: { title: string; kind: string }) {
   if (s.kind === 'main') return '✦'
@@ -39,10 +39,10 @@ function symbol(s: { title: string; kind: string }) {
 
 <template>
   <div class="scroll-y flex min-h-0 flex-1 flex-col items-center gap-1.5 py-2">
-    <UiTooltip text="Default chat" side="right">
+    <UiTooltip text="Launchpad" side="right">
       <NuxtLink
-        to="/"
-        aria-label="Default chat"
+        to="/c/main"
+        aria-label="Launchpad"
         :aria-current="activeKey === 'main' ? 'page' : undefined"
         :class="[
           'press grid size-9 place-items-center rounded-full border transition-colors',

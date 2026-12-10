@@ -72,7 +72,7 @@ const routineDraft = reactive({ name: '', time: '09:00', prompt: '' })
 const savingRoutine = ref(false)
 function openRoutine() {
   routineDraft.name = 'Weekly check-in'
-  routineDraft.prompt = 'Look back over the entry chat and tell me what deserves attention this week.'
+  routineDraft.prompt = 'Look back over Launchpad and tell me what deserves attention this week.'
   routineOpen.value = true
 }
 async function createWeekly() {
