@@ -59,6 +59,29 @@ Speech output runs on the server — no API key, no external provider.
 
 Both are picked in **Settings → Voice** (TTS and STT tabs).
 
+## Deepgram Aura TTS (optional, adapter)
+
+Moltis has no Deepgram **TTS** provider: its TTS enum is only `elevenlabs`, `openai`, `google`, `piper`, `coqui` (`crates/config/src/schema/voice.rs:282-297`), while Deepgram appears under STT (`voice.rs:356-374`). Rather than patch Rust, the `tts-deepgram` compose service (profile `tts-deepgram`, `python:3.12-alpine`, stdlib only, no ports) translates the OpenAI speech API into Deepgram's: `POST {input, model, voice, response_format}` → `POST https://api.deepgram.com/v1/speak?model=…&encoding=…` with `Authorization: Token <key>` and body `{"text": …}` (Deepgram docs: default encoding `mp3`, Aura-1/Aura-2 cap **2,000 characters per request**).
+
+Enable it in Coolify env, then redeploy:
+
+| Var | Value |
+|---|---|
+| `DEEPGRAM_API_KEY` | your Deepgram key (`DEEPGRAM_API_KEY`) |
+| `COMPOSE_PROFILES` | `tts-deepgram` |
+| `TTS_BASE_URL` | `http://tts-deepgram:8090/v1` |
+| `TTS_MODEL` | `aura-2-thalia-en` (any `aura-*` voice) |
+
+`TTS_VOICE` may stay `af_heart` — the adapter prefers any `aura-*` `model`/`voice` and falls back to `DEEPGRAM_TTS_MODEL`. Leave `TTS_BASE_URL`/`TTS_MODEL` unset and Kokoro stays the backend (their defaults are `http://tts:8880/v1` and `kokoro`).
+
+Cost: Aura bills **per 1,000 input characters**; a new Deepgram account starts with a **$200 non-expiring credit** (no card). Check `deepgram.com/pricing` for current rates; the free credit covers thousands of short spoken replies.
+
+Behaviour: `/health` is 200 with a key and 503 without; a missing key makes convert return 503 instead of crashing; Deepgram errors (401/402/429) pass through unchanged so Moltis shows the real message; text above 2,000 chars is rejected with 400 before any API call.
+
+Test (no key, fake Deepgram server): `python3 deploy/test_tts_deepgram_proxy.py`.
+
+Settings UI: the TTS provider cards come from the **server** RPC `voice.providers.all`, so a "Deepgram Aura (via local adapter)" card cannot be added client-side. The clean upgrade is a Rust patch: add `Deepgram` to `VoiceTtsProvider` + a `VoiceDeepgramTtsConfig` (`voice.rs:282-297`), mirror it in `moltis-voice` (`TtsProviderId`, `DeepgramTts`), and add the arms in `tts_service.rs:96-156` (`create_provider`, `list_providers`, auto-select) — then Moltis lists it natively and this adapter can be dropped.
+
 ## Notes
 
 - **docker.sock is NOT mounted** (safe on a shared host): exec uses Moltis' restricted-host sandbox. On a dedicated VPS, uncomment the socket line in the compose for container-isolated exec and browser tools.

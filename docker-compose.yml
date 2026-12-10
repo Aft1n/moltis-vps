@@ -115,10 +115,13 @@ services:
       # /v1/audio/speech API, so Moltis' OpenAI TTS provider is pointed at it.
       # Kokoro ignores the key but the provider needs a non-empty one.
       MOLTIS_VOICE__TTS__PROVIDER: 'openai'
-      MOLTIS_VOICE__TTS__OPENAI__BASE_URL: 'http://tts:8880/v1'
+      # Base URL is the single switch between the two local speech servers: Kokoro (default)
+      # or the optional Deepgram adapter (`TTS_BASE_URL=http://tts-deepgram:8090/v1`,
+      # `TTS_MODEL=aura-2-thalia-en`) once a DEEPGRAM_API_KEY exists.
+      MOLTIS_VOICE__TTS__OPENAI__BASE_URL: '${TTS_BASE_URL:-http://tts:8880/v1}'
       MOLTIS_VOICE__TTS__OPENAI__API_KEY: 'not-needed'
-      MOLTIS_VOICE__TTS__OPENAI__VOICE: 'af_heart'
-      MOLTIS_VOICE__TTS__OPENAI__MODEL: 'kokoro'
+      MOLTIS_VOICE__TTS__OPENAI__VOICE: '${TTS_VOICE:-af_heart}'
+      MOLTIS_VOICE__TTS__OPENAI__MODEL: '${TTS_MODEL:-kokoro}'
       # STT stays on the local provider: Moltis shares the TTS openai key with the
       # OpenAI Whisper STT provider, so without this it auto-selects a remote
       # transcriber that has no real key. `endpoint` is a base URL and the provider
@@ -308,6 +311,114 @@ services:
       retries: 5
       # Cold start on a small CPU box loads the voice pack; don't restart-loop it.
       start_period: 240s
+
+  # OPTIONAL: Deepgram Aura behind the same OpenAI speech API, for when a DEEPGRAM_API_KEY
+  # exists. Moltis has no native Deepgram TTS provider (its TTS enum is elevenlabs/openai/
+  # google/piper/coqui; Deepgram only appears for STT), so this ~60-line stdlib adapter
+  # translates OpenAI /v1/audio/speech -> Deepgram /v1/speak. Not started by default:
+  # `profiles` keeps it out of a plain `up`. Enable with COMPOSE_PROFILES=tts-deepgram and
+  # point Moltis at it (TTS_BASE_URL=http://tts-deepgram:8090/v1, TTS_MODEL=aura-2-thalia-en).
+  # No published ports; keyless mode returns 503 instead of crashing.
+  tts-deepgram:
+    profiles: ['tts-deepgram']
+    image: python:3.12-alpine
+    restart: unless-stopped
+    environment:
+      DEEPGRAM_API_KEY: '${DEEPGRAM_API_KEY:-}'
+      # Voice used when the request carries no aura-* model/voice. Deepgram's own default
+      # (aura-asteria-en) applies if this is unset too.
+      DEEPGRAM_TTS_MODEL: '${DEEPGRAM_TTS_MODEL:-aura-asteria-en}'
+      # Aura-1/Aura-2 cap a single request at 2000 characters (Deepgram docs).
+      MAX_CHARS: '2000'
+    command:
+      - sh
+      - -c
+      - |
+        set -e
+        cat > /tmp/proxy.py <<'PY'
+        import json, os
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from urllib.parse import quote
+        from urllib.request import Request, urlopen
+        from urllib.error import HTTPError
+
+        KEY = os.environ.get("DEEPGRAM_API_KEY", "").strip()
+        BASE = os.environ.get("DEEPGRAM_BASE_URL", "https://api.deepgram.com").rstrip("/")
+        DEFAULT_MODEL = os.environ.get("DEEPGRAM_TTS_MODEL", "aura-asteria-en")
+        MAX_CHARS = int(os.environ.get("MAX_CHARS", "2000"))
+        PORT = int(os.environ.get("PORT", "8090"))
+        # OpenAI response_format -> Deepgram encoding (docs: mp3 default, linear16 = WAV)
+        ENCODING = {"mp3": "mp3", "wav": "linear16", "opus": "opus", "flac": "flac", "aac": "aac"}
+        CTYPE = {"mp3": "audio/mpeg", "wav": "audio/wav", "opus": "audio/ogg", "flac": "audio/flac", "aac": "audio/aac"}
+
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def reply(self, code, body, ctype="application/json"):
+                self.send_response(code)
+                self.send_header("content-type", ctype)
+                self.send_header("content-length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def fail(self, code, message, etype="invalid_request_error"):
+                self.reply(code, json.dumps({"error": {"message": message, "type": etype}}).encode())
+
+            def do_GET(self):
+                if self.path.rstrip("/") == "/health":
+                    ok = bool(KEY)
+                    return self.reply(200 if ok else 503, json.dumps({"status": "ok" if ok else "no_key"}).encode())
+                self.fail(404, "not found", "not_found")
+
+            def do_POST(self):
+                if self.path.rstrip("/") != "/v1/audio/speech":
+                    return self.fail(404, "not found", "not_found")
+                try:
+                    body = json.loads(self.rfile.read(int(self.headers.get("content-length") or 0)) or b"{}")
+                except Exception:
+                    return self.fail(400, "invalid JSON body")
+                text = body.get("input", body.get("text"))
+                if not isinstance(text, str) or not text.strip():
+                    return self.fail(400, "'input' must be a non-empty string")
+                if len(text) > MAX_CHARS:
+                    return self.fail(400, f"text is {len(text)} characters, Deepgram Aura accepts at most {MAX_CHARS}", "context_length_exceeded")
+                if not KEY:
+                    return self.fail(503, "DEEPGRAM_API_KEY is not set on the tts-deepgram service", "configuration_error")
+                fmt = body.get("response_format") or body.get("format") or "mp3"
+                if fmt not in ENCODING:
+                    return self.fail(400, f"unsupported response_format '{fmt}' (mp3, wav, opus, flac, aac)")
+                model = next((m for m in (body.get("model"), body.get("voice")) if isinstance(m, str) and m.startswith("aura")), DEFAULT_MODEL)
+                req = Request(f"{BASE}/v1/speak?model={quote(model)}&encoding={ENCODING[fmt]}", method="POST",
+                              data=json.dumps({"text": text}).encode(),
+                              headers={"Authorization": f"Token {KEY}", "Content-Type": "application/json"})
+                try:
+                    with urlopen(req, timeout=60) as resp:
+                        audio, ctype = resp.read(), CTYPE[fmt]
+                except HTTPError as e:
+                    detail = e.read() or b"{}"
+                    print(f"deepgram {e.code}: {detail[:200]!r}", flush=True)
+                    return self.reply(e.code, detail, e.headers.get("content-type", "application/json"))
+                except Exception as e:
+                    return self.fail(502, f"deepgram unreachable: {e}", "upstream_error")
+                print(f"speak model={model} enc={ENCODING[fmt]} chars={len(text)} audio={len(audio)}", flush=True)
+                self.reply(200, audio, ctype)
+
+            def log_message(self, *a):
+                pass
+
+
+        ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
+        PY
+        exec python3 /tmp/proxy.py
+    healthcheck:
+      # Liveness only: a TCP check passes with or without a key, so a missing key shows as
+      # a 503 on /health rather than an unhealthy container restart-looping.
+      test: [CMD-SHELL, 'python3 -c "import socket;s=socket.create_connection((\"127.0.0.1\",8090),5);s.close()"']
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 10s
 
   # Local speech input. faster-whisper-server answers the OpenAI
   # /v1/audio/transcriptions API, which is what Moltis' whisper-local provider
