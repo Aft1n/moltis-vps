@@ -255,6 +255,7 @@ defineExpose({ focus: () => area.value?.focus(), addFiles, dictate: () => voice.
         autoresize
         :rows="1"
         :max-height="220"
+        :disabled="disabled"
         :placeholder="disabled ? disabledHint : placeholder"
         aria-label="Message"
         enterkeyhint="send"

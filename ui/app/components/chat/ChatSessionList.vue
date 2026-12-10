@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { useSessions, groupByDate, canRename, canArchive, type SessionItem } from '~/api/sessions'
+// Explicit import: Nuxt auto-imports this file as ChatDefaultChatCard because of its directory.
+import ChatDefaultChatCard from '~/components/chat/DefaultChatCard.vue'
 import { errMsg } from '~/api/shared'
 
 const emit = defineEmits<{ navigate: [] }>()
@@ -132,7 +134,7 @@ function rel(ts: number) {
       <UiInput ref="searchInput" v-model="query" icon="lucide:search" placeholder="Search chats" clearable aria-label="Search chats" class="!h-10" />
     </div>
 
-    <DefaultChatCard @navigate="emit('navigate')" />
+    <ChatDefaultChatCard @navigate="emit('navigate')" />
     <div v-if="stale" class="flex shrink-0 items-center gap-1.5 px-3 pb-1 text-[11px] text-faint">
       <Icon name="lucide:history" class="size-3" aria-hidden="true" />
       Cached · updating…

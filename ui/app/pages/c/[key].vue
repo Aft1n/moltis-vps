@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { onBeforeRouteLeave } from 'vue-router'
 import type { ChatMessage } from '~/api/chat'
 import { useAgents } from '~/api/agents'
 import { useProjects } from '~/api/projects'
@@ -18,12 +19,18 @@ const sessions = useSessions()
 
 const key = computed(() => decodeURIComponent(String(route.params.key ?? 'main')))
 const session = computed(() => sessions.sessions.value.find((s) => s.key === key.value))
-const title = computed(() => key.value === 'main' ? 'Assistant' : session.value?.title || 'Chat')
+const title = computed(() => key.value === 'main' ? 'Default chat' : session.value?.title || 'Chat')
 useHead({ title })
 
 watch(key, (k) => {
-  if (chat.activeKey !== k) chat.open(k).catch((e) => toast.error("Couldn't open this chat", errMsg(e)))
+  // Always open: on a cold boot activeKey already defaults to `main`, so a guard here skipped loading it.
+  chat.open(k).catch((e) => toast.error("Couldn't open this chat", errMsg(e)))
 }, { immediate: true })
+
+// Leaving an untouched non-default chat makes it disposable; the entry chat never is.
+onBeforeRouteLeave(() => {
+  if (key.value !== 'main') void sessions.purgeEmpty({ include: key.value })
+})
 
 const view = computed(() => chat.view)
 const status = computed(() => chat.statusOf(key.value))

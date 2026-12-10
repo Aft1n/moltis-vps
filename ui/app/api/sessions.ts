@@ -131,14 +131,15 @@ export function groupByDate(items: SessionItem[], now = Date.now()): { label: st
     { label: 'Previous 30 days', test: (t) => now - t < 30 * day },
   ]
   const out: { label: string; items: SessionItem[] }[] = []
-  const rest: SessionItem[] = []
+  const seen = new Set<string>()
   for (const b of buckets) {
-    const list = items.filter((s) => b.test(s.updatedAt || s.createdAt))
-    if (list.length) out.push({ label: b.label, items: list })
+    const list = items.filter((s) => !seen.has(s.key) && b.test(s.updatedAt || s.createdAt))
+    if (list.length) {
+      for (const s of list) seen.add(s.key)
+      out.push({ label: b.label, items: list })
+    }
   }
-  for (const s of items) {
-    if (!buckets.some((b) => b.test(s.updatedAt || s.createdAt))) rest.push(s)
-  }
+  const rest = items.filter((s) => !seen.has(s.key))
   if (rest.length) out.push({ label: 'Older', items: rest })
   return out
 }
@@ -192,6 +193,7 @@ interface SessionsState {
   revokeShare: (id: string) => Promise<void>
   clearAll: () => Promise<number>
   unbindChannel: (key: string) => Promise<void>
+  purgeEmpty: (opts?: { include?: string }) => Promise<void>
   exportMarkdown: (key: string, title?: string) => Promise<string>
 }
 
@@ -209,6 +211,8 @@ export const useSessions = createSharedComposable((): SessionsState => {
   const total = ref(cachedEntries?.length ?? 0)
   const cursor = ref<string | null>(null)
   let timer: ReturnType<typeof setTimeout> | null = null
+  let lastPurgeAt = 0
+  let purging = false
 
   const sessions = computed<SessionItem[]>(() => {
     const items = entries.value.map((e): SessionItem => ({
@@ -225,7 +229,7 @@ export const useSessions = createSharedComposable((): SessionsState => {
     })
   })
 
-  async function refresh(opts: { includeArchived?: boolean; silent?: boolean } = {}) {
+  async function refresh(opts: { includeArchived?: boolean; silent?: boolean; purge?: boolean } = {}) {
     if (!opts.silent) loading.value = true
     try {
       const page = await api<SessionsPage>(`/api/sessions?limit=200${opts.includeArchived ? '&includeArchived=true' : ''}`)
@@ -236,6 +240,7 @@ export const useSessions = createSharedComposable((): SessionsState => {
       error.value = null
       stale.value = false
       saveSync(SESSIONS_CACHE, entries.value)
+      if (opts.purge !== false) void purgeEmpty()
     } catch (e) {
       // Keep the cached list on screen: a stale list is better than an error page.
       if (entries.value.length) {
@@ -263,6 +268,45 @@ export const useSessions = createSharedComposable((): SessionsState => {
   }
 
   const get = (key: string) => entries.value.find((e) => e.key === key)
+
+  /**
+   * Empty non-default sessions are disposable: delete them after they are abandoned.
+   * Throttled to one pass a minute, at most 10 deletes, and never the chat on screen or `main`.
+   */
+  async function purgeEmpty(opts: { include?: string } = {}) {
+    if (purging || Date.now() - lastPurgeAt < 60_000) return
+    lastPurgeAt = Date.now()
+    const victims = entries.value
+      .filter((e) =>
+        e.key !== 'main' &&
+        !e.archived &&
+        (e.messageCount ?? 0) === 0 &&
+        !e.replying &&
+        !chat.statusOf(e.key)?.replying &&
+        !e.channelBinding &&
+        (e.key !== chat.activeKey || e.key === opts.include),
+      )
+      .slice(0, 10)
+    if (!victims.length) return
+    purging = true
+    const removed: string[] = []
+    try {
+      for (const e of victims) {
+        try {
+          await rpc('sessions.delete', { key: e.key, force: false })
+          removed.push(e.key)
+        } catch (err) {
+          // A 404 means it is already gone; anything else keeps it in the list.
+          if (/404|not found|no such session/i.test(errMsg(err))) removed.push(e.key)
+        }
+      }
+    } finally { purging = false }
+    if (!removed.length) return
+    entries.value = entries.value.filter((e) => !removed.includes(e.key))
+    saveSync(SESSIONS_CACHE, entries.value)
+    for (const key of removed) chat.dropCache(key)
+    await refresh({ silent: true, purge: false })
+  }
 
   async function patch(key: string, fields: Record<string, unknown>) {
     await rpc('sessions.patch', { key, ...fields })
@@ -380,7 +424,7 @@ export const useSessions = createSharedComposable((): SessionsState => {
   return {
     entries, sessions, loading, error, stale, hasMore, total,
     refresh, loadMore, get, search, rename, archive, patch, generateTitle, remove, reset, fork, branches,
-    share, listShares, revokeShare, clearAll, unbindChannel, exportMarkdown,
+    share, listShares, revokeShare, clearAll, unbindChannel, purgeEmpty, exportMarkdown,
   }
 })
 

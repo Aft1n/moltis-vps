@@ -1,27 +1,53 @@
-// Moltis service worker (injectManifest): offline shell, agent media cache, web-push handlers.
-// Own file instead of the generated Workbox SW so push handlers are guaranteed to be registered.
-// Deliberately does NOT intercept app assets (/_nuxt chunks, css, fonts): re-serving them from a
-// cache raced the page's own loads and produced random ERR_FAILED / failed dynamic imports.
+// Moltis service worker (build-sw): offline shell, hashed build assets, agent media, web-push.
+// buildSW replaces `self.__WB_MANIFEST` with the hashed build manifest.
+export {}
+declare global { interface Window { __WB_MANIFEST?: Array<{ url: string; revision?: string | null } | string> } }
+
 // TS types `self` as Window; inside a service worker it is the SW global scope.
 const sw = self as unknown as ServiceWorkerGlobalScope
 sw.importScripts('/sw/push.js')
 
 const PRECACHE = 'moltis-precache'
+const ASSETS = 'moltis-assets'
 const MEDIA = 'moltis-media'
 const SHELL = '/index.html'
+const ASSET_MAX = 400
 const MEDIA_MAX = 300
 const MEDIA_TTL = 30 * 24 * 60 * 60 * 1000
+const ASSET_PATH = /^\/_nuxt\/.*\.(js|css|woff2)$/
+
+// Hashed build files, capped so an unusual build cannot balloon install.
+// Manifest entries are root-relative without the leading slash; requests arrive with one.
+const assetUrls = (self.__WB_MANIFEST ?? [])
+  .map((entry: { url: string } | string) => {
+    const clean = (typeof entry === 'string' ? entry : entry.url).split('?')[0] ?? ''
+    const path = clean.startsWith('_nuxt/') ? `/${clean}` : clean
+    return ASSET_PATH.test(path) ? path : ''
+  })
+  .filter((url: string) => !!url)
+  .slice(0, ASSET_MAX)
 
 sw.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(PRECACHE).then((cache) => cache.addAll(['/', SHELL, '/manifest.webmanifest'])).then(() => sw.skipWaiting()),
-  )
+  event.waitUntil((async () => {
+    // Each entry is best-effort: one missing file must never fail the whole install.
+    const addAll = async (cacheName: string, urls: string[]) => {
+      const cache = await caches.open(cacheName)
+      await Promise.all(urls.map(async (url) => {
+        try { await cache.add(url) } catch {}
+      }))
+    }
+    try {
+      await addAll(PRECACHE, ['/', SHELL, '/manifest.webmanifest'])
+      await addAll(ASSETS, assetUrls)
+    } catch {}
+    await sw.skipWaiting()
+  })())
 })
 
 sw.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== PRECACHE && k !== MEDIA).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== PRECACHE && k !== ASSETS && k !== MEDIA).map((k) => caches.delete(k))))
       .then(() => sw.clients.claim()),
   )
 })
@@ -70,7 +96,12 @@ sw.addEventListener('fetch', (event) => {
     )
     return
   }
-  // Agent media only; every app asset goes straight to the network.
+  // Hashed build assets: the precache is the source of truth offline, network fills gaps.
+  if (ASSET_PATH.test(url.pathname)) {
+    event.respondWith(cacheFirst(req, ASSETS))
+    return
+  }
+  // Agent media only; everything else goes straight to the network.
   if (url.pathname.startsWith('/api/sessions/') && url.pathname.includes('/media/')) {
     event.respondWith(cacheFirst(req, MEDIA, MEDIA_TTL))
   }
