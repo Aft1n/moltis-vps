@@ -48,7 +48,7 @@ async function cacheFirst(request: Request, cacheName: string, ttl?: number) {
   try {
     const res = await fetch(request)
     if (res && (res.ok || res.type === 'opaque')) {
-      const copy = new Response(res.body, { status: res.status, statusText: res.statusText, headers: res.headers })
+      const copy = res.clone()
       copy.headers.set('x-cached-at', String(Date.now()))
       cache.put(request, copy)
       if (cacheName === MEDIA) trimMedia()
