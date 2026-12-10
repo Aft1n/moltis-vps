@@ -52,9 +52,10 @@ npm run build      # npx nuxt generate -> .output/public
 Speech output runs on the server — no API key, no external provider.
 
 - **TTS (in-stack):** the `tts` service (`ghcr.io/remsky/kokoro-fastapi-cpu`) serves Kokoro behind the OpenAI speech API on `http://tts:8880/v1`. Moltis is wired to it with `MOLTIS_VOICE__TTS__PROVIDER=openai` plus `...__OPENAI__BASE_URL=http://tts:8880/v1`, `...__API_KEY=not-needed`, `...__VOICE=af_heart`, `...__MODEL=kokoro`. CPU only, no ports published, voice pack baked into the image. Cold start takes ~1–2 min, which is why its healthcheck uses `start_period: 240s`.
-- **Not available without a custom image:** Piper needs the `piper` binary plus an ONNX voice model inside the Moltis container, and local STT needs `whisper-cli`/`sherpa-onnx` (or a Voxtral model). The Moltis image ships none of them — `/usr/local/bin` holds only `moltis`, there is no `ffmpeg`, and no faster-whisper Python module — so `whisper-local`/`coqui` report "configured" but never transcribe or speak.
+- **STT (in-stack):** the `stt` service (`ghcr.io/fedirz/faster-whisper-server:0.6.0-rc.4-cpu`) answers `/v1/audio/transcriptions` with `Systran/faster-whisper-base`. Moltis' `whisper-local` provider is pointed at it with `MOLTIS_VOICE__STT__PROVIDER=whisper-local`, `...__WHISPER_LOCAL__ENDPOINT=http://stt:8000` and `...__WHISPER_LOCAL__MODEL=Systran/faster-whisper-base` — the endpoint is a base URL, the provider appends `/v1/audio/transcriptions`. CPU only, ~0.7 GB RAM, no published ports. The model (~150 MB) downloads once into the `stt-cache` volume on first start, hence `start_period: 300s`. The image ships no `curl`/`wget`, so its healthcheck uses the venv python (which has `httpx`).
+- **Why not Piper / whisper-cli / sherpa-onnx:** those need binaries plus an ONNX or ggml model inside the Moltis container, which the Moltis image does not carry (`/usr/local/bin` holds only `moltis`, there is no `ffmpeg`, and no faster-whisper Python module). Changing that would need a custom image.
 
-TTS is picked in **Settings → Voice** (TTS tab).
+Both are picked in **Settings → Voice** (TTS and STT tabs).
 
 ## Notes
 

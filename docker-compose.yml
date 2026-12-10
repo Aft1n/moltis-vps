@@ -200,9 +200,12 @@ services:
       MOLTIS_VOICE__TTS__OPENAI__MODEL: 'kokoro'
       # STT stays on the local provider: Moltis shares the TTS openai key with the
       # OpenAI Whisper STT provider, so without this it auto-selects a remote
-      # transcriber that has no real key. whisper-local wants an OpenAI-compatible
-      # Whisper server on localhost:8080, which this stack does not run.
+      # transcriber that has no real key. `endpoint` is a base URL and the provider
+      # POSTs {endpoint}/v1/audio/transcriptions; `model` is the server's own model
+      # id (faster-whisper-server rejects /v1-less paths and has no model default).
       MOLTIS_VOICE__STT__PROVIDER: 'whisper-local'
+      MOLTIS_VOICE__STT__WHISPER_LOCAL__ENDPOINT: 'http://stt:8000'
+      MOLTIS_VOICE__STT__WHISPER_LOCAL__MODEL: 'Systran/faster-whisper-base'
 
     volumes:
       - moltis-data:/data
@@ -385,7 +388,33 @@ services:
       # Cold start on a small CPU box loads the voice pack; don't restart-loop it.
       start_period: 240s
 
+  # Local speech input. faster-whisper-server answers the OpenAI
+  # /v1/audio/transcriptions API, which is what Moltis' whisper-local provider
+  # calls. CPU only, ~0.7 GB RAM, no ports published. The image carries no shell
+  # HTTP tool, so the healthcheck uses the venv python (httpx is installed there).
+  stt:
+    image: ghcr.io/fedirz/faster-whisper-server:0.6.0-rc.4-cpu
+    pull_policy: always
+    restart: unless-stopped
+    environment:
+      WHISPER__MODEL: Systran/faster-whisper-base
+      WHISPER__INFERENCE_DEVICE: cpu
+    volumes:
+      # The model (~150 MB) downloads here on first start; the volume keeps it.
+      - stt-cache:/home/ubuntu/.cache/huggingface
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          python3 -c "import httpx;httpx.get('http://localhost:8000/health',timeout=5).raise_for_status()"
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      # First start pulls the model from Hugging Face before it can answer.
+      start_period: 300s
+
 volumes:
   ui-site:
   moltis-data:
   moltis-tailscale:
+  stt-cache:
