@@ -105,7 +105,7 @@ async function del(id: string) {
 | `UiListItem` (`title subtitle icon emoji to interactive active`; slots leading/trailing/default) | `<UiListItem title="Telegram" subtitle="Connected" emoji="✈️" to="/channels/telegram" />` (trailing slot clicks don't trigger the row) |
 | `UiSheet` (`v-model:open side=right|left|bottom title description width`; slots default/header/footer) | right on desktop, draggable bottom sheet on phones (`side="left"` stays a drawer) |
 | `UiDialog` (`v-model:open title description width`; slots default/footer) | small confirmations/forms: `<UiDialog v-model:open="o" title="Rename">…</UiDialog>` |
-| `SideDock` (`ref` → `show(tab?, question?)`, `v-model:open`; props `messages sessionKey status`) | the chat's Canvas: a 28px right-edge handle opens a 384px drawer (`moltis:canvas-open`); under 768px the header opens a 75dvh bottom sheet. Tabs: Visuals / Sources / Ask. Raw tool steps sit behind a Details disclosure; `/btw` calls `show('ask', q)`. |
+| `SideDock` (`ref` → `show(question?)`, `v-model:open`; props `messages sessionKey status`) | the chat's Canvas: a 28px right-edge handle opens a 384px drawer (`moltis:canvas-open`); under 768px the header opens a full-height bottom sheet. One chronological stream (Artifact / Source / Sidechat rows) plus device-local sidechats you can step into; a `browser` handoff swaps in the live browser pane. Raw tool steps sit behind a Details disclosure; `/btw` calls `show(q)`. |
 
 ## Controls (all `v-model`; put inside `UiField` for label/hint/error + a11y wiring)
 

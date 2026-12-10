@@ -24,6 +24,7 @@ export interface ActivityCurrent {
 export interface ActivityScreenshot {
   url: string
   title?: string
+  at?: number
 }
 
 export interface BrowserElement {
@@ -36,6 +37,7 @@ export interface BrowserElement {
 export interface ActivitySource {
   url: string
   title?: string
+  at?: number
 }
 
 export interface ActivityState {
@@ -53,6 +55,7 @@ export interface SideArtifact {
   blocks: GenBlock[]
   raw: string
   variant: 'native' | 'a2ui'
+  at: number
 }
 
 const MAX_STEPS = 12
@@ -153,45 +156,47 @@ function browserOf(result: Record<string, unknown> | null): BrowserElement[] | n
   return null
 }
 
-function pushSource(out: ActivitySource[], url: unknown, title?: unknown) {
+function pushSource(out: ActivitySource[], url: unknown, title?: unknown, at?: number) {
   const u = str(url)
   if (!/^https?:\/\/\S+$/.test(u) || u.length > 2048) return
   let path = u
   try { path = new URL(u).pathname } catch { /* keep raw */ }
   if (/\.(png|jpe?g|gif|webp|svg|avif|ico|mp3|wav|mp4|webm|mov)$/i.test(path)) return // media, not a page
-  out.push({ url: u, title: str(title) || undefined })
+  out.push({ url: u, title: str(title) || undefined, at })
 }
 
 /** Find `{url, title}` pairs (or bare URLs) anywhere in a web tool's args/result. */
-function linksIn(v: unknown, out: ActivitySource[], depth = 0) {
+function linksIn(v: unknown, out: ActivitySource[], depth = 0, at?: number) {
   if (depth > 3 || out.length > 60) return
   if (typeof v === 'string') {
-    for (const hit of v.match(/https?:\/\/[^\s)"'<>]+/g) ?? []) pushSource(out, hit)
+    for (const hit of v.match(/https?:\/\/[^\s)"'<>]+/g) ?? []) pushSource(out, hit, undefined, at)
     return
   }
   if (Array.isArray(v)) {
-    for (const item of v) linksIn(item, out, depth + 1)
+    for (const item of v) linksIn(item, out, depth + 1, at)
     return
   }
   const o = obj(v)
   if (!o) return
   const url = o.url ?? o.href ?? o.uri ?? o.link ?? o.current_url
-  if (url) pushSource(out, url, o.title ?? o.name ?? o.label)
+  if (url) pushSource(out, url, o.title ?? o.name ?? o.label, at)
   for (const [key, value] of Object.entries(o)) {
     if (key === 'url' || key === 'href' || key === 'uri' || key === 'link' || key === 'current_url') continue
-    linksIn(value, out, depth + 1)
+    // Media fields are artifacts, not pages the agent visited.
+    if (/^(screenshot|thumb(?:nail)?|image|images|src|cover|avatar|og_image)$/i.test(key)) continue
+    linksIn(value, out, depth + 1, at)
   }
 }
 
-function screenshotsOf(tool: ChatToolCall, out: ActivityScreenshot[]) {
+function screenshotsOf(tool: ChatToolCall, out: ActivityScreenshot[], at?: number) {
   const result = obj(tool.result)
   if (!result) return
   const shot = imageUrl(result.screenshot)
-  if (shot) out.push({ url: shot, title: str(result.caption) || undefined })
+  if (shot) out.push({ url: shot, title: str(result.caption) || undefined, at })
   for (const item of arr(result.images)) {
     const o = obj(item)
     const url = imageUrl(typeof item === 'string' ? item : o?.url ?? o?.image_url ?? o?.src)
-    if (url) out.push({ url, title: str(o?.name ?? o?.caption) || undefined })
+    if (url) out.push({ url, title: str(o?.name ?? o?.caption) || undefined, at })
   }
 }
 
@@ -223,15 +228,15 @@ export function deriveActivity(messages: ChatMessage[]): ActivityState {
   let browser: BrowserElement[] | null = null
   for (const m of tools) {
     const tool = m.tool as ChatToolCall
-    screenshotsOf(tool, shots)
+    screenshotsOf(tool, shots, m.createdAt)
     // Tool messages carry resolved media URLs (what history persists).
     for (const img of m.images ?? []) {
       const url = imageUrl(img.url)
-      if (url) shots.push({ url, title: img.name })
+      if (url) shots.push({ url, title: img.name, at: m.createdAt })
     }
     if (WEB_TOOL.test(tool.name)) {
-      linksIn(tool.args, rawSources, 1)
-      linksIn(tool.result, rawSources, 1)
+      linksIn(tool.args, rawSources, 1, m.createdAt)
+      linksIn(tool.result, rawSources, 1, m.createdAt)
     }
   }
   for (let i = tools.length - 1; i >= 0 && !browser; i--) {
@@ -252,7 +257,7 @@ export function deriveActivity(messages: ChatMessage[]): ActivityState {
   for (const s of rawSources) {
     const before = withTitles.get(s.url)
     withTitles.delete(s.url)
-    withTitles.set(s.url, { url: s.url, title: s.title || before?.title })
+    withTitles.set(s.url, { url: s.url, title: s.title || before?.title, at: s.at ?? before?.at })
   }
   const sources = Array.from(withTitles.values()).slice(-MAX_SOURCES).reverse()
   const updatedAt = messages.at(-1)?.createdAt ?? 0
@@ -278,7 +283,7 @@ export function deriveArtifacts(messages: ChatMessage[]): SideArtifact[] {
       const seg = segs[j]!
       const blocks = parseGenUi(seg.text)
       if (!blocks.length) continue
-      out.push({ id: `${m.id}:${j}`, blocks, raw: prettyJson(seg.text), variant: seg.lang === 'a2ui' ? 'a2ui' : 'native' })
+      out.push({ id: `${m.id}:${j}`, blocks, raw: prettyJson(seg.text), variant: seg.lang === 'a2ui' ? 'a2ui' : 'native', at: m.createdAt })
     }
   }
   return out

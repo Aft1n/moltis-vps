@@ -2,6 +2,7 @@
 // Canvas: the agent side panel, one tap away on every screen. ≥768px a slim right-edge handle
 // that slides a drawer over the scroll area; below that the header opens a bottom sheet.
 import type { ChatMessage } from '~/api/chat'
+import { BROWSER_OPEN_EVENT, useBrowserHandoff, type BrowserHandoffRequest } from '~/composables/useBrowserHandoff'
 
 defineProps<{
   messages: ChatMessage[]
@@ -15,23 +16,34 @@ const emit = defineEmits<{
 const open = defineModel<boolean>('open', { default: false })
 
 const desktop = useMediaQuery('(min-width: 768px)')
-const tab = ref<'visuals' | 'sources' | 'ask'>('visuals')
+const browserRequest = ref<BrowserHandoffRequest | null>(null)
+const handoff = useBrowserHandoff()
 const question = ref('')
 const panel = useTemplateRef<HTMLElement>('panel')
 const handle = useTemplateRef<HTMLElement>('handle')
 const STORAGE = 'moltis:canvas-open'
 let restore: HTMLElement | null = null
 
-// A "/btw" or a status pill calls show(): open on the right tab with the question prefilled.
-function show(t: 'visuals' | 'sources' | 'ask' = 'visuals', q = '') {
-  tab.value = t
+// A "/btw" or a status pill calls show(): open Canvas, with a fresh sidechat when a question arrives.
+function show(q = '') {
   question.value = q
   open.value = true
+  // One-shot: once the panel has mounted it must not re-send this question when it remounts
+  // (desktop↔phone resize, or opening again).
+  if (q) nextTick(() => { question.value = '' })
 }
 
 onMounted(() => {
   if (desktop.value && localStorage.getItem(STORAGE) === '1') open.value = true
+  window.addEventListener(BROWSER_OPEN_EVENT, onBrowserOpen)
 })
+onUnmounted(() => window.removeEventListener(BROWSER_OPEN_EVENT, onBrowserOpen))
+
+// A `browser` block hands a live page to Canvas: the dock opens on the browser pane.
+function onBrowserOpen() {
+  browserRequest.value = handoff.state.request
+  open.value = true
+}
 watch(open, (v) => {
   if (desktop.value) localStorage.setItem(STORAGE, v ? '1' : '0')
 })
@@ -42,6 +54,7 @@ watch(open, async (v) => {
     panel.value?.focus({ preventScroll: true })
   } else {
     question.value = '' // a /btw question is sent once, not again on the next open
+    browserRequest.value = null
     if (restore) {
       const el = restore
       restore = null
@@ -147,8 +160,8 @@ defineExpose({ show })
         :messages="messages"
         :session-key="sessionKey"
         :status="status"
-        :initial-tab="tab"
         :initial-question="question"
+        :browser="browserRequest"
         @action="emit('action', $event)"
         @image="(url, all) => emit('image', url, all)"
         @close="open = false"
@@ -169,12 +182,11 @@ defineExpose({ show })
       aria-modal="true"
       aria-label="Canvas"
       tabindex="-1"
-      class="fixed inset-x-0 bottom-0 z-50 flex h-[75dvh] flex-col overflow-hidden rounded-t-3xl border-t border-line glass shadow-lift outline-none"
+      class="fixed inset-x-0 top-[env(safe-area-inset-top)] bottom-0 z-50 flex flex-col overflow-hidden rounded-t-3xl border-t border-line glass shadow-lift outline-none"
       :style="{
         transform: drag.y ? `translateY(${drag.y}px)` : undefined,
         transition: drag.active ? 'none' : undefined,
         bottom: kbInset ? `${kbInset}px` : undefined,
-        maxHeight: kbInset ? `calc(100dvh - ${kbInset}px)` : undefined,
       }"
     >
       <div
@@ -192,8 +204,8 @@ defineExpose({ show })
         :messages="messages"
         :session-key="sessionKey"
         :status="status"
-        :initial-tab="tab"
         :initial-question="question"
+        :browser="browserRequest"
         @action="emit('action', $event)"
         @image="(url, all) => emit('image', url, all)"
         @close="open = false"

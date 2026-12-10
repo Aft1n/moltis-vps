@@ -71,7 +71,7 @@ const projectOf = computed(() => projects.value.find((p) => p.id === session.val
 
 // Assign this chat to a workspace project (or create one on the spot).
 const canvasOpen = ref(false)
-const dock = useTemplateRef<{ show: (tab?: 'visuals' | 'sources' | 'ask', question?: string) => void }>('dock')
+const dock = useTemplateRef<{ show: (question?: string) => void }>('dock')
 const canvasActivity = computed(() => deriveActivity(chat.messages))
 // Header status: only while the agent is working; tappable to open the dock.
 const canvasPill = computed<{ label: string } | null>(() => {
@@ -82,7 +82,7 @@ const canvasPill = computed<{ label: string } | null>(() => {
   return { label: browsing ? 'browsing' : n ? `${n} step${n === 1 ? '' : 's'}` : 'thinking' }
 })
 function onBtw(e: Event) {
-  dock.value?.show('ask', (e as CustomEvent<{ question?: string }>).detail?.question ?? '')
+  dock.value?.show((e as CustomEvent<{ question?: string }>).detail?.question ?? '')
 }
 onMounted(() => window.addEventListener('moltis:btw', onBtw))
 onUnmounted(() => window.removeEventListener('moltis:btw', onBtw))
