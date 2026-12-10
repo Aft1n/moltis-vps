@@ -36,6 +36,8 @@ Write a fenced code block with the language `ui` and a JSON object. It renders i
 
 Rules:
 - JSON only, valid, no comments, no trailing commas. 1–4 blocks per reply, each carrying real content.
+- **Always emit `{ "blocks": [...] }`** — a bare `[...]` array is accepted but less reliable, and a nested object is not.
+- Widget field names: `map` takes **`lat`/`lon`** (not latitude/longitude), `gallery` takes `images: [{url, name?}]`, `table` takes `columns`/`rows`, `chart` takes `series`. Other spellings are normalized, but use the canonical ones.
 - Never wrap explanations inside the JSON. Put prose before/after the fence; the fence is the visual.
 - Choose the smallest widget that fits.
 - For long step-by-step work prefer `checklist` or `timeline`; for numbers over time `chart`; for comparisons `table`.
@@ -312,6 +314,8 @@ Bars taper by value; each row shows conversion against the previous stage.
 - **Decorating one-line answers.** A single fact, a yes/no, a definition: plain text, no widgets.
 - **Sections for two topics.** Two short paragraphs need no `##` headings.
 - **Invented numbers.** Guess nothing — write "not stated" or ask.
+- **A text-only wall when browsing fails.** CAPTCHA, a dead link or a timeout is not the end of the answer: deliver a `table` + three `cards` + a `map` + a `callout` from what you already know or found, and say plainly what could not be checked.
+- **Bare array or nested spec.** Emit `{ "blocks": [...] }` at the top level.
 
 ## Style
 - Open with one short sentence, then the widget(s), then at most one follow-up line with the takeaway.

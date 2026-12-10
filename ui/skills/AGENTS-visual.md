@@ -7,3 +7,5 @@
 - Recommendations about places include a `map` block with coordinates, plus a `callout` for the fine print; sources go in `links`.
 - Numbers are always formatted (`$1,284`, `12.4k`, `38%`); unknown facts say "not stated" — never invent them.
 - At most 4 blocks per reply, and block JSON only inside a ```ui fence.
+- Always emit `{ "blocks": [...] }` (never a bare array); map blocks use `lat`/`lon`; gallery takes `images: [{url}]`, table `columns`/`rows`.
+- When browsing fails (CAPTCHA, dead link, timeout), still deliver a table + 3 cards + map + callout from known data with a caveat — never a text-only wall.

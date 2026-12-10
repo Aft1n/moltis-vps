@@ -166,12 +166,100 @@ export function parseGenUi(raw: string): GenBlock[] {
 }
 
 const KNOWN: Record<string, true> = { flow: true, funnel: true, treemap: true, radar: true, scatter: true, waterfall: true, bullet: true, tree: true, stepper: true, comparison: true, summary: true, gantt: true, matrix: true, stat: true, chart: true, table: true, checklist: true, timeline: true, cards: true, progress: true, kv: true, callout: true, gallery: true, links: true, html: true, actions: true, choices: true, gauge: true, donut: true, heatmap: true, kanban: true, quote: true, audio: true, diff: true, map: true, embed: true }
+/** Cheap numeric coercion: accepts 60.1, "60.1" and " 60.1 "; anything else is undefined. */
+function finite(v: unknown): number | undefined {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : undefined
+  if (typeof v === 'string' && v.trim() !== '') {
+    const n = Number(v)
+    return Number.isFinite(n) ? n : undefined
+  }
+  return undefined
+}
+/** First present alias key, so a wrong field spelling still renders. */
+function alias(o: AnyBlock, keys: string[]): unknown {
+  for (const k of keys) if (o[k] !== undefined && o[k] !== null) return o[k]
+  return undefined
+}
+const list = (v: unknown): AnyBlock[] | undefined => (Array.isArray(v) ? (v as AnyBlock[]) : undefined)
+function entries(v: unknown): AnyBlock[] | undefined {
+  const arr = list(v)
+  return arr?.map((r) => obj(r) ?? {})
+}
+
+/** Canonicalize the field spellings models actually emit (latitude/longitude, headers/data, items/tasks…). */
+function normalizeBlock(b: AnyBlock, type: GenBlock['type']): AnyBlock {
+  const o: AnyBlock = { ...b }
+  switch (type) {
+    case 'map': {
+      const lat = finite(alias(b, ['lat', 'latitude', 'y', 'klat']))
+      const lon = finite(alias(b, ['lon', 'lng', 'longitude', 'x', 'klon']))
+      if (lat !== undefined) o.lat = lat
+      if (lon !== undefined) o.lon = lon
+      const zoom = finite(b.zoom)
+      if (zoom !== undefined) o.zoom = zoom
+      break
+    }
+    case 'gallery': {
+      const imgs = entries(alias(b, ['images', 'items', 'photos']))
+      if (imgs) {
+        o.images = imgs
+          .map((im, i) => ({
+            url: str(im.url ?? im.src ?? im.href),
+            name: str(im.name ?? im.title ?? im.caption) || `Image ${i + 1}`,
+          }))
+          .filter((im) => im.url)
+      }
+      break
+    }
+    case 'cards': {
+      const cards = entries(alias(b, ['cards', 'items']))
+      if (cards) o.cards = cards.filter((c) => str(c.title)).map((c) => ({ ...c, title: str(c.title) }))
+      break
+    }
+    case 'checklist': {
+      const items = entries(alias(b, ['items', 'steps', 'tasks']))
+      if (items) o.items = items.map((it) => ({ ...it, text: str(it.text ?? it.label ?? it.title) }))
+      break
+    }
+    case 'table': {
+      const cols = list(alias(b, ['columns', 'headers']))
+      const rows = list(alias(b, ['rows', 'data']))
+      if (cols) o.columns = cols
+      if (rows) o.rows = rows
+      break
+    }
+    case 'chart': {
+      const series = entries(alias(b, ['series', 'datasets'])) ?? list(b.series)
+      if (series) {
+        o.series = series.map((s) => {
+          const vals: unknown[] = Array.isArray(s.values) ? s.values : Array.isArray(s.data) ? s.data : []
+          return { ...s, label: str(s.label ?? s.name), values: vals.map((v) => (v === null ? null : finite(v) ?? 0)) }
+        })
+      }
+      break
+    }
+    case 'progress': {
+      const pct = finite(alias(b, ['percent', 'value']))
+      if (pct !== undefined) o.percent = pct
+      break
+    }
+    case 'stat': {
+      const v = alias(b, ['value', 'number'])
+      if (v !== undefined) o.value = typeof v === 'string' || typeof v === 'number' ? v : str(v)
+      break
+    }
+    default:
+      break
+  }
+  return o
+}
+
 function normalizeBlocks(blocks: AnyBlock[]): GenBlock[] {
   const out: GenBlock[] = []
   for (const b of blocks.slice(0, 24)) {
     const type = String(b.type ?? '').toLowerCase()
     if (!KNOWN[type]) continue
-    out.push({ ...(b as unknown as GenBlock), type: type as GenBlock['type'] })
+    out.push({ ...(normalizeBlock(b, type as GenBlock['type']) as unknown as GenBlock), type: type as GenBlock['type'] })
   }
   return out
 }
