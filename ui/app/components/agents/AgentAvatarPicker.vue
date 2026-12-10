@@ -5,11 +5,16 @@ import type { AgentAvatar } from '~/composables/useAgentAvatars'
 
 const model = defineModel<AgentAvatar | null>({ default: null })
 const style = ref<AvatarStyle>(model.value?.style ?? 'notionists')
-const seeds = ref<string[]>(Array.from({ length: 12 }, () => avatarSeed()))
+// The stored seed is always tile 1 so a saved avatar is visibly selected when the picker reopens.
+function newSeeds(saved?: string): string[] {
+  const generated = Array.from({ length: 12 }, () => avatarSeed())
+  return Array.from(new Set(saved ? [saved, ...generated] : generated)).slice(0, 12)
+}
+const seeds = ref<string[]>(newSeeds(model.value?.seed))
 
 const options = computed(() => seeds.value.map((seed) => ({ seed, svg: agentAvatar(seed, { size: 144, style: style.value }) })))
 
-function shuffle() { seeds.value = Array.from({ length: 12 }, () => avatarSeed()) }
+function shuffle() { seeds.value = newSeeds(model.value?.seed) }
 function chooseStyle(s: AvatarStyle) {
   style.value = s
   if (model.value) model.value = { seed: model.value.seed, style: s }

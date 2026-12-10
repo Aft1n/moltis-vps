@@ -2,8 +2,10 @@
 // device's own Web Speech engine. Probed once when the gateway is ready and shared by chat + settings.
 import { computed, ref } from 'vue'
 import { playAudio } from '~/api/settings'
+import { api } from '~/core/api'
 import { moltis } from '~/core/rpc'
 import { dictationSupported, deviceSpeechSupported, plainSpeech, speakOnDevice } from '~/utils/speech'
+import { isLocalVoiceEndpoint, tomlVoiceEndpoint, voiceConfigSections, voiceDisplayName } from '~/utils/voiceEndpoint'
 
 interface VoiceProviderInfo {
   id: string
@@ -47,16 +49,14 @@ function usable(p: VoiceProviderInfo | undefined): boolean {
 
 interface VoicePick { ok: boolean; name: string; provider?: VoiceProviderInfo; endpoint: string | null }
 
-function hostOf(endpoint: string): string {
-  try { return new URL(endpoint.includes('://') ? endpoint : `http://${endpoint}`).hostname } catch { return endpoint }
-}
-
-/** A local sidecar host (`tts`, `stt`, `localhost`, `127.0.0.1`, `*.local`) or a provider flagged local. */
-function isLocalProvider(provider: VoiceProviderInfo | undefined, endpoint: string | null): boolean {
-  if (provider?.category === 'local' || (provider?.name ?? '').includes('Local')) return true
-  if (!endpoint) return false
-  const host = hostOf(endpoint).toLowerCase()
-  return host === 'localhost' || host === '127.0.0.1' || host === '::1' || !host.includes('.') || host.endsWith('.local')
+/** Last resort: read the live config (GET /api/config returns the TOML) and pull the section value. */
+async function configEndpoint(kind: 'tts' | 'stt', id: string | undefined, keys: string[]): Promise<string | null> {
+  if (!id) return null
+  try {
+    const conf = await api<{ toml?: string }>('/api/config')
+    if (typeof conf?.toml !== 'string') return null
+    return tomlVoiceEndpoint(conf.toml, voiceConfigSections(kind, id), keys)
+  } catch { return null }
 }
 
 function pickOf(provider: VoiceProviderInfo | undefined, fallbackName: string): VoicePick {
@@ -99,14 +99,19 @@ export function probeVoiceCapabilities(force = false): Promise<void> {
     const sttList = all?.stt?.length ? all.stt : await safe<VoiceProviderInfo[]>('stt.providers') ?? []
     const tts = choose(ttsList, ttsStatus)
     const stt = choose(sttList, sttStatus)
+    // Providers like `openai` may point at a local OpenAI-compatible sidecar (Kokoro at tts:8880);
+    // the list omits base_url for them, so fall back to the config file before claiming "external".
+    if (tts.ok && !tts.endpoint) tts.endpoint = await configEndpoint('tts', ttsStatus?.provider ?? tts.provider?.id, ['base_url', 'endpoint'])
+    if (stt.ok && !stt.endpoint) stt.endpoint = await configEndpoint('stt', sttStatus?.provider ?? stt.provider?.id, ['endpoint', 'base_url'])
     serverTtsConfigured.value = tts.ok
     serverSttConfigured.value = stt.ok
-    serverTtsProvider.value = tts.name
-    serverSttProvider.value = stt.name
     ttsEndpoint.value = tts.ok ? tts.endpoint : null
     sttEndpoint.value = stt.ok ? stt.endpoint : null
-    ttsLocal.value = tts.ok && isLocalProvider(tts.provider, tts.endpoint)
-    sttLocal.value = stt.ok && isLocalProvider(stt.provider, stt.endpoint)
+    ttsLocal.value = tts.ok && isLocalVoiceEndpoint(tts.provider, tts.endpoint)
+    sttLocal.value = stt.ok && isLocalVoiceEndpoint(stt.provider, stt.endpoint)
+    // "openai" here is a protocol, not the cloud: a local one is an OpenAI-compatible server.
+    serverTtsProvider.value = voiceDisplayName(tts.provider?.id ?? '', tts.name, ttsLocal.value)
+    serverSttProvider.value = stt.name
     probed.value = true
   })().finally(() => { probing = null })
   return probing
