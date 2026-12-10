@@ -3,6 +3,12 @@ const route = useRoute()
 const motion = useLocalStorage<'full' | 'reduced'>('moltis-motion', 'full')
 
 const sections = [
+  { group: 'Assistant', items: [
+    { to: '/channels', label: 'Channels', icon: 'lucide:messages-square' },
+    { to: '/tools', label: 'Tools & MCP', icon: 'lucide:plug-zap' },
+    { to: '/models', label: 'Models & providers', icon: 'lucide:cpu' },
+    { to: '/advanced', label: 'Advanced', icon: 'lucide:wrench' },
+  ] },
   { group: 'General', items: [
     { to: '/settings/profile', label: 'Profile', icon: 'lucide:user-round' },
     { to: '/settings/appearance', label: 'Appearance', icon: 'lucide:palette' },

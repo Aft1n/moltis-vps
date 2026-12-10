@@ -5,17 +5,13 @@ import { SHORTCUTS, navShortcut, shortcutLabel } from '~/composables/useShortcut
 const route = useRoute()
 const conn = useConnection()
 const collapsed = useLocalStorage('moltis-sidebar-collapsed', false)
-const manageOpen = useLocalStorage('moltis-sidebar-manage', false)
 const onChat = computed(() => route.path === '/' || route.path.startsWith('/c/'))
-const main = NAV.filter((n) => n.group === 'main')
-const manage = NAV.filter((n) => n.group !== 'main')
-const manageActive = computed(() => manage.some((n) => isActive(n.to)))
+const main = NAV
 
 function isActive(to: string) {
   if (to === '/') return onChat.value
   return route.path === to || route.path.startsWith(`${to}/`)
 }
-watch(manageActive, (a) => { if (a) manageOpen.value = true }, { immediate: true })
 
 // Resizable split between the nav links and the chat list: drag the grip, double-click to reset.
 const aside = useTemplateRef<HTMLElement>('aside')
@@ -36,13 +32,10 @@ function startDrag(e: PointerEvent) {
   dragging.value = true
   const startY = e.clientY
   const startH = navWrap.value.offsetHeight
-  const target = e.currentTarget as HTMLElement
-  target.setPointerCapture?.(e.pointerId)
   const move = (ev: PointerEvent) => setSplit(startH + (ev.clientY - startY))
   const up = () => {
     dragging.value = false
     window.removeEventListener('pointermove', move)
-    window.removeEventListener('pointerup', up)
   }
   window.addEventListener('pointermove', move)
   window.addEventListener('pointerup', up, { once: true })
@@ -51,9 +44,9 @@ function nudgeSplit(dy: number) {
   const h = navWrap.value?.offsetHeight ?? 300
   setSplit(h + dy)
 }
+
 // ⌘B toggles the sidebar from anywhere (layout broadcasts).
 onMounted(() => window.addEventListener('moltis:toggle-sidebar', () => { collapsed.value = !collapsed.value }))
-onScopeDispose(() => window.removeEventListener('moltis:toggle-sidebar', () => { collapsed.value = !collapsed.value }))
 </script>
 
 <template>
@@ -81,7 +74,7 @@ onScopeDispose(() => window.removeEventListener('moltis:toggle-sidebar', () => {
     </div>
     <UiIconButton v-if="collapsed" icon="lucide:panel-left-open" label="Expand sidebar" size="sm" class="mx-auto mb-1" @click="collapsed = false" />
 
-    <div :class="['shrink-0 pb-2', collapsed ? 'px-3' : 'px-3']">
+    <div class="shrink-0 px-3 pb-2">
       <UiTooltip v-if="collapsed" :text="`New chat · ${shortcutLabel(SHORTCUTS.newChat)}`" side="right">
         <UiIconButton icon="lucide:square-pen" label="New chat" variant="solid" to="/" class="mx-auto" />
       </UiTooltip>
@@ -91,25 +84,16 @@ onScopeDispose(() => window.removeEventListener('moltis:toggle-sidebar', () => {
     </div>
 
     <div ref="navWrap" :style="navStyle" :class="['flex shrink-0 flex-col overflow-hidden', split && 'scroll-y']">
-    <nav class="flex flex-col gap-0.5 px-3 pt-1">
-      <ShellNavLink v-for="n in main" :key="n.to" :item="n" :active="isActive(n.to)" :collapsed="collapsed" :kbd="navShortcut(n.to) ? shortcutLabel(navShortcut(n.to)!) : null" />
-      <button
-        v-if="!collapsed"
-        type="button"
-        :aria-expanded="manageOpen"
-        class="press mt-2 flex h-9 items-center gap-2 rounded-xl px-3 text-[12px] font-semibold tracking-[0.06em] text-faint uppercase hover:text-muted"
-        @click="manageOpen = !manageOpen"
-      >
-        Manage
-        <Icon name="lucide:chevron-down" :class="['size-3.5 transition-transform duration-300', manageOpen && 'rotate-180']" aria-hidden="true" />
-      </button>
-      <div v-else class="mx-auto my-2 h-px w-8 bg-line" />
-      <div :class="['grid transition-[grid-template-rows] duration-400 ease-[var(--ease-out)]', manageOpen || collapsed ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]']">
-        <div class="flex min-h-0 flex-col gap-0.5 overflow-hidden">
-          <ShellNavLink v-for="n in manage" :key="n.to" :item="n" :active="isActive(n.to)" :collapsed="collapsed" :kbd="navShortcut(n.to) ? shortcutLabel(navShortcut(n.to)!) : null" />
-        </div>
-      </div>
-    </nav>
+      <nav class="flex flex-col gap-0.5 px-3 pt-1">
+        <ShellNavLink
+          v-for="n in main"
+          :key="n.to"
+          :item="n"
+          :active="isActive(n.to)"
+          :collapsed="collapsed"
+          :kbd="navShortcut(n.to) ? shortcutLabel(navShortcut(n.to)!) : null"
+        />
+      </nav>
     </div>
 
     <!-- Drag to resize the nav/chat split; double-click resets, arrow keys nudge. -->
@@ -129,7 +113,7 @@ onScopeDispose(() => window.removeEventListener('moltis:toggle-sidebar', () => {
       @keydown.down.prevent="nudgeSplit(24)"
     >
       <span :class="['h-px w-full rounded-pill bg-line transition-colors group-hover:bg-accent/70', dragging && 'bg-accent']" />
-    <span :class="['absolute -bottom-1.5 h-1 w-24 rounded-pill bg-accent/40 opacity-0 transition-opacity', dragging && 'opacity-100']" />
+      <span :class="['absolute -bottom-1.5 h-1 w-24 rounded-pill bg-accent/40 opacity-0 transition-opacity', dragging && 'opacity-100']" />
     </div>
 
     <div v-if="onChat && !collapsed" class="flex min-h-0 flex-1 flex-col pt-1">
@@ -137,8 +121,11 @@ onScopeDispose(() => window.removeEventListener('moltis:toggle-sidebar', () => {
     </div>
     <div v-else class="flex-1" />
 
-    <div :class="['shrink-0 border-t border-line pb-safe', collapsed ? 'flex justify-center p-2' : 'p-2']">
-      <ShellUserMenu :compact="collapsed" />
+    <div :class="['flex shrink-0 items-center gap-1 border-t border-line pb-safe', collapsed ? 'justify-center p-2' : 'p-2']">
+      <ShellUserMenu :compact="collapsed" class="min-w-0 flex-1" />
+      <UiTooltip :text="`Settings · ${shortcutLabel(SHORTCUTS.settings)}`" side="top">
+        <UiIconButton icon="lucide:settings-2" label="Settings" variant="ghost" size="sm" to="/settings" />
+      </UiTooltip>
     </div>
   </aside>
 </template>

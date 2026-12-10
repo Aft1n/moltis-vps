@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { NAV } from '~/nav'
+import { NAV, SETTINGS_HUB } from '~/nav'
 
 const route = useRoute()
 const more = ref(false)
 const TAB_PATHS = ['/', '/agents', '/skills', '/routines']
 const tabs = TAB_PATHS.map((p) => NAV.find((n) => n.to === p)!).filter(Boolean)
 const rest = NAV.filter((n) => !TAB_PATHS.includes(n.to))
+// Settings owns the operational pages now; keep them reachable from More on mobile.
+const hub = SETTINGS_HUB
 function isActive(to: string) {
   if (to === '/') return route.path === '/' || route.path.startsWith('/c/')
   return route.path === to || route.path.startsWith(`${to}/`)
@@ -46,7 +48,7 @@ watch(() => route.fullPath, () => (more.value = false))
     <UiSheet v-model:open="more" side="bottom" title="Everything else">
       <div class="grid grid-cols-3 gap-2 pb-2">
         <NuxtLink
-          v-for="(n, i) in rest"
+          v-for="(n, i) in [...rest, ...hub]"
           :key="n.to"
           :to="n.to"
           :aria-current="isActive(n.to) ? 'page' : undefined"
