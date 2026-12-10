@@ -1,7 +1,17 @@
 <script setup lang="ts">
 import { SAMPLES, SAMPLE_HTML } from '~/utils/genui-samples'
+import type { GenBlock } from '~/utils/genui'
 const variant = useLocalStorage<'native' | 'a2ui'>('moltis-genui-preview', 'native')
 const blocks = computed(() => SAMPLES)
+
+// Harness: bot-wall handoff card, the Canvas dock it opens, and XSS-safety checks.
+const browserSample: GenBlock[] = [{ type: 'browser', url: 'https://example.com/checkout', title: 'Example checkout', reason: 'Cloudflare asks for a human check', site: 'example.com' }]
+const unsafeSample: GenBlock[] = [{ type: 'browser', url: 'javascript:alert(1)', title: 'Unsafe address', reason: 'must stay inert' }]
+const canvasOpen = ref(false)
+const actions = ref<string[]>([])
+function onAction(text: string) {
+  actions.value = [...actions.value, text]
+}
 const htmlBlock = computed(() => [{ type: 'html' as const, html: SAMPLE_HTML }])
 const toast = useToast()
 function apply(v: 'native' | 'a2ui') {
@@ -27,6 +37,27 @@ function apply(v: 'native' | 'a2ui') {
         <p class="mb-2 text-[12.5px] text-faint">Sandboxed HTML artifact (only renders when the HTML renderer is enabled):</p>
         <ChatGenUi :blocks="htmlBlock" variant="native" />
       </div>
+
+      <div data-testid="browser-handoff" class="flex flex-col gap-3 rounded-3xl border border-line bg-surface/50 p-4">
+        <div class="flex items-center justify-between gap-2">
+          <p class="text-[12.5px] text-faint">Bot-wall handoff (Solve opens the Canvas Browser pane; Done emits the page digest once):</p>
+          <span class="rounded-pill bg-surface-2 px-2 py-0.5 font-mono text-[11px] text-muted">actions <span data-testid="action-count">{{ actions.length }}</span></span>
+        </div>
+        <ChatGenUi :blocks="browserSample" variant="native" @action="onAction" />
+        <ChatGenUi :blocks="unsafeSample" variant="native" @action="onAction" />
+        <ul v-if="actions.length" class="flex flex-col gap-1">
+          <li v-for="(a, i) in actions" :key="i" class="whitespace-pre-wrap text-[11.5px] text-faint">{{ a.slice(0, 2000) }}</li>
+        </ul>
+      </div>
+
+      <SideDock
+        v-model:open="canvasOpen"
+        :messages="[]"
+        session-key="main"
+        :status="{ replying: false, thinking: false }"
+        @action="onAction"
+        @image="() => {}"
+      />
     </div>
   </UiPage>
 </template>

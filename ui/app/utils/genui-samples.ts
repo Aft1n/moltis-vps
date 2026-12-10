@@ -44,6 +44,7 @@ export const SAMPLES: GenBlock[] = [
   { type: 'summary', headline: 'Ship it: typecheck and generate passed', points: ['All 14 block types render on mobile', 'Charts stay SVG-only, no chart lib', 'Release asset updated after CI'], tone: 'success' },
   { type: 'gantt', title: 'Migration', tasks: [{ label: 'Schema', start: '2026-10-05', end: '2026-10-09' }, { label: 'Backfill', start: '2026-10-08', end: '2026-10-16' }, { label: 'Cutover', start: '2026-10-17', end: '2026-10-20' }] },
   { type: 'matrix', title: 'Risk vs impact', xAxis: 'impact →', yAxis: 'risk →', items: [{ label: 'Auth rewrite', x: 0.9, y: 0.8 }, { label: 'Copy pass', x: 0.3, y: 0.2 }, { label: 'Cache', x: 0.7, y: 0.45 }, { label: 'Docs', x: 0.35, y: 0.6 }] },
+  { type: 'browser', url: 'https://example.com/checkout', title: 'Example checkout', reason: 'Cloudflare asks for a human check', site: 'example.com' },
 ]
 
 export const SAMPLE_HTML = `<body style="font-family:ui-sans-serif;background:#0f0e0d;color:#f6efe7;display:grid;place-items:center;height:100%;margin:0"><div style="text-align:center"><div style="font-size:44px">🛰️</div><h2 style="margin:8px 0">Sandboxed artifact</h2><p style="opacity:.7">Rendered in an isolated iframe. Opt-in only.</p></div></body>`

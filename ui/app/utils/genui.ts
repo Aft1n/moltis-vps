@@ -17,7 +17,7 @@ export interface GenBlock {
   type: 'stat' | 'chart' | 'table' | 'checklist' | 'timeline' | 'cards' | 'progress' | 'kv' | 'callout' | 'gallery' | 'links' | 'html'
     | 'actions' | 'choices' | 'gauge' | 'donut' | 'heatmap' | 'kanban' | 'quote' | 'audio' | 'diff' | 'map' | 'embed'
     | 'flow' | 'funnel' | 'treemap' | 'radar' | 'scatter' | 'waterfall' | 'bullet' | 'tree' | 'stepper' | 'comparison'
-    | 'summary' | 'gantt' | 'matrix' | 'sessions'
+    | 'summary' | 'gantt' | 'matrix' | 'sessions' | 'browser' | 'handoff'
   title?: string
   // stat
   value?: string | number
@@ -87,6 +87,10 @@ export interface GenBlock {
   query?: string
   limit?: number
   keys?: string[]
+  // browser handoff: the agent's headless page hit a bot wall (alias: handoff)
+  url?: string
+  reason?: string
+  site?: string
   // html artifact (only rendered when the user explicitly enabled it in Settings)
   html?: string
 }
@@ -170,7 +174,7 @@ export function parseGenUi(raw: string): GenBlock[] {
   }
 }
 
-const KNOWN: Record<string, true> = { flow: true, funnel: true, treemap: true, radar: true, scatter: true, waterfall: true, bullet: true, tree: true, stepper: true, comparison: true, summary: true, gantt: true, matrix: true, sessions: true, stat: true, chart: true, table: true, checklist: true, timeline: true, cards: true, progress: true, kv: true, callout: true, gallery: true, links: true, html: true, actions: true, choices: true, gauge: true, donut: true, heatmap: true, kanban: true, quote: true, audio: true, diff: true, map: true, embed: true }
+const KNOWN: Record<string, true> = { flow: true, funnel: true, treemap: true, radar: true, scatter: true, waterfall: true, bullet: true, tree: true, stepper: true, comparison: true, summary: true, gantt: true, matrix: true, sessions: true, stat: true, chart: true, table: true, checklist: true, timeline: true, cards: true, progress: true, kv: true, callout: true, gallery: true, links: true, html: true, actions: true, choices: true, gauge: true, donut: true, heatmap: true, kanban: true, quote: true, audio: true, diff: true, map: true, embed: true, browser: true, handoff: true }
 /** Cheap numeric coercion: accepts 60.1, "60.1" and " 60.1 "; anything else is undefined. */
 function finite(v: unknown): number | undefined {
   if (typeof v === 'number') return Number.isFinite(v) ? v : undefined
@@ -275,6 +279,8 @@ function normalizeBlocks(blocks: AnyBlock[]): GenBlock[] {
     let type = String(b.type ?? '').toLowerCase()
     // `{type:'items', items:[{key|id}]}` is a session picker in the wild.
     if (type === 'items' && entries(b.items)?.some((it) => it.key !== undefined || it.id !== undefined)) type = 'sessions'
+    // `handoff` is the agent-friendly alias for the browser card.
+    if (type === 'handoff') type = 'browser'
     if (!KNOWN[type]) continue
     out.push({ ...(normalizeBlock(b, type as GenBlock['type']) as unknown as GenBlock), type: type as GenBlock['type'] })
   }

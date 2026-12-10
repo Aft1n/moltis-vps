@@ -2,6 +2,7 @@ import type { MaybeRefOrGetter } from 'vue'
 import { moltis } from '~/core/rpc'
 import { errMsg } from '~/api/shared'
 import { ACTIVE_REF_SCRIPT, keyScript, normalizeBrowserUrl, pickElement, pointClickScript, screenshotSrc } from '~/utils/browser'
+import { browserHost } from '~/composables/useBrowserHandoff'
 import type { BrowserAction, BrowserKey, BrowserRefElement, BrowserResponse } from '~/utils/browser'
 
 export interface BrowserControlOptions {
@@ -13,8 +14,8 @@ export interface BrowserControlOptions {
 
 /**
  * Drive the gateway browser session behind the `browser.request` RPC.
- * All actions need an existing `session_id` (the schema creates a new browser
- * otherwise, which would not be the agent's page).
+ * Actions need an existing `session_id`; `openUrl` creates a UI-owned session
+ * when there is none (the handoff flow, never the agent's page).
  */
 export function useBrowserControl(options: BrowserControlOptions = {}) {
   const sessionId = ref(toValue(options.sessionId) || '')
@@ -47,14 +48,7 @@ export function useBrowserControl(options: BrowserControlOptions = {}) {
     },
   )
 
-  async function call(action: BrowserAction, timeoutMs = 60000): Promise<BrowserResponse> {
-    if (!sessionId.value) throw new Error('No browser session')
-    const res = await moltis.rpc<BrowserResponse>(
-      'browser.request',
-      { session_id: sessionId.value, ...action },
-      timeoutMs,
-    )
-    if (!res.success) throw new Error(res.error || 'Browser action failed')
+  function apply(res: BrowserResponse) {
     if (res.screenshot) {
       screenshot.value = screenshotSrc(res.screenshot)
       if (res.screenshot_scale && res.screenshot_scale > 0) dpr.value = res.screenshot_scale
@@ -70,6 +64,17 @@ export function useBrowserControl(options: BrowserControlOptions = {}) {
       if (typeof info.url === 'string') pageUrl.value = info.url
       if (typeof info.title === 'string') pageTitle.value = info.title
     }
+  }
+
+  async function call(action: BrowserAction, timeoutMs = 60000): Promise<BrowserResponse> {
+    if (!sessionId.value) throw new Error('No browser session')
+    const res = await moltis.rpc<BrowserResponse>(
+      'browser.request',
+      { session_id: sessionId.value, ...action },
+      timeoutMs,
+    )
+    if (!res.success) throw new Error(res.error || 'Browser action failed')
+    apply(res)
     return res
   }
 
@@ -100,6 +105,55 @@ export function useBrowserControl(options: BrowserControlOptions = {}) {
     } finally {
       busy.value = false
     }
+  }
+
+  /** Open a UI-owned browser session at `raw` (the handoff flow); reuses the current one. */
+  async function openUrl(raw: string) {
+    const url = normalizeBrowserUrl(raw)
+    if (!url) {
+      error.value = 'That does not look like a web address.'
+      return
+    }
+    if (sessionId.value) {
+      focusedRef.value = null
+      await act({ action: 'navigate', url })
+      return
+    }
+    if (busy.value) return
+    busy.value = true
+    error.value = null
+    try {
+      const res = await moltis.rpc<BrowserResponse>('browser.request', { action: 'navigate', url }, 60000)
+      if (!res.success) throw new Error(res.error || 'Could not open that page')
+      if (res.session_id) sessionId.value = res.session_id
+      apply(res)
+      await load()
+    } catch (e) {
+      error.value = errMsg(e)
+    } finally {
+      busy.value = false
+    }
+  }
+
+  /** Title + final URL + up to 1500 chars of visible text, for the user's chat message. */
+  async function pageDigest(): Promise<string> {
+    if (!sessionId.value) throw new Error('No browser session')
+    let snap: BrowserResponse['snapshot'] = null
+    try {
+      const res = await call({ action: 'snapshot' })
+      snap = res.snapshot ?? null
+    } catch {
+      // The address and title we already polled are still worth sending.
+    }
+    const url = snap?.url || pageUrl.value || '(unknown)'
+    const title = snap?.title || pageTitle.value || browserHost(url)
+    const text = (snap?.content || '').replace(/\s+/g, ' ').trim().slice(0, 1500)
+    return [
+      'Bot check solved by user in UI browser',
+      `Title: ${title}`,
+      `URL: ${url}`,
+      text ? `Page text:\n${text}` : 'Page text: (could not read the page body)',
+    ].join('\n')
   }
 
   function navigate(raw: string) {
@@ -207,6 +261,8 @@ export function useBrowserControl(options: BrowserControlOptions = {}) {
     navigate,
     back,
     reload,
+    openUrl,
+    pageDigest,
     clickPoint,
     typeText,
     pressKey,

@@ -52,6 +52,16 @@ When the user's new task likely belongs to an existing conversation and you are 
 ```
 Fields: `title?`, `description?`, `query?` (case-insensitive match on title and last-message snippet, newest first), `limit?` (default 4, max 8), `keys?` (exact session keys, only when the user gave them). The app renders Open buttons that navigate to the chat — never fabricate keys.
 
+## Bot walls
+
+When a browser result mentions **CAPTCHA**, "verify you are human", **Cloudflare**, "access denied" or a **403 bot check**, STOP: never silently retry a bot wall multiple times. One retry is the maximum; then hand the page to the human:
+
+```ui
+{ "blocks": [ { "type": "browser", "url": "https://example.com/checkout", "title": "Example checkout", "reason": "Cloudflare asks for a human check", "site": "example.com" } ] }
+```
+
+Fields: `url` (required, absolute http/https — the page the human should open), `title?`, `reason?` (one short line), `site?` (host label when the URL is long). The card's **Solve in browser** button opens the page in the Canvas browser pane, where a real UI browser runs; the user solves the check and **Done — send page to chat** posts a digest (title, final URL, visible text) as a user message. In prose, ask in one line: "Solve the check in the panel, then send the page here." After that digest arrives, continue from its data and do **not** re-fetch that URL.
+
 ## Recipes
 
 ### Research & local recommendations (e.g. car rentals in Cyprus)

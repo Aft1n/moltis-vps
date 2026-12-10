@@ -3,6 +3,7 @@
 // Data-only: JSON in, curated components out. Raw HTML artifacts are opt-in (Settings → Appearance).
 import type { GenBlock, GenTreeNode } from '~/utils/genui'
 import { useSessions } from '~/api/sessions'
+import { normalizeBrowserUrl } from '~/utils/browser'
 
 const { sessions } = useSessions()
 const router = useRouter()
@@ -72,6 +73,46 @@ function sessionTime(ts: number): string {
 
 const props = withDefaults(defineProps<{ blocks: GenBlock[]; variant?: 'native' | 'a2ui' }>(), { variant: 'native' })
 const emit = defineEmits<{ image: [url: string]; action: [text: string] }>()
+
+// Bot-wall handoff: only absolute http(s) URLs are rendered; the page itself runs
+// in the Canvas browser pane, never in this document.
+const browserHandoff = useBrowserHandoff()
+const { copy } = useClipboard({ copiedDuring: 1600, legacy: true })
+const toast = useToast()
+function browserHref(raw?: string): URL | null {
+  const normalized = normalizeBrowserUrl(raw ?? '')
+  if (!normalized) return null
+  try {
+    const url = new URL(normalized)
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url : null
+  } catch {
+    return null
+  }
+}
+function browserHostOf(b: GenBlock): string {
+  const url = browserHref(b.url)
+  return url ? url.hostname.replace(/^www\./, '') : (b.site || 'this page')
+}
+function browserDigest(b: GenBlock): string | undefined {
+  const url = browserHref(b.url)
+  return url ? browserHandoff.digestFor(url.toString()) : undefined
+}
+function solveInBrowser(b: GenBlock) {
+  const url = browserHref(b.url)
+  if (!url) return
+  browserHandoff.open({ url: url.toString(), title: b.title, reason: b.reason, site: b.site })
+}
+async function copyBrowserLink(b: GenBlock) {
+  const url = browserHref(b.url)
+  if (!url) return
+  try {
+    await copy(url.toString())
+    toast.success('Link copied', 'The page address is on your clipboard.')
+  } catch {
+    toast.error("Couldn't copy the link")
+  }
+}
+
 
 const toneClass: Record<string, string> = {
   accent: 'border-accent/40 bg-accent-soft text-accent',
@@ -941,6 +982,26 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
         </div>
       </div>
 
+
+      <!-- browser handoff: a bot wall needs the human, in a real UI browser -->
+      <div v-else-if="b.type === 'browser' || b.type === 'handoff'" class="overflow-hidden rounded-2xl border border-warning/40 bg-warning-soft/40">
+        <div class="flex items-start gap-3 p-3.5">
+          <span class="grid size-9 shrink-0 place-items-center rounded-xl bg-warning-soft text-warning">
+            <Icon name="lucide:shield-question" class="size-5" aria-hidden="true" />
+          </span>
+          <div class="min-w-0 flex-1">
+            <p class="m-0 text-[13.5px] font-semibold text-fg">{{ b.title || 'This page needs a human check' }}</p>
+            <p class="mt-0.5 text-[12.5px] leading-relaxed text-muted">{{ b.reason || 'The agent hit a bot check and cannot continue on its own.' }}</p>
+            <p class="mt-1 truncate font-mono text-[11.5px] text-faint">{{ browserHostOf(b) }}</p>
+            <p v-if="browserDigest(b)" class="mt-1 text-[11.5px] text-success">You already sent this site's page to the chat — ask me and I'll reuse it.</p>
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 border-t border-warning/30 px-3.5 py-2.5">
+          <UiButton size="sm" variant="solid" icon="lucide:monitor" :disabled="!browserHref(b.url)" @click="solveInBrowser(b)">Solve in browser</UiButton>
+          <UiButton size="sm" icon="lucide:link" :disabled="!browserHref(b.url)" @click="copyBrowserLink(b)">Copy link</UiButton>
+          <span class="ml-auto text-[11px] text-faint">Opens the panel — the page runs there, not in my browser.</span>
+        </div>
+      </div>
       <!-- raw HTML artifact: only when the user opted in (Settings → Appearance) -->
       <iframe v-else-if="b.type === 'html' && b.html && htmlOn" :srcdoc="b.html" sandbox="allow-scripts" class="h-72 w-full rounded-2xl border border-line bg-white" />
     </template>

@@ -4,6 +4,7 @@ const props = defineProps<{
   url: string
   active: boolean
   busy: boolean
+  sending?: boolean
 }>()
 const emit = defineEmits<{
   navigate: [url: string]
@@ -12,6 +13,7 @@ const emit = defineEmits<{
   type: [text: string]
   key: [key: 'Enter' | 'Tab' | 'Escape' | 'Backspace']
   continue: []
+  done: []
 }>()
 
 const draft = ref(props.url)
@@ -33,21 +35,9 @@ function send() {
   emit('type', text)
 }
 
-const { copy } = useClipboard({ copiedDuring: 1600, legacy: true })
-const toast = useToast()
-const CONTINUE_MESSAGE = 'I solved it in the browser, continue.'
-async function copyContinue() {
-  try {
-    await copy(CONTINUE_MESSAGE)
-    toast.success('Copied', 'Paste the message into the chat.')
-  } catch {
-    toast.error('Could not copy')
-  }
-}
-
 const keys = ['Enter', 'Tab', 'Escape', 'Backspace'] as const
 const keyLabels: Record<(typeof keys)[number], string> = { Enter: 'Enter', Tab: 'Tab', Escape: 'Esc', Backspace: '⌫' }
-const disabled = computed(() => !props.active || props.busy)
+const disabled = computed(() => !props.active || props.busy || props.sending)
 </script>
 
 <template>
@@ -116,14 +106,15 @@ const disabled = computed(() => !props.active || props.busy)
       </UiButton>
     </div>
 
-    <button
-      type="button"
-      class="press inline-flex w-fit items-center gap-1.5 rounded-pill bg-success-soft px-3 py-1 text-[12px] font-medium text-success hover:brightness-110"
-      title="Copy 'I solved it in the browser, continue.'"
-      @click="copyContinue"
+    <UiButton
+      size="sm"
+      variant="solid"
+      icon="lucide:send"
+      :loading="props.sending"
+      :disabled="disabled"
+      @click="emit('done')"
     >
-      <Icon name="lucide:check" class="size-3.5" aria-hidden="true" />
-      Done — agent, continue
-    </button>
+      Done — send page to chat
+    </UiButton>
   </div>
 </template>

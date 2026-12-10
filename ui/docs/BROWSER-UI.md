@@ -19,6 +19,20 @@ There is no coordinate click and no key action. The UI maps a click to the
 snapshot element under the point and issues `click{ref_}`; keys go through
 `evaluate` (see `app/utils/browser.ts`).
 
+## GenUI block: `browser` (alias `handoff`)
+
+```ui
+{ "blocks": [ { "type": "browser", "url": "https://example.com/checkout", "title": "Example checkout", "reason": "Cloudflare asks for a human check", "site": "example.com" } ] }
+```
+
+Fields: `url` (required, absolute http/https), `title?`, `reason?`, `site?`. Only
+http(s) URLs are actionable (others render disabled; nothing is put in an `href`
+or `v-html`). **Solve in browser** dispatches `canvas:browser-open`; the Canvas
+dock/pane opens `BrowserControl` on a UI-owned `browser.request` session at that
+URL. **Done — send page to chat** calls `snapshot` once and emits a user message
+(`Bot check solved by user in UI browser` + title, final URL, ≤1500 chars of body
+text), which the chat sends as a normal user turn. Polling continues at 1.5 s.
+
 ## Components
 
 - `<BrowserControl :session-id="id" :session-key="chatKey" :prompt="needsHuman" @continue="..." />`
@@ -26,26 +40,25 @@ snapshot element under the point and issues `click{ref_}`; keys go through
 - `<BrowserView :src :scale :busy @pick>` screenshot scaled to fit, crosshair, click ripple.
 - `<BrowserToolbar>` Go/Back/Reload, type-into-page, Enter/Tab/Esc/⌫, continue, Done chip.
 - `<BrowserPrompt>` captcha handoff with copy + continue.
+- `useBrowserHandoff` (`app/composables/useBrowserHandoff.ts`) shares the request,
+  the UI browser `session_id`, and per-host digests between the block and Canvas.
 
-`session_id` must come from the agent: the browser tool tracks its session id
-internally (`crates/tools/src/browser.rs:29-42`) and the gateway exposes no
-session listing. Mount with the id the agent reported; otherwise the component
-shows the inactive state.
+Session ids: the agent's browser tool keeps its own id internally
+(`crates/tools/src/browser.rs:29-42`) and the gateway exposes no listing, so the
+agent path requires the id it reported. The handoff path instead creates a
+UI-owned session (`navigate` without `session_id`) and `useBrowserHandoff`
+remembers it while the tab lives; mount without a session to use that path.
 
-Mount snippet (do not wire here; `app/pages/c/[key].vue` is owned by arena-ux):
+Mount snippet for the Canvas browser pane (owned by arena-ux):
 
 ```vue
 <BrowserControl
-  v-if="browserSessionId"
-  :session-id="browserSessionId"
-  :session-key="key"
-  prompt
-  @continue="(e) => sendMessage(e.message)"
+  :session-id="handoff.state.sessionId"
+  :session-key="sessionKey"
+  :url="handoff.state.request?.url"
+  @session="(id) => (handoff.state.sessionId = id)"
+  @done="(digest) => emit('action', digest)"
 />
-```
-
-```ts
-import type { BrowserContinueEvent } from '~/utils/browser'
 ```
 
 ## Limits

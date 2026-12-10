@@ -1,31 +1,65 @@
 <script setup lang="ts">
-// Interactive browser for a live agent browser session. Mount it with the
-// browser `session_id` the agent reported, and wire `continue` to the chat send.
+// Interactive browser for a live browser.request session. Mount it with the
+// browser `session_id` the agent reported, or with `url` to open a UI-owned one
+// (bot-wall handoff). `done` carries the page digest the chat can send.
 import type { BrowserContinueEvent } from '~/utils/browser'
 import { CONTINUE_MESSAGE } from '~/utils/browser'
+import { errMsg } from '~/api/shared'
 
 const props = withDefaults(defineProps<{
-  /** `session_id` from the agent's browser.request response. */
+  /** `session_id` from a browser.request response. */
   sessionId?: string
   /** Chat/session key, passed back on `continue`. */
   sessionKey?: string
+  /** Open (or navigate to) this page; creates a UI-owned session when none exists. */
+  url?: string
   /** Show the captcha handoff prompt above the view. */
   prompt?: boolean
   pollMs?: number
 }>(), { pollMs: 1500 })
-const emit = defineEmits<{ continue: [event: BrowserContinueEvent] }>()
+const emit = defineEmits<{
+  continue: [event: BrowserContinueEvent]
+  session: [sessionId: string]
+  done: [digest: string]
+}>()
 
 const browser = useBrowserControl({
   sessionId: () => props.sessionId,
   pollMs: props.pollMs,
 })
 const { screenshot, dpr, pageUrl, pageTitle, pending, busy, error, active, focusedRef } = browser
+const handoff = useBrowserHandoff()
+const toast = useToast()
+const sending = ref(false)
 
 onMounted(() => browser.start())
 onUnmounted(() => browser.stop())
 
+watch(() => browser.sessionId.value, (id) => {
+  if (id && id !== props.sessionId) emit('session', id)
+})
+
+watch(() => props.url, (url) => {
+  if (url) void browser.openUrl(url)
+}, { immediate: true })
+
 function send(message = CONTINUE_MESSAGE) {
-  emit('continue', { message, sessionKey: props.sessionKey, sessionId: props.sessionId || undefined })
+  emit('continue', { message, sessionKey: props.sessionKey, sessionId: props.sessionId || browser.sessionId.value || undefined })
+}
+
+async function sendDigest() {
+  if (sending.value) return
+  sending.value = true
+  try {
+    const digest = await browser.pageDigest()
+    handoff.noteDigest(pageUrl.value || props.url || '', digest)
+    emit('done', digest)
+    toast.success('Page sent to chat')
+  } catch (e) {
+    toast.error("Couldn't read the page", errMsg(e))
+  } finally {
+    sending.value = false
+  }
 }
 </script>
 
@@ -73,12 +107,14 @@ function send(message = CONTINUE_MESSAGE) {
         :url="pageUrl"
         :active="active"
         :busy="busy"
+        :sending="sending"
         @navigate="browser.navigate"
         @back="browser.back"
         @reload="browser.reload"
         @type="browser.typeText"
         @key="browser.pressKey"
         @continue="send()"
+        @done="sendDigest"
       />
 
       <p v-if="focusedRef" class="m-0 text-[11px] text-faint" aria-hidden="true">Typing goes into the field you last clicked.</p>
