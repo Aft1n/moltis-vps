@@ -5,6 +5,7 @@ import { playAudio } from '~/api/settings'
 import { api } from '~/core/api'
 import { moltis } from '~/core/rpc'
 import { dictationSupported, deviceSpeechSupported, plainSpeech, speakOnDevice } from '~/utils/speech'
+import type { RawVoiceProvider } from '~/utils/voice-chain'
 import { isLocalVoiceEndpoint, tomlVoiceEndpoint, voiceConfigSections, voiceDisplayName } from '~/utils/voiceEndpoint'
 
 interface VoiceProviderInfo {
@@ -22,15 +23,15 @@ interface VoiceStatus { enabled?: boolean; configured?: boolean; provider?: stri
 const AUTO_READ_KEY = 'moltis:auto-read'
 
 export const serverTtsConfigured = ref(false)
-const serverSttConfigured = ref(false)
-const serverTtsProvider = ref('')
-const serverSttProvider = ref('')
+export const serverSttConfigured = ref(false)
+export const serverTtsProvider = ref('')
+export const serverSttProvider = ref('')
 /** Base URL of the active provider when the server exposes one (e.g. the local Kokoro sidecar). */
 const ttsEndpoint = ref<string | null>(null)
 const sttEndpoint = ref<string | null>(null)
 /** True when the active engine is a local sidecar (docker host, localhost, .local) rather than a remote API. */
-const ttsLocal = ref(false)
-const sttLocal = ref(false)
+export const ttsLocal = ref(false)
+export const sttLocal = ref(false)
 const probed = ref(false)
 export const autoRead = ref(false)
 const pendingDictation = ref(false)
@@ -136,6 +137,18 @@ export async function speak(text: string, opts: { rate?: number } = {}): Promise
     return 'device'
   }
   throw new Error('Text to speech is not available')
+}
+
+/**
+ * Fresh `voice.providers.all` lists for the client-side fallback chains.
+ * Empty on an offline/not-connected transport; callers then fall to their configured/device path.
+ */
+export async function fetchVoiceProviders(): Promise<{ tts: RawVoiceProvider[]; stt: RawVoiceProvider[] }> {
+  if (typeof window === 'undefined' || moltis.state.status !== 'connected') return { tts: [], stt: [] }
+  const all = await safe<{ tts?: RawVoiceProvider[]; stt?: RawVoiceProvider[] }>('voice.providers.all')
+  const tts = all?.tts?.length ? all.tts : (await safe<RawVoiceProvider[]>('tts.providers') ?? [])
+  const stt = all?.stt?.length ? all.stt : (await safe<RawVoiceProvider[]>('stt.providers') ?? [])
+  return { tts, stt }
 }
 
 /** True when an STT upload failed because the server has no provider (not for real audio errors). */

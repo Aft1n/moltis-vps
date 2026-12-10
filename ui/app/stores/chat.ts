@@ -15,8 +15,10 @@ import { del as cacheDel, get as cacheGet, set as cacheSet, loadSync, saveSync }
 import { useMoltis } from '~/composables/useMoltis'
 import { moltis } from '~/core/rpc'
 import { api, mediaUrl } from '~/core/api'
-import { autoRead, probeVoiceCapabilities, serverTtsConfigured, speak } from '~/composables/useVoiceCapabilities'
-import { deviceSpeechSupported, speakOnDevice } from '~/utils/speech'
+import { autoRead, fetchVoiceProviders, probeVoiceCapabilities, serverSttConfigured, serverSttProvider, serverTtsConfigured, serverTtsProvider, sttLocal, ttsLocal, speak } from '~/composables/useVoiceCapabilities'
+import { deviceSpeechSupported, plainSpeech, speakOnDevice } from '~/utils/speech'
+import { VoiceFailover, isVoiceRetryable, sttAttempts, ttsAttempts } from '~/utils/voice-chain'
+import { playAudio } from '~/api/settings'
 import { useConnection } from '~/stores/connection'
 import { compressImage } from '~/utils/images'
 import { ChainFailover, modelParts, orderChain, readChain, retryThroughChain, type ChainEntry, type FallbackTarget, type ModelRef } from '~/utils/provider-chain'
@@ -614,12 +616,38 @@ export const useChatStore = defineStore('chat', () => {
     }
   }
 
-  /** Record → transcribe → send as a voice message. Returns the transcript. Throws "No speech detected" etc. */
+  /** Record → ordered STT chain → send as a voice message. Returns the transcript. */
   async function sendVoice(blob: Blob, opts: { provider?: string; language?: string } = {}): Promise<string> {
     const key = activeKey.value
-    const { text, filename } = await transcribe(key, blob, opts)
-    await send({ text, voice: { audioFilename: filename || undefined, sttProvider: opts.provider }, sessionKey: key })
-    return text
+    const voice = await fetchVoiceProviders()
+    let chain = sttAttempts(voice.stt)
+    if (!chain.some((p) => !p.device) && serverSttConfigured.value) {
+      chain = [{ id: '', label: serverSttProvider.value || 'Server STT', configured: true, local: sttLocal.value, enabled: true, preferred: true }, ...chain]
+    }
+    if (opts.provider) {
+      const explicit = { id: opts.provider, label: opts.provider, configured: true, local: false, enabled: true, preferred: true }
+      chain = [explicit, ...chain.filter((p) => p.id !== opts.provider)]
+    }
+    if (!chain.some((p) => !p.device)) throw new Error('transcription failed: no server STT provider configured')
+
+    const failover = new VoiceFailover(chain)
+    let provider = failover.start()
+    let lastError: unknown
+    while (provider) {
+      if (provider.device) break
+      try {
+        const { text, filename } = await transcribe(key, blob, { ...(provider.id ? { provider: provider.id } : {}), language: opts.language })
+        await send({ text, voice: { audioFilename: filename || undefined, sttProvider: provider.id || opts.provider }, sessionKey: key })
+        return text
+      } catch (e) {
+        lastError = e
+        const nextStep = failover.nextProvider(e)
+        if (!nextStep) break
+        notice(key, `STT fallback: ${nextStep.label}`)
+        provider = nextStep
+      }
+    }
+    throw new Error(`transcription failed: ${errMsg(lastError, 'all STT providers failed')}`)
   }
 
   /**
@@ -752,28 +780,35 @@ export const useChatStore = defineStore('chat', () => {
   async function voiceIt(msg: ChatMessage) {
     if (!msg.text.trim()) throw new Error('Nothing to read aloud')
     await probeVoiceCapabilities()
-    // No server provider: any message text can be spoken on the device right away.
-    if (!serverTtsConfigured.value) {
-      if (deviceSpeechSupported()) return speakOnDevice(msg.text)
-      throw new Error('Text to speech is not available')
-    }
     const key = activeKey.value
-    const params: Record<string, unknown> = { key }
-    if (msg.runId) params.runId = msg.runId
-    if (msg.historyIndex !== undefined) params.messageIndex = msg.historyIndex
-    if (!msg.runId && msg.historyIndex === undefined) throw new Error('This message cannot be voiced yet')
-    try {
-      const res = await rpc<{ audio?: string; ttsProvider?: string }>('sessions.voice.generate', params, 120_000)
-      if (!res?.audio) throw new Error('Voice generation failed')
-      msg.audio = mediaUrl(key, baseName(res.audio))
-    } catch (err) {
-      // Server voice failed: fall back to the device's own speech engine.
-      if (msg.text && deviceSpeechSupported()) {
-        await speakOnDevice(msg.text)
-        return
-      }
-      throw err
+    const voice = await fetchVoiceProviders()
+    let chain = ttsAttempts(voice.tts)
+    if (!chain.some((p) => !p.device) && serverTtsConfigured.value) {
+      chain = [{ id: '', label: serverTtsProvider.value || 'Server voice', configured: true, local: ttsLocal.value, enabled: true, preferred: true }, ...chain]
     }
+    const failover = new VoiceFailover(chain)
+    let provider = failover.start()
+    let lastError: unknown
+    while (provider) {
+      if (provider.device) break
+      try {
+        const params: Record<string, unknown> = { text: plainSpeech(msg.text) }
+        if (provider.id) params.provider = provider.id
+        const res = await rpc<{ audio?: string; mimeType?: string; content_type?: string }>('tts.convert', params, 120_000)
+        if (!res?.audio) throw new Error('TTS returned no audio')
+        playAudio(res.audio, res.mimeType || res.content_type || 'audio/mpeg')
+        return
+      } catch (e) {
+        lastError = e
+        const nextStep = failover.nextProvider(e)
+        if (!nextStep) break
+        notice(key, `TTS fallback: ${nextStep.label}`)
+        provider = nextStep
+      }
+    }
+    if (lastError && !isVoiceRetryable(lastError)) throw lastError
+    if (deviceSpeechSupported()) return speakOnDevice(msg.text)
+    throw lastError ?? new Error('Text to speech is not available')
   }
 
   /** Thumbs up/down (same signal again clears it). Needs `feedbackEnabled` and `msg.runId`. */

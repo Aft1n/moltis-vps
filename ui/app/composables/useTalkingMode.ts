@@ -5,8 +5,9 @@ import { transcribe } from '~/api/chat'
 import { errMsg, whenConnected } from '~/api/shared'
 import { moltis } from '~/core/rpc'
 import { useChatStore } from '~/stores/chat'
-import { probeVoiceCapabilities, serverTtsConfigured, sttMode, sttUnavailable, ttsMode } from '~/composables/useVoiceCapabilities'
+import { fetchVoiceProviders, probeVoiceCapabilities, serverSttProvider, serverTtsConfigured, serverTtsProvider, sttLocal, sttMode, ttsLocal, ttsMode } from '~/composables/useVoiceCapabilities'
 import { dictationSupported, deviceSpeechSupported, microphonePermission, plainSpeech, speakOnDevice, startDictation } from '~/utils/speech'
+import { VoiceFailover, isVoiceRetryable, sttAttempts, ttsAttempts, type VoiceProvider } from '~/utils/voice-chain'
 import {
   fail, micFor, next, orbFor, phaseCopy, sendModeFor, thresholdForNoise, VAD_DEFAULT_THRESHOLD, VAD_INITIAL, VAD_PARAMS,
   visibleCaption, vadStep, withoutReasoning,
@@ -245,26 +246,50 @@ export function useTalkingMode(sessionKey: string) {
     if (msg.audio) {
       const state = await startPlayback(msg.audio, false)
       if (state === 'blocked') handleBlocked(msg)
-      else if (state === 'started') return
+      if (state === 'started') return
       if (seq !== speechSeq || !speakerEnabled.value) return
     }
 
-    if (serverTtsConfigured.value) {
-      let res: ConvertResult | null = null
-      // One retry: a transient provider hiccup should not silence the reply.
-      for (let attempt = 0; attempt < 2 && !res; attempt++) {
-        try { res = await moltis.rpc<ConvertResult>('tts.convert', { text: plainSpeech(msg.text) }, 120_000) } catch { /* retry once */ }
+    // Ordered client chain: pinned provider → configured fallbacks → On-device.
+    const voice = await fetchVoiceProviders()
+    let chain = ttsAttempts(voice.tts)
+    if (!chain.some((p) => !p.device) && serverTtsConfigured.value) {
+      chain = [{ id: '', label: serverTtsProvider.value || 'Server voice', configured: true, local: ttsLocal.value, enabled: true, preferred: true }, ...chain]
+    }
+    const failover = new VoiceFailover(chain)
+    let provider: VoiceProvider | null = failover.start()
+    let lastError: unknown
+    while (provider) {
+      if (seq !== speechSeq || !speakerEnabled.value) return
+      if (provider.device) break
+      try {
+        const params: Record<string, unknown> = { text: plainSpeech(msg.text) }
+        if (provider.id) params.provider = provider.id
+        const res = await moltis.rpc<ConvertResult>('tts.convert', params, 120_000)
         if (seq !== speechSeq || !speakerEnabled.value) return
-      }
-      if (res?.audio) {
+        if (!res?.audio) throw new Error('TTS returned no audio')
         const state = await playBase64(res.audio, res.mimeType || res.content_type || 'audio/mpeg')
-        if (state === 'blocked') handleBlocked(msg)
-        return
+        if (state === 'started') return
+        if (state === 'blocked') {
+          handleBlocked(msg)
+          return
+        }
+        throw new Error('audio playback failed')
+      } catch (e) {
+        lastError = e
+        const nextStep = failover.nextProvider(e)
+        if (!nextStep) break
+        note.value = `TTS fallback: ${nextStep.label}`
+        provider = nextStep
       }
     }
 
+    if (seq !== speechSeq || !speakerEnabled.value) return
+    if (lastError && !isVoiceRetryable(lastError)) {
+      speakError()
+      return
+    }
     if (deviceSpeechSupported()) {
-      if (seq !== speechSeq || !speakerEnabled.value) return
       phase.value = next(phase.value, 'reply')
       try {
         await speakOnDevice(msg.text)
@@ -353,26 +378,64 @@ export function useTalkingMode(sessionKey: string) {
   }
 
   async function handleBlob(blob: Blob) {
-    try {
-      const { text, filename } = await transcribe(sessionKey, blob)
-      await sendText(text, 'transcribed', filename || undefined)
-    } catch (e) {
-      if (sttUnavailable(e) && dictationSupported()) {
+    // Ordered client chain: primary server STT → configured fallbacks → browser dictation.
+    const voice = await fetchVoiceProviders()
+    let chain = sttAttempts(voice.stt)
+    if (!chain.some((p) => !p.device) && sttMode.value === 'server') {
+      chain = [{ id: '', label: serverSttProvider.value || 'Server STT', configured: true, local: sttLocal.value, enabled: true, preferred: true }, ...chain]
+    }
+    if (!chain.some((p) => !p.device)) {
+      if (dictationSupported()) {
         dictationFallback.value = true
-        note.value = 'Server transcriber unavailable — switching to on-device dictation.'
+        note.value = 'STT fallback: On-device'
         phase.value = next(phase.value, 'fallback')
         void beginDictation()
         return
       }
-      const detail = errMsg(e, 'Try again, or type it in chat.')
-      if (/no speech|no transcript/i.test(detail)) {
-        note.value = 'I didn’t catch any speech — still listening.'
-        phase.value = next(phase.value, live.value ? 'resume' : 'empty')
-        return
-      }
-      error.value = fail('stt', detail)
+      error.value = fail('stt')
       phase.value = next(phase.value, 'error')
+      return
     }
+
+    const failover = new VoiceFailover(chain)
+    let provider: VoiceProvider | null = failover.start()
+    let lastError: unknown
+    while (provider) {
+      if (provider.device) break
+      try {
+        const opts = provider.id ? { provider: provider.id } : {}
+        const { text, filename } = await transcribe(sessionKey, blob, opts)
+        await sendText(text, 'transcribed', filename || undefined)
+        return
+      } catch (e) {
+        lastError = e
+        const detail = errMsg(e, 'Try again, or type it in chat.')
+        if (/no speech|no transcript/i.test(detail)) {
+          note.value = 'I didn’t catch any speech — still listening.'
+          phase.value = next(phase.value, live.value ? 'resume' : 'empty')
+          return
+        }
+        if (!isVoiceRetryable(e)) {
+          error.value = fail('stt', detail)
+          phase.value = next(phase.value, 'error')
+          return
+        }
+        const nextStep = failover.nextProvider(e)
+        if (!nextStep) break
+        note.value = `STT fallback: ${nextStep.label}`
+        provider = nextStep
+      }
+    }
+
+    if (dictationSupported()) {
+      dictationFallback.value = true
+      note.value = 'STT fallback: On-device'
+      phase.value = next(phase.value, 'fallback')
+      void beginDictation()
+      return
+    }
+    error.value = fail('stt', errMsg(lastError, 'No speech-to-text provider answered.'))
+    phase.value = next(phase.value, 'error')
   }
 
   function stopDictation() {
