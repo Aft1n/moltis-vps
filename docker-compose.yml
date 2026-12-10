@@ -447,6 +447,48 @@ services:
       # First start pulls the model from Hugging Face before it can answer.
       start_period: 300s
 
+  # Generated speech audio is disposable. `sessions.voice.generate` writes
+  # /data/sessions/media/v1/<key>/files/voice-msg-<n>.<ext> (crates/gateway/src/session/voice.rs,
+  # crates/sessions/src/storage_layout.rs:55-60), and Moltis re-synthesizes it on demand when a
+  # message has no audio on disk. User uploads and microphone notes sit in the SAME directory
+  # under other names (voice-<ms>.webm, <uuid>.ogg, screenshots), so only the generated
+  # `voice-msg-*` prefix with an audio extension is ever matched.
+  # One pass at start, then every MEDIA_PRUNE_INTERVAL_SECONDS (default 1h).
+  media-prune:
+    image: alpine:3.20
+    restart: unless-stopped
+    # Root: /data is written by the moltis container (user 0:0).
+    user: '0:0'
+    environment:
+      MEDIA_RETENTION_HOURS: '${MEDIA_RETENTION_HOURS:-24}'
+      MEDIA_PRUNE_INTERVAL_SECONDS: '${MEDIA_PRUNE_INTERVAL_SECONDS:-3600}'
+    volumes:
+      - moltis-data:/data
+    command:
+      - sh
+      - -c
+      - |
+        set -eu
+        root=$${MEDIA_PRUNE_ROOT:-/data/sessions/media}
+        hours=$${MEDIA_RETENTION_HOURS:-24}
+        interval=$${MEDIA_PRUNE_INTERVAL_SECONDS:-3600}
+        mins=$$((hours * 60))
+        run() {
+          list=/tmp/prune.list
+          find "$$root" -type f -name 'voice-msg-*' \( -name '*.mp3' -o -name '*.mp4' -o -name '*.m4a' -o -name '*.wav' -o -name '*.ogg' -o -name '*.webm' \) -mmin +"$$mins" -print > "$$list" 2>/dev/null || true
+          count=0; freed=0
+          while IFS= read -r f; do
+            [ -n "$$f" ] || continue
+            size=$$(wc -c < "$$f" 2>/dev/null || echo 0)
+            if rm -f -- "$$f"; then count=$$((count + 1)); freed=$$((freed + size)); fi
+          done < "$$list"
+          rm -f "$$list"
+          echo "media-prune: removed $$count generated audio file(s), freed $$freed bytes (retention $${hours}h, root $$root)"
+        }
+        run
+        [ "$${MEDIA_PRUNE_ONCE:-0}" = "1" ] && exit 0
+        while :; do sleep "$$interval"; run; done
+
 volumes:
   ui-site:
   moltis-data:

@@ -17,6 +17,8 @@
 | `SERVICE_PASSWORD_MOLTIS` | auto | Coolify generates it; this is the web UI login. |
 | `SERVICE_FQDN_UI_8080` | auto | Coolify writes the `ui` service's domain here (port 8080). |
 | `BRAVE_API_KEY` | no | Brave Search API key — the only search provider Moltis has. Brave gives $5 free credits (~1,000 queries at $5/1k). **Without it `web_search` is unavailable** (the tool does not register); `web_fetch` is disabled either way. Paste it in Coolify and redeploy. |
+| `MEDIA_RETENTION_HOURS` | no | Default `24`. `media-prune` deletes generated TTS audio older than this (see *Media retention*). |
+| `MEDIA_PRUNE_INTERVAL_SECONDS` | no | Default `3600` (hourly). How often `media-prune` scans. |
 
 3. Deploy. Then either open `https://<TS_HOSTNAME>.<tailnet>.ts.net` (Moltis' native UI, needs MagicDNS + HTTPS certificates in the Tailscale admin console) or assign a Coolify domain to the `ui` service (see below) and open that.
 4. Phone: open the HTTPS URL, then "Add to Home Screen" (Moltis is a PWA; push needs HTTPS).
@@ -81,6 +83,16 @@ Behaviour: `/health` is 200 with a key and 503 without; a missing key makes conv
 Test (no key, fake Deepgram server): `python3 deploy/test_tts_deepgram_proxy.py`.
 
 Settings UI: the TTS provider cards come from the **server** RPC `voice.providers.all`, so a "Deepgram Aura (via local adapter)" card cannot be added client-side. The clean upgrade is a Rust patch: add `Deepgram` to `VoiceTtsProvider` + a `VoiceDeepgramTtsConfig` (`voice.rs:282-297`), mirror it in `moltis-voice` (`TtsProviderId`, `DeepgramTts`), and add the arms in `tts_service.rs:96-156` (`create_provider`, `list_providers`, auto-select) — then Moltis lists it natively and this adapter can be dropped.
+
+## Media retention
+
+Spoken replies are disposable files, so `media-prune` (alpine, shares `moltis-data:/data`, no ports) removes them hourly once they are older than `MEDIA_RETENTION_HOURS` (default 24).
+
+- **What it deletes:** `voice-msg-*` with an audio extension (`mp3|mp4|m4a|wav|ogg|webm`) under `/data/sessions/media/v1/<key>/files/` — the `sessions.voice.generate` output (`crates/gateway/src/session/voice.rs`, layout `crates/sessions/src/storage_layout.rs:55-60`).
+- **What it never touches:** microphone notes (`voice-<ms>.webm`), uploaded audio (`<uuid>.ogg`), screenshots and anything non-audio. Moltis keeps *all* of these in the **same** `files/` directory, so the generated `voice-msg-` prefix is the only safe discriminator; the pruner matches `-type f` only (symlinks are never followed), never removes directories, and logs `removed N generated audio file(s), freed B bytes` on every pass.
+- **Playback after pruning:** harmless. `sessions.voice.generate` re-synthesizes an assistant message when its audio file is missing (the `read_media` probe at `voice.rs` falls through to a fresh TTS call), so an old message played again just costs one more synthesis.
+- **Run one pass by hand:** `docker compose run --rm -e MEDIA_PRUNE_ONCE=1 media-prune`.
+- **Test:** `python3 deploy/test_media_prune.py` (extracts the inline script, builds old/new/non-audio/symlink fixtures in a temp tree, asserts only old generated audio dies).
 
 ## Notes
 
