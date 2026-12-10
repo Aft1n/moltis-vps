@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { errMsg } from '~/api/shared'
 import { modelLabel, parseModelId, useModels, type ModelInfo, type ProviderGroup } from '~/api/models'
+import ProviderChain from '~/components/models/ProviderChain.vue'
 
 const toast = useToast()
 const { confirm } = useConfirm()
@@ -19,6 +20,8 @@ const prefSelected = ref<string[]>([])
 const prefDefault = ref('')
 const prefSearch = ref('')
 const savingPref = ref(false)
+/** Providers a failed removal proved to be supplied by container env (MOLTIS_PROVIDERS__*). */
+const envLocked = reactive<Record<string, true>>({})
 
 onMounted(() => { void refreshAll() })
 
@@ -65,9 +68,19 @@ async function removeModel(m: ModelInfo) {
   catch (e) { toast.error("Couldn't remove it", errMsg(e)) }
 }
 async function deleteProvider(g: ProviderGroup) {
+  if (envLocked[g.provider]) {
+    toast.info('Managed by server env', `Remove MOLTIS_PROVIDERS__${g.provider.toUpperCase()}__* in Coolify to retire it.`)
+    return
+  }
   if (!await confirm({ title: `Remove ${g.displayName}?`, text: 'Its key or connection will be deleted. Models already downloaded stay on disk.', confirmLabel: 'Remove', danger: true })) return
-  try { await removeProvider(g.provider); toast.success('Provider removed') }
-  catch (e) { toast.error("Couldn't remove the provider", errMsg(e)) }
+  try {
+    await removeProvider(g.provider)
+    // Removing the stored key did not retire the provider: an env override re-registers it on the next load.
+    if (groups.value.some((x) => x.provider === g.provider)) {
+      envLocked[g.provider] = true
+      toast.info('Managed by server env', `${g.displayName} came back after removal. Its key, URL and models are supplied by MOLTIS_PROVIDERS__${g.provider.toUpperCase()}__* — edit those in Coolify instead.`)
+    } else toast.success('Provider removed')
+  } catch (e) { toast.error("Couldn't remove the provider", errMsg(e)) }
 }
 
 function openPreferred(g: ProviderGroup) {
@@ -156,13 +169,17 @@ async function savePreferences() {
               <h3 class="truncate text-base font-semibold text-fg">{{ g.displayName }}</h3>
               <UiBadge tone="neutral">{{ g.authType === 'oauth' ? 'OAuth' : g.authType === 'local' ? 'Local' : 'API key' }}</UiBadge>
               <UiBadge v-if="g.models.some((m) => m.preferred)" tone="accent" icon="lucide:star">pinned</UiBadge>
+              <UiBadge v-if="envLocked[g.provider]" tone="warning" icon="lucide:lock">Managed by server env</UiBadge>
             </div>
             <p class="mt-0.5 text-[13px] text-muted">{{ g.models.filter((m) => !m.disabled).length }} model{{ g.models.filter((m) => !m.disabled).length === 1 ? '' : 's' }} ready</p>
+            <p v-if="envLocked[g.provider]" class="mt-1 text-[12px] leading-snug text-faint">
+              Key, base URL and models come from <code class="font-mono">MOLTIS_PROVIDERS__{{ g.provider.toUpperCase() }}__*</code>; it cannot be removed here.
+            </p>
           </div>
           <div class="flex shrink-0 flex-wrap items-center gap-1.5">
             <UiButton v-if="g.models.length" size="sm" icon="lucide:flask-conical" :loading="testing === g.models[0]?.id" @click="testProvider(g)">Test</UiButton>
             <UiButton v-if="g.models.length" size="sm" icon="lucide:star" @click="openPreferred(g)">Preferred</UiButton>
-            <UiButton size="sm" variant="danger" icon="lucide:trash-2" @click="deleteProvider(g)">Remove</UiButton>
+            <UiButton size="sm" variant="danger" icon="lucide:trash-2" :disabled="envLocked[g.provider]" @click="deleteProvider(g)">Remove</UiButton>
           </div>
         </div>
 
@@ -202,6 +219,8 @@ async function savePreferences() {
         </div>
       </UiCard>
     </UiSection>
+
+    <ProviderChain />
 
     <ModelsAddProvider v-model:open="addOpen" />
 

@@ -78,10 +78,48 @@ async function saveProvider() {
   } catch (e) { toast.error("Couldn't save provider", errMsg(e)) } finally { busy.value = null }
 }
 
+/** Provider ids the gateway's `voice.provider.toggle` can actually write (crates/gateway/src/methods/voice.rs:1195). */
+const TOGGLEABLE_VOICE_PROVIDERS: Record<string, Record<string, true>> = {
+  tts: { elevenlabs: true, 'openai-tts': true, 'google-tts': true, piper: true, coqui: true },
+  stt: { whisper: true, groq: true, deepgram: true, google: true, mistral: true, 'elevenlabs-stt': true, 'voxtral-local': true, 'whisper-cli': true, 'sherpa-onnx': true },
+}
+
+/** Env vars that pin this provider's on/off and routing (what the gateway re-applies on every load). */
+function voiceEnvNames(provider: VoiceProvider): string {
+  const prefix = provider.type === 'stt' ? 'MOLTIS_VOICE__STT__' : 'MOLTIS_VOICE__TTS__'
+  const names = [`${prefix}PROVIDER`]
+  if (provider.id === 'openai-tts') names.push('MOLTIS_VOICE__TTS__OPENAI__API_KEY', 'MOLTIS_VOICE__TTS__OPENAI__BASE_URL', 'MOLTIS_VOICE__TTS__OPENAI__VOICE')
+  else if (provider.id === 'whisper-local') names.push('MOLTIS_VOICE__STT__WHISPER_LOCAL__ENDPOINT', 'MOLTIS_VOICE__STT__WHISPER_LOCAL__MODEL')
+  else if (provider.id.startsWith('elevenlabs')) names.push('ELEVENLABS_API_KEY')
+  else if (provider.id.startsWith('google')) names.push('GOOGLE_API_KEY')
+  else if (provider.id === 'groq') names.push('GROQ_API_KEY')
+  else if (provider.id === 'deepgram') names.push('DEEPGRAM_API_KEY')
+  else if (provider.id === 'mistral') names.push('MISTRAL_API_KEY')
+  else if (provider.id === 'whisper') names.push('OPENAI_API_KEY')
+  return names.join(', ')
+}
+
+/** Server truth: a preferred (env-pinned) provider stays active even when its enabled flag is off. */
+const providerIsOn = (provider: VoiceProvider) => provider.enabled === true || provider.preferred === true
+const toggleable = (provider: VoiceProvider) => TOGGLEABLE_VOICE_PROVIDERS[provider.type || 'tts']?.[provider.id] === true
+const lockedKey = (provider: VoiceProvider) => `${provider.type || 'tts'}:${provider.id}`
+const lockedEnv = reactive<Record<string, true>>({})
+
 async function toggle(provider: VoiceProvider, enabled: boolean) {
+  if (lockedEnv[lockedKey(provider)] || !toggleable(provider)) return
   busy.value = provider.id
-  try { await toggleVoiceProvider(provider.id, enabled, provider.type || 'tts') }
-  catch (e) { toast.error("Couldn't toggle provider", errMsg(e)) } finally { busy.value = null }
+  try {
+    await toggleVoiceProvider(provider.id, enabled, provider.type || 'tts')
+    const after = (provider.type === 'stt' ? sttProviders.value : ttsProviders.value).find((p) => p.id === provider.id)
+    const effective = after ? providerIsOn(after) : false
+    if (effective !== enabled) {
+      // The mutation was written but the effective state did not move: an env override wins.
+      lockedEnv[lockedKey(provider)] = true
+      toast.info('Managed by server env', `${provider.name} stays ${effective ? 'on' : 'off'}. Overridden by: ${voiceEnvNames(provider)}.`)
+    } else {
+      toast.success(enabled ? `${provider.name} enabled` : `${provider.name} disabled`)
+    }
+  } catch (e) { toast.error("Couldn't toggle provider", errMsg(e)) } finally { busy.value = null }
 }
 
 async function testProvider(provider: VoiceProvider) {
@@ -298,7 +336,13 @@ function captureKey() {
                   <p class="text-[13px] text-muted">{{ provider.description || provider.settingsSummary || provider.hint || provider.category }}</p>
                 </div>
                 <UiBadge :tone="provider.available ? 'success' : 'neutral'" dot>{{ provider.available ? 'Ready' : 'Not configured' }}</UiBadge>
-                <UiSwitch :model-value="provider.enabled === true" :disabled="busy === provider.id" @update:model-value="(v: boolean) => toggle(provider, v)" />
+                <UiBadge v-if="lockedEnv[lockedKey(provider)]" tone="warning" icon="lucide:lock">Managed by server env</UiBadge>
+                <UiBadge v-else-if="!toggleable(provider)" tone="neutral" icon="lucide:lock">Read-only</UiBadge>
+                <UiSwitch
+                  :model-value="providerIsOn(provider)"
+                  :disabled="busy === provider.id || lockedEnv[lockedKey(provider)] || !toggleable(provider)"
+                  @update:model-value="(v: boolean) => toggle(provider, v)"
+                />
               </div>
               <div class="flex flex-wrap items-center gap-2">
                 <UiButton size="sm" icon="lucide:settings-2" @click="configure(provider)">Configure</UiButton>
@@ -309,6 +353,12 @@ function captureKey() {
                   {{ testResults[provider.id]?.error || (testResults[provider.id]?.text ? `“${testResults[provider.id]?.text}”` : '') }}
                 </span>
               </div>
+              <p v-if="lockedEnv[lockedKey(provider)]" class="text-[12px] leading-snug text-faint">
+                Pinned on the server by <code class="font-mono">{{ voiceEnvNames(provider) }}</code>. The switch follows the effective state.
+              </p>
+              <p v-else-if="!toggleable(provider)" class="text-[12px] leading-snug text-faint">
+                The gateway has no enable switch for this provider; set it in the config file instead.
+              </p>
             </div>
           </div>
         </UiCard>
@@ -328,7 +378,13 @@ function captureKey() {
                   <p class="text-[13px] text-muted">{{ provider.description || provider.settingsSummary || provider.hint || provider.category }}</p>
                 </div>
                 <UiBadge :tone="provider.available ? 'success' : 'neutral'" dot>{{ provider.available ? 'Ready' : 'Not configured' }}</UiBadge>
-                <UiSwitch :model-value="provider.enabled === true" :disabled="busy === provider.id" @update:model-value="(v: boolean) => toggle(provider, v)" />
+                <UiBadge v-if="lockedEnv[lockedKey(provider)]" tone="warning" icon="lucide:lock">Managed by server env</UiBadge>
+                <UiBadge v-else-if="!toggleable(provider)" tone="neutral" icon="lucide:lock">Read-only</UiBadge>
+                <UiSwitch
+                  :model-value="providerIsOn(provider)"
+                  :disabled="busy === provider.id || lockedEnv[lockedKey(provider)] || !toggleable(provider)"
+                  @update:model-value="(v: boolean) => toggle(provider, v)"
+                />
               </div>
               <div class="flex flex-wrap items-center gap-2">
                 <UiButton size="sm" icon="lucide:settings-2" @click="configure(provider)">Configure</UiButton>
@@ -336,6 +392,12 @@ function captureKey() {
                 <UiButton v-if="!provider.preferred" size="sm" :loading="busy === `preferred:${provider.id}`" @click="setPreferred(provider)">Make preferred</UiButton>
                 <span class="text-[13px] text-danger">{{ testResults[provider.id]?.error }}</span>
               </div>
+              <p v-if="lockedEnv[lockedKey(provider)]" class="text-[12px] leading-snug text-faint">
+                Pinned on the server by <code class="font-mono">{{ voiceEnvNames(provider) }}</code>. The switch follows the effective state.
+              </p>
+              <p v-else-if="!toggleable(provider)" class="text-[12px] leading-snug text-faint">
+                The gateway has no enable switch for this provider; set it in the config file instead.
+              </p>
             </div>
           </div>
         </UiCard>

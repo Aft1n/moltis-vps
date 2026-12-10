@@ -19,6 +19,7 @@ import { autoRead, probeVoiceCapabilities, serverTtsConfigured, speak } from '~/
 import { deviceSpeechSupported, speakOnDevice } from '~/utils/speech'
 import { useConnection } from '~/stores/connection'
 import { compressImage } from '~/utils/images'
+import { ChainFailover, modelParts, orderChain, readChain, retryThroughChain, type ChainEntry, type FallbackTarget, type ModelRef } from '~/utils/provider-chain'
 
 const MODEL_KEY = 'molt-ui:model'
 const MAX_UPLOAD = 25 * 1024 * 1024
@@ -60,6 +61,8 @@ interface SwitchPayload {
 }
 interface PeekPayload { active?: boolean; thinkingText?: string | null; toolCalls?: { id: string; name: string; arguments?: Record<string, unknown>; startedAt?: number }[] }
 interface SendResponse { ok?: boolean; runId?: string; queued?: boolean; rejected?: boolean; reason?: string }
+
+interface FailoverRun { key: string; params: Record<string, unknown>; chain: ChainFailover; models: ModelRef[] }
 
 function errorInfo(error: ChatPayload['error'], fallback?: string): ChatErrorInfo {
   if (typeof error === 'string') return { detail: error }
@@ -134,6 +137,74 @@ export const useChatStore = defineStore('chat', () => {
   }
   function settle(st: SessionStatus) {
     Object.assign(st, { replying: false, runId: null, thinking: false, thinkingText: '', voicePending: false, retry: null })
+  }
+
+  // ── provider failover (primary → fallbacks from the provider chain) ──
+  const failovers = new Map<string, FailoverRun>()
+
+  /** Order saved in Settings → Models, merged over the providers `/api/bootstrap` reports. */
+  function chainForSend(): { chain: ChainEntry[]; models: ModelRef[] } {
+    const models = (useConnection().models ?? []) as ModelRef[]
+    const providers = [...new Map(models.filter((m) => m.provider).map((m) => [m.provider!, { name: m.provider!, model: m.id }])).values()]
+    return { chain: orderChain(readChain(), providers), models }
+  }
+
+  function watchFailover(runId: string, key: string, params: Record<string, unknown>) {
+    const { chain, models } = chainForSend()
+    if (chain.length < 2) return
+    const chosen = typeof params.model === 'string' ? params.model : ''
+    const failover = new ChainFailover({ chain, models })
+    failover.start(modelParts(chosen).provider, chosen || null)
+    failovers.set(runId, { key, params, chain: failover, models })
+  }
+
+  /** Retry on the next chain provider; false means surface the error. */
+  function attemptFailover(runId: string | undefined, payload: ChatPayload, key: string, st: SessionStatus, v: SessionView | undefined): boolean {
+    const attempt = runId ? failovers.get(runId) : undefined
+    if (!attempt || attempt.key !== key) return false
+    failovers.delete(runId!)
+    const info = errorInfo(payload.error, payload.message)
+    if (info.provider) attempt.chain.start(info.provider, null)
+    const from = attempt.chain.failedFrom
+    const target = attempt.chain.onError(info)
+    if (!target) return false
+    clearPendingEnds(key)
+    if (v) {
+      closeStream(v, runId)
+      finishRunningTools(v, runId, 'error')
+    }
+    st.replying = true
+    void retryThroughChain({
+      failover: attempt.chain,
+      error: info,
+      target,
+      from,
+      label: (provider: string) => provider ? provider.charAt(0).toUpperCase() + provider.slice(1) : 'The provider',
+      note: (text) => notice(key, text),
+      resend: async (chosen: FallbackTarget) => {
+        const params: Record<string, unknown> = { ...attempt.params, model: chosen.model, _seq: ++viewOf(key).lastSeq }
+        try {
+          await rpc('sessions.patch', { key, model: chosen.model }).catch(() => {})
+          const res = await rpc<SendResponse>('chat.send', params)
+          if (!res || res.rejected) {
+            settle(st)
+            errorItem(key, { title: 'Message not delivered', detail: res?.reason || 'The fallback provider rejected the retry.' })
+            return false
+          }
+          if (res.runId) {
+            st.runId = res.runId
+            st.replying = true
+            failovers.set(res.runId, { key, params, chain: attempt.chain, models: attempt.models })
+          }
+          return true
+        } catch (e) {
+          settle(st)
+          errorItem(key, { detail: errMsg(e, 'The fallback send failed') })
+          return false
+        }
+      },
+    })
+    return true
   }
   /** The assistant message still receiving deltas for this run (usually the last item). */
   function streamOf(v: SessionView, runId?: string): ChatMessage | undefined {
@@ -533,6 +604,7 @@ export const useChatStore = defineStore('chat', () => {
       } else if (res?.runId) {
         msg.runId = res.runId
         st.runId = res.runId
+        watchFailover(res.runId, key, params)
       }
     } catch (e) {
       msg.pending = false
@@ -890,6 +962,7 @@ export const useChatStore = defineStore('chat', () => {
       }
       case 'final': return onFinal(key, st, v, p)
       case 'error': {
+        if (attemptFailover(runId, p, key, st, v)) return
         clearPendingEnds(key)
         settle(st)
         if (!v) return
@@ -947,6 +1020,7 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   function onFinal(key: string, st: SessionStatus, v: SessionView | undefined, p: ChatPayload) {
+    if (p.runId) failovers.delete(p.runId)
     clearPendingEnds(key)
     settle(st)
     scheduleCache(key)
@@ -991,6 +1065,7 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   function onAborted(key: string, st: SessionStatus, v: SessionView | undefined, p: ChatPayload) {
+    if (p.runId) failovers.delete(p.runId)
     clearPendingEnds(key)
     settle(st)
     scheduleCache(key)
