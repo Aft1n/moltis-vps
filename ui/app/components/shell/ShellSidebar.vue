@@ -16,6 +16,41 @@ function isActive(to: string) {
   return route.path === to || route.path.startsWith(`${to}/`)
 }
 watch(manageActive, (a) => { if (a) manageOpen.value = true }, { immediate: true })
+
+// Resizable split between the nav links and the chat list: drag the grip, double-click to reset.
+const aside = useTemplateRef<HTMLElement>('aside')
+const navWrap = useTemplateRef<HTMLElement>('navWrap')
+const split = useLocalStorage<number | null>('moltis-sidebar-split', null)
+const dragging = ref(false)
+const navStyle = computed(() => (split.value ? { height: `${split.value}px` } : {}))
+const MIN_NAV = 140
+function maxNav() {
+  const h = aside.value?.offsetHeight ?? 600
+  return Math.max(MIN_NAV, h - 220)
+}
+function setSplit(px: number) {
+  split.value = Math.round(Math.min(maxNav(), Math.max(MIN_NAV, px)))
+}
+function startDrag(e: PointerEvent) {
+  if (!navWrap.value) return
+  dragging.value = true
+  const startY = e.clientY
+  const startH = navWrap.value.offsetHeight
+  const target = e.currentTarget as HTMLElement
+  target.setPointerCapture?.(e.pointerId)
+  const move = (ev: PointerEvent) => setSplit(startH + (ev.clientY - startY))
+  const up = () => {
+    dragging.value = false
+    window.removeEventListener('pointermove', move)
+    window.removeEventListener('pointerup', up)
+  }
+  window.addEventListener('pointermove', move)
+  window.addEventListener('pointerup', up, { once: true })
+}
+function nudgeSplit(dy: number) {
+  const h = navWrap.value?.offsetHeight ?? 300
+  setSplit(h + dy)
+}
 // ⌘B toggles the sidebar from anywhere (layout broadcasts).
 onMounted(() => window.addEventListener('moltis:toggle-sidebar', () => { collapsed.value = !collapsed.value }))
 onScopeDispose(() => window.removeEventListener('moltis:toggle-sidebar', () => { collapsed.value = !collapsed.value }))
@@ -23,6 +58,7 @@ onScopeDispose(() => window.removeEventListener('moltis:toggle-sidebar', () => {
 
 <template>
   <aside
+    ref="aside"
     :class="[
       'relative z-20 h-full shrink-0 flex-col border-r border-line bg-surface/60 pt-safe transition-[width] duration-500 ease-[var(--ease-spring)]',
       collapsed ? 'w-[76px]' : 'w-[284px]',
@@ -54,7 +90,8 @@ onScopeDispose(() => window.removeEventListener('moltis:toggle-sidebar', () => {
       </UiTooltip>
     </div>
 
-    <nav class="flex shrink-0 flex-col gap-0.5 px-3 pt-1">
+    <div ref="navWrap" :style="navStyle" :class="['flex shrink-0 flex-col overflow-hidden', split && 'scroll-y']">
+    <nav class="flex flex-col gap-0.5 px-3 pt-1">
       <ShellNavLink v-for="n in main" :key="n.to" :item="n" :active="isActive(n.to)" :collapsed="collapsed" :kbd="navShortcut(n.to) ? shortcutLabel(navShortcut(n.to)!) : null" />
       <button
         v-if="!collapsed"
@@ -73,8 +110,29 @@ onScopeDispose(() => window.removeEventListener('moltis:toggle-sidebar', () => {
         </div>
       </div>
     </nav>
+    </div>
 
-    <div v-if="onChat && !collapsed" class="mt-3 flex min-h-0 flex-1 flex-col border-t border-line pt-2">
+    <!-- Drag to resize the nav/chat split; double-click resets, arrow keys nudge. -->
+    <div
+      v-if="onChat && !collapsed"
+      role="separator"
+      aria-orientation="horizontal"
+      aria-label="Resize chat list"
+      :aria-valuemin="MIN_NAV"
+      :aria-valuemax="maxNav()"
+      :aria-valuenow="navWrap?.offsetHeight ?? undefined"
+      tabindex="0"
+      :class="['group relative mx-3 flex h-2 shrink-0 cursor-row-resize items-center justify-center rounded-pill outline-none focus-visible:bg-accent/15', dragging && 'bg-accent/15']"
+      @pointerdown.prevent="startDrag"
+      @dblclick="split = null"
+      @keydown.up.prevent="nudgeSplit(-24)"
+      @keydown.down.prevent="nudgeSplit(24)"
+    >
+      <span :class="['h-px w-full rounded-pill bg-line transition-colors group-hover:bg-accent/70', dragging && 'bg-accent']" />
+    <span :class="['absolute -bottom-1.5 h-1 w-24 rounded-pill bg-accent/40 opacity-0 transition-opacity', dragging && 'opacity-100']" />
+    </div>
+
+    <div v-if="onChat && !collapsed" class="flex min-h-0 flex-1 flex-col pt-1">
       <ChatSessionList class="min-h-0 flex-1" />
     </div>
     <div v-else class="flex-1" />
