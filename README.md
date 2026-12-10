@@ -16,6 +16,7 @@
 | `OPENDESIGN_BASE_URL` | no | Default `https://amr-link.open-design.ai/v1`. |
 | `SERVICE_PASSWORD_MOLTIS` | auto | Coolify generates it; this is the web UI login. |
 | `SERVICE_FQDN_UI_8080` | auto | Coolify writes the `ui` service's domain here (port 8080). |
+| `BRAVE_API_KEY` | no | Brave Search API key — the only search provider Moltis has. Brave gives $5 free credits (~1,000 queries at $5/1k). **Without it `web_search` is unavailable** (the tool does not register); `web_fetch` is disabled either way. Paste it in Coolify and redeploy. |
 
 3. Deploy. Then either open `https://<TS_HOSTNAME>.<tailnet>.ts.net` (Moltis' native UI, needs MagicDNS + HTTPS certificates in the Tailscale admin console) or assign a Coolify domain to the `ui` service (see below) and open that.
 4. Phone: open the HTTPS URL, then "Add to Home Screen" (Moltis is a PWA; push needs HTTPS).
@@ -24,6 +25,7 @@
 
 `ui/` is a Nuxt SPA (`ssr: false`, `nuxt generate` → `.output/public`) served by Caddy, which proxies `/api`, `/ws`, `/share`, `/auth`, `/.well-known` and `/health` to `moltis:13131` and falls back to `index.html` for every other path. Non-root, listens on `:8080`.
 
+- **Assets, not inline files:** the workflow also publishes `site.tgz` (the SPA, pulled by `ui-fetch`) and `skills.tgz` (the rich-replies skill + the workspace policy `AGENTS.md`, pulled by `skills-init`). Keep skill/policy text out of the compose: Coolify writes a file mount's `content` once and never refreshes it on a compose update, which is how `/data/skills/rich-replies/SKILL.md` drifted stale. `AGENTS.md` is assembled from `ui/skills/AGENTS-browser.md` + `ui/skills/AGENTS-visual.md`.
 - **Publish:** `.github/workflows/ui-image.yml` builds on every push to `main` that touches `ui/**` (or manually via *Run workflow*) and pushes `ghcr.io/aft1n/moltis-ui:latest` plus `:sha-<short>` for amd64 with GHA layer cache. (arm64 is off because rolldown segfaults under QEMU; re-enable with a native arm64 runner if needed.)
 - **Make it pullable:** the first push creates the GHCR package as *private*. In the package settings either switch visibility to public, or add a `ghcr.io` registry credential in Coolify (packages:read token) so the server can pull.
 - **Pinning:** change the compose image tag from `:latest` to a `:sha-<short>` to roll a deploy back or freeze a version; `pull_policy: always` re-pulls on every redeploy.
