@@ -190,6 +190,20 @@ services:
       MOLTIS_TOOLS__EXEC__SANDBOX__MODE: 'off'
       MOLTIS_TOOLS__BROWSER__CHROME_PATH: '/usr/bin/chromium'
 
+      # Local speech output: the `tts` service (Kokoro) speaks the OpenAI
+      # /v1/audio/speech API, so Moltis' OpenAI TTS provider is pointed at it.
+      # Kokoro ignores the key but the provider needs a non-empty one.
+      MOLTIS_VOICE__TTS__PROVIDER: 'openai'
+      MOLTIS_VOICE__TTS__OPENAI__BASE_URL: 'http://tts:8880/v1'
+      MOLTIS_VOICE__TTS__OPENAI__API_KEY: 'not-needed'
+      MOLTIS_VOICE__TTS__OPENAI__VOICE: 'af_heart'
+      MOLTIS_VOICE__TTS__OPENAI__MODEL: 'kokoro'
+      # STT stays on the local provider: Moltis shares the TTS openai key with the
+      # OpenAI Whisper STT provider, so without this it auto-selects a remote
+      # transcriber that has no real key. whisper-local wants an OpenAI-compatible
+      # Whisper server on localhost:8080, which this stack does not run.
+      MOLTIS_VOICE__STT__PROVIDER: 'whisper-local'
+
     volumes:
       - moltis-data:/data
       # Optional, dedicated VPS only (root-equivalent on the host): uncomment for container-isolated
@@ -352,6 +366,24 @@ services:
       timeout: 5s
       retries: 5
       start_period: 20s
+
+  # Local speech output. Kokoro served behind an OpenAI-compatible
+  # /v1/audio/speech endpoint, so Moltis needs no key and no external TTS.
+  # CPU only; the voice models are baked into the image, no volume. Moltis
+  # reaches it as http://tts:8880/v1 on the compose network; no ports published.
+  tts:
+    image: ghcr.io/remsky/kokoro-fastapi-cpu:latest
+    pull_policy: always
+    restart: unless-stopped
+    environment:
+      DEVICE_TYPE: cpu
+    healthcheck:
+      test: [CMD-SHELL, 'curl -Ssf http://localhost:8880/health || exit 1']
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      # Cold start on a small CPU box loads the voice pack; don't restart-loop it.
+      start_period: 240s
 
 volumes:
   ui-site:

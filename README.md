@@ -49,13 +49,12 @@ npm run build      # npx nuxt generate -> .output/public
 
 ## Local voice (TTS/STT)
 
-Speech runs entirely on the server — no API key, no external provider.
+Speech output runs on the server — no API key, no external provider.
 
-- **Coqui (default, in-stack):** the `tts` service (`ghcr.io/idiap/coqui-tts-cpu:latest`) serves Tacotron2 on `http://tts:5002`, and Moltis is wired to it via `MOLTIS_VOICE__TTS__PROVIDER=coqui` + `MOLTIS_VOICE__TTS__COQUI__ENDPOINT=http://tts:5002`. CPU only, roughly **2 GB RAM** on top of Moltis; the model downloads once into the `tts-cache` volume. No ports are published.
-- **Piper instead:** needs the `piper` binary plus an ONNX voice model baked into the Moltis image (or placed in the data volume); switch the provider to `piper` in Settings → Voice once they are in place.
-- **Local STT:** `whisper-cli` or `sherpa-onnx` also needs binaries (and a model) available inside the Moltis container — again, baked into the image or the volume.
+- **TTS (in-stack):** the `tts` service (`ghcr.io/remsky/kokoro-fastapi-cpu`) serves Kokoro behind the OpenAI speech API on `http://tts:8880/v1`. Moltis is wired to it with `MOLTIS_VOICE__TTS__PROVIDER=openai` plus `...__OPENAI__BASE_URL=http://tts:8880/v1`, `...__API_KEY=not-needed`, `...__VOICE=af_heart`, `...__MODEL=kokoro`. CPU only, no ports published, voice pack baked into the image. Cold start takes ~1–2 min, which is why its healthcheck uses `start_period: 240s`.
+- **Not available without a custom image:** Piper needs the `piper` binary plus an ONNX voice model inside the Moltis container, and local STT needs `whisper-cli`/`sherpa-onnx` (or a Voxtral model). The Moltis image ships none of them — `/usr/local/bin` holds only `moltis`, there is no `ffmpeg`, and no faster-whisper Python module — so `whisper-local`/`coqui` report "configured" but never transcribe or speak.
 
-Each mode is picked in **Settings → Voice** (TTS tab for speech output, STT tab for transcription).
+TTS is picked in **Settings → Voice** (TTS tab).
 
 ## Notes
 
