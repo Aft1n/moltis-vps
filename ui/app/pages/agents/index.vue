@@ -3,9 +3,33 @@ import { useAgents, csvList, type AgentPersona, type AgentPreset, type ModePrese
 import { useSessions } from '~/api/sessions'
 import { errMsg } from '~/api/shared'
 import type { AgentAvatar } from '~/composables/useAgentAvatars'
+import { tomlErrorIn } from '~/components/agents/toml'
 
 const toast = useToast()
 const { get: getAvatar, set: setAvatar, reset: resetAvatar } = useAgentAvatars()
+
+// ── Local modes ─────────────────────────────────────────────
+// Evidence: the gateway exposes only `modes.list` and `modes.set_session` (session overlays);
+// there is no mode CRUD RPC and no agent-level mode field. Modes edited here are therefore local
+// presets (labelled as such in the UI), assigned per agent, with the mode prompt appended to the
+// agent's soul on save.
+const MODES_KEY = 'moltis:agent-modes'
+interface LocalMode { id: string; name: string; emoji: string; prompt: string }
+const localModes = ref<Record<string, LocalMode>>({})
+const modeAssign = ref<Record<string, string>>({})
+function persistModes() {
+  try { localStorage.setItem(MODES_KEY, JSON.stringify({ modes: localModes.value, assigned: modeAssign.value })) } catch { /* private mode */ }
+}
+onMounted(() => {
+  try {
+    const raw = localStorage.getItem(MODES_KEY)
+    if (!raw) return
+    const saved = JSON.parse(raw) as { modes?: Record<string, LocalMode>; assigned?: Record<string, string> }
+    localModes.value = saved.modes ?? {}
+    modeAssign.value = saved.assigned ?? {}
+  } catch { /* private mode or bad data */ }
+})
+const modeFor = (id: string) => localModes.value[modeAssign.value[id] ?? '']
 const seeding = ref(false)
 const STARTERS = [
   { id: 'muse', name: 'Muse', emoji: '🎨', soul: 'You are Muse, a creative partner. You think in images, metaphors and tasteful design references; you write copy that sounds human and you sketch visual directions before code.' },
@@ -50,6 +74,7 @@ interface AgentDraft {
   name: string
   emoji: string
   avatar: AgentAvatar | null
+  modeId: string
   theme: string
   soul: string
   model: string
@@ -62,6 +87,7 @@ interface AgentDraft {
   skillsAllow: string
   skillsDeny: string
   toml: string
+  tomlGenerated: boolean
   advanced: boolean
   tomlDirty: boolean
 }
@@ -85,10 +111,10 @@ interface PresetDraft {
 
 function blankAgent(overrides: Partial<AgentDraft> = {}): AgentDraft {
   return {
-    id: '', isNew: true, name: '', emoji: '', avatar: null, theme: '', soul: '',
+    id: '', isNew: true, name: '', emoji: '', avatar: null, modeId: '', theme: '', soul: '',
     model: '', toolsAllow: '', toolsDeny: '', delegateOnly: false,
     mcpMode: 'all', mcpServers: '', sandboxMode: '', skillsAllow: '', skillsDeny: '',
-    toml: '', advanced: false, tomlDirty: false,
+    toml: '', tomlGenerated: false, advanced: false, tomlDirty: false,
     ...overrides,
   }
 }
@@ -97,6 +123,7 @@ const editing = ref<AgentDraft | null>(null)
 const detailLoading = ref(false)
 const saving = ref(false)
 const formError = ref('')
+const tomlError = ref('')
 const agentOpen = computed({ get: () => !!editing.value, set: (v) => { if (!v) editing.value = null } })
 const previewAvatar = computed(() => {
   const id = editing.value?.id.trim() || 'new-crew'
@@ -141,6 +168,7 @@ function openNew() {
   const draft = blankAgent()
   editing.value = draft
   formError.value = ''
+  tomlError.value = ''
   detailLoading.value = true
   identity('main')
     .then((i) => { if (editing.value === draft) draft.soul = i.soul ?? '' })
@@ -150,28 +178,69 @@ function openNew() {
 
 async function openEdit(a: AgentPersona) {
   const draft = blankAgent({
-    id: a.id, isNew: false, name: a.name, emoji: a.emoji ?? '', avatar: getAvatar(a.id) ?? null, theme: a.theme ?? '',
+    id: a.id, isNew: false, name: a.name, emoji: a.emoji ?? '', avatar: getAvatar(a.id) ?? null,
+    modeId: modeAssign.value[a.id] ?? '', theme: a.theme ?? '',
   })
   editing.value = draft
   formError.value = ''
+  tomlError.value = ''
   detailLoading.value = true
   try {
     const [ident, detail] = await Promise.all([identity(a.id), preset(a.id)])
     if (editing.value !== draft) return
     draft.soul = ident.soul ?? ''
     const fields = detail.fields
-    draft.toml = detail.toml
     draft.model = fields?.model ?? ''
     draft.mcpMode = (fields?.mcp?.mode as AgentDraft['mcpMode']) ?? 'all'
     draft.mcpServers = (fields?.mcp?.servers ?? []).join(', ')
     draft.sandboxMode = fields?.sandbox?.mode ?? ''
     draft.skillsAllow = (fields?.skills?.allow ?? []).join(', ')
     draft.skillsDeny = (fields?.skills?.deny ?? []).join(', ')
+    // No preset file yet (or an empty one): give the raw editor a faithful starting point.
+    draft.tomlGenerated = !detail.toml.trim()
+    draft.toml = draft.tomlGenerated ? buildAgentToml(draft) : detail.toml
   } catch (e) {
     toast.error("Couldn't load that crew member", errMsg(e))
   } finally {
     detailLoading.value = false
   }
+}
+
+/** A valid preset document mirroring the current form, used when the server has no TOML to show. */
+function buildAgentToml(d: AgentDraft): string {
+  const q = (s: string) => `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
+  const arr = (items: string[]) => `[${items.map(q).join(', ')}]`
+  const lines = ['# Generated from the form — review before saving.', '# Saved to this agent\'s preset TOML.']
+  if (d.model.trim()) lines.push(`model = ${q(d.model.trim())}`)
+  if (d.delegateOnly) lines.push('delegate_only = true')
+  if (d.name.trim()) {
+    lines.push('', '[identity]', `name = ${q(d.name.trim())}`)
+    if (d.emoji.trim()) lines.push(`emoji = ${q(d.emoji.trim())}`)
+    if (d.theme.trim()) lines.push(`theme = ${q(d.theme.trim())}`)
+  }
+  const allow = csvList(d.toolsAllow)
+  const deny = csvList(d.toolsDeny)
+  if (allow.length || deny.length) {
+    lines.push('', '[tools]')
+    if (allow.length) lines.push(`allow = ${arr(allow)}`)
+    if (deny.length) lines.push(`deny = ${arr(deny)}`)
+  }
+  if (d.mcpMode !== 'all') {
+    lines.push('', '[mcp]', `${d.mcpMode === 'allow' ? 'allow_servers' : 'deny_servers'} = ${arr(csvList(d.mcpServers))}`)
+  }
+  if (d.sandboxMode) lines.push('', '[sandbox]', `mode = ${q(d.sandboxMode)}`)
+  const skAllow = csvList(d.skillsAllow)
+  const skDeny = csvList(d.skillsDeny)
+  if (skAllow.length || skDeny.length) {
+    lines.push('', '[skills]')
+    if (skAllow.length) lines.push(`allow = ${arr(skAllow)}`)
+    if (skDeny.length) lines.push(`deny = ${arr(skDeny)}`)
+  }
+  if (d.soul.trim()) {
+    lines.push('', '# Soul, edited in the Soul field (agents.identity.update_soul owns it):')
+    for (const l of d.soul.trim().split('\n')) lines.push(`# ${l}`)
+  }
+  return `${lines.join('\n')}\n`
 }
 
 function capabilitiesConfigured(d: AgentDraft) {
@@ -190,13 +259,18 @@ async function saveAgent() {
   if (!name) { formError.value = 'Give them a name.'; return }
   if (!id) { formError.value = 'Choose an id (lowercase letters, numbers, dashes).'; return }
   if (!/^[a-z0-9][a-z0-9-]*$/.test(id)) { formError.value = 'The id can only use lowercase letters, numbers and dashes.'; return }
+  const tomlDirty = d.advanced && d.tomlDirty
+  tomlError.value = ''
+  if (tomlDirty) {
+    tomlError.value = tomlErrorIn(d.toml) ?? ''
+    if (tomlError.value) return
+  }
   saving.value = true
   formError.value = ''
   try {
     if (d.isNew) await create({ id, name, emoji: d.emoji.trim() || null, theme: d.theme.trim() || null })
     else await update({ id, name, emoji: d.emoji.trim() || null, theme: d.theme.trim() || null })
 
-    const tomlDirty = d.advanced && d.tomlDirty
     if (tomlDirty) {
       await savePresetToml(id, d.toml)
     } else if (capabilitiesConfigured(d)) {
@@ -215,13 +289,23 @@ async function saveAgent() {
       if (allow.length) fields.skills_allow = allow
       await updatePreset(fields)
     }
-    await saveSoul(id, d.soul)
+    // No server-side agent mode exists: the local mode's prompt is merged into the soul instead.
+    const mode = d.modeId ? localModes.value[d.modeId] : undefined
+    const modePrompt = mode?.prompt.trim()
+    const soul = modePrompt && !d.soul.includes(modePrompt) ? `${d.soul.trim()}\n\n${modePrompt}` : d.soul
+    await saveSoul(id, soul)
+    const assigned = { ...modeAssign.value }
+    if (mode) assigned[id] = mode.id
+    else delete assigned[id]
+    modeAssign.value = assigned
+    persistModes()
     if (d.avatar) setAvatar(id, d.avatar)
     else resetAvatar(id)
     toast.success(d.isNew ? 'Crew member added' : 'Saved')
     editing.value = null
   } catch (e) {
-    toast.error("Couldn't save", errMsg(e))
+    if (tomlDirty) tomlError.value = errMsg(e)
+    else toast.error("Couldn't save", errMsg(e))
   } finally {
     saving.value = false
   }
@@ -258,10 +342,70 @@ async function deleteAgent(a: AgentPersona) {
   try {
     await remove(a.id)
     resetAvatar(a.id)
+    if (modeAssign.value[a.id]) {
+      const assigned = { ...modeAssign.value }
+      delete assigned[a.id]
+      modeAssign.value = assigned
+      persistModes()
+    }
     toast.success('Deleted')
   } catch (e) {
     toast.error("Couldn't delete", errMsg(e))
   }
+}
+
+// ── Local mode editing (no mode CRUD RPC exists) ───────────
+
+interface ModeDraft { id: string; isNew: boolean; name: string; emoji: string; prompt: string }
+const modeDraft = ref<ModeDraft | null>(null)
+const modeError = ref('')
+const modeDraftOpen = computed({ get: () => !!modeDraft.value, set: (v) => { if (!v) modeDraft.value = null } })
+const modeOptions = computed(() => [
+  { value: '', label: 'Default — soul only' },
+  ...Object.values(localModes.value).map((m) => ({ value: m.id, label: `${m.emoji} ${m.name}`.trim() })),
+])
+
+function openModeNew() {
+  modeDraft.value = { id: '', isNew: true, name: '', emoji: '', prompt: '' }
+  modeError.value = ''
+}
+
+function openModeEdit(m: LocalMode) {
+  modeDraft.value = { id: m.id, isNew: false, name: m.name, emoji: m.emoji, prompt: m.prompt }
+  modeError.value = ''
+}
+
+function saveModeDraft() {
+  const m = modeDraft.value
+  if (!m) return
+  const name = m.name.trim()
+  const id = m.id.trim() || name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+  modeError.value = ''
+  if (!name) { modeError.value = 'Give the mode a name.'; return }
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(id)) { modeError.value = 'Use lowercase letters, numbers and dashes for the id.'; return }
+  if (localModes.value[id] && id !== m.id) { modeError.value = 'Another mode already uses this id.'; return }
+  if (!m.prompt.trim()) { modeError.value = 'Write the prompt this mode adds.'; return }
+  localModes.value = { ...localModes.value, [id]: { id, name, emoji: m.emoji.trim(), prompt: m.prompt.trim() } }
+  persistModes()
+  modeDraft.value = null
+  toast.success(m.isNew ? 'Mode created' : 'Mode saved')
+}
+
+async function deleteLocalMode(m: LocalMode) {
+  if (!await confirm({
+    title: `Delete ${m.name}?`,
+    text: 'The local mode is removed. Crew members that used it keep the prompt already added to their soul.',
+    confirmLabel: 'Delete',
+    danger: true,
+  })) return
+  const nextModes = { ...localModes.value }
+  delete nextModes[m.id]
+  localModes.value = nextModes
+  const assigned = { ...modeAssign.value }
+  for (const agentId of Object.keys(assigned)) if (assigned[agentId] === m.id) delete assigned[agentId]
+  modeAssign.value = assigned
+  persistModes()
+  toast.success('Deleted')
 }
 
 async function startChat(a: AgentPersona) {
@@ -418,7 +562,7 @@ async function revertPresetToBuiltin(p: AgentPreset) {
         :tabs="[
           { value: 'all', label: 'All', icon: 'lucide:users-round', count: agents.length },
           { value: 'rare', label: 'Rarely used', icon: 'lucide:user-cog', count: presets.length },
-          { value: 'modes', label: 'Modes', icon: 'lucide:layers', count: modes.length },
+          { value: 'modes', label: 'Modes', icon: 'lucide:layers', count: modes.length + Object.keys(localModes).length },
         ]"
       />
     </template>
@@ -458,6 +602,7 @@ async function revertPresetToBuiltin(p: AgentPreset) {
                 <div class="flex flex-wrap items-center gap-2">
                   <h3 class="truncate text-[17px] font-semibold text-fg">{{ a.name }}</h3>
                   <UiBadge v-if="a.id === defaultId || a.is_default" tone="accent">Default</UiBadge>
+                  <UiBadge v-if="modeFor(a.id)" tone="info" icon="lucide:wand-sparkles">{{ modeFor(a.id)?.name }}</UiBadge>
                 </div>
                 <p class="mt-0.5 truncate text-[13px] text-muted">
                   {{ a.theme || a.description || 'A friendly personality' }}
@@ -522,22 +667,64 @@ async function revertPresetToBuiltin(p: AgentPreset) {
       <UiSection
         v-else
         title="Modes"
-        description="Temporary prompt overlays for a single chat. Switch with /mode inside a conversation."
+        description="Prompt overlays. Local presets live in this browser and merge into a crew member's soul when you save them with that mode."
       >
-        <UiEmpty v-if="!modes.length" icon="lucide:layers" title="No modes configured" text="Modes are defined in [modes] in moltis.toml." />
-        <UiCard v-else :padded="false" class="divide-y divide-line">
-          <UiListItem
-            v-for="m in modes"
-            :key="m.id"
-            :title="m.name"
-            :subtitle="m.description || m.id"
-            icon="lucide:layers"
-            interactive
-            @click="viewingMode = m"
-          >
-            <template #trailing><UiBadge tone="neutral">{{ m.id }}</UiBadge></template>
-          </UiListItem>
-        </UiCard>
+        <template #actions>
+          <UiButton variant="solid" size="sm" icon="lucide:plus" @click="openModeNew">New mode</UiButton>
+        </template>
+        <div class="flex flex-col gap-4">
+          <div class="flex flex-col gap-2">
+            <div class="flex flex-wrap items-center gap-2 px-1">
+              <p class="text-sm font-semibold text-fg">Your modes</p>
+              <UiBadge tone="warning">Local preset</UiBadge>
+              <span class="text-xs text-faint">stored in this browser</span>
+            </div>
+            <UiEmpty v-if="!Object.keys(localModes).length" compact icon="lucide:wand-sparkles" title="No local modes yet" text="Create a working style and assign it to a crew member in their edit sheet.">
+              <template #action><UiButton variant="solid" icon="lucide:plus" @click="openModeNew">New mode</UiButton></template>
+            </UiEmpty>
+            <UiCard v-else :padded="false" class="divide-y divide-line">
+              <div v-for="(m, i) in Object.values(localModes)" :key="m.id" class="flex items-center gap-3.5 p-4 animate-fade-up" :style="{ animationDelay: `${i * 40}ms` }">
+                <span class="grid size-10 shrink-0 place-items-center rounded-full bg-surface-3 text-lg" aria-hidden="true">{{ m.emoji || '🎛️' }}</span>
+                <div class="min-w-0 flex-1">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <h3 class="truncate text-[15px] font-semibold text-fg">{{ m.name }}</h3>
+                    <UiBadge tone="neutral">{{ m.id }}</UiBadge>
+                    <UiBadge v-if="Object.values(modeAssign).includes(m.id)" tone="info">{{ Object.values(modeAssign).filter((id) => id === m.id).length }} assigned</UiBadge>
+                  </div>
+                  <p class="mt-0.5 truncate text-[13px] text-muted">{{ m.prompt }}</p>
+                </div>
+                <UiMenu
+                  :items="[
+                    { label: 'Edit', icon: 'lucide:pencil', onSelect: () => openModeEdit(m) },
+                    { label: 'Delete', icon: 'lucide:trash-2', danger: true, onSelect: () => deleteLocalMode(m) },
+                  ]"
+                />
+              </div>
+            </UiCard>
+          </div>
+
+          <div class="flex flex-col gap-2">
+            <div class="flex flex-wrap items-center gap-2 px-1">
+              <p class="text-sm font-semibold text-fg">Server modes</p>
+              <UiBadge tone="neutral">moltis.toml</UiBadge>
+              <span class="text-xs text-faint">session overlays — switch with /mode in chat</span>
+            </div>
+            <UiEmpty v-if="!modes.length" compact icon="lucide:layers" title="No server modes configured" text="Define them under [modes.presets] in moltis.toml." />
+            <UiCard v-else :padded="false" class="divide-y divide-line">
+              <UiListItem
+                v-for="m in modes"
+                :key="m.id"
+                :title="m.name"
+                :subtitle="m.description || m.id"
+                icon="lucide:layers"
+                interactive
+                @click="viewingMode = m"
+              >
+                <template #trailing><UiBadge tone="neutral">{{ m.id }}</UiBadge></template>
+              </UiListItem>
+            </UiCard>
+          </div>
+        </div>
       </UiSection>
     </template>
 
@@ -547,7 +734,10 @@ async function revertPresetToBuiltin(p: AgentPreset) {
         <div class="flex items-center gap-3 rounded-2xl border border-line bg-surface-2 p-3">
           <UiAgentAvatar :id="editing.id || 'new-crew'" :name="editing.name" :size="64" :seed="previewAvatar.seed" :style="previewAvatar.style" />
           <div class="min-w-0">
-            <p class="truncate text-[15px] font-semibold text-fg">{{ editing.name || 'New crew member' }}</p>
+            <div class="flex items-center gap-2">
+              <p class="truncate text-[15px] font-semibold text-fg">{{ editing.name || 'New crew member' }}</p>
+              <UiBadge v-if="modeFor(editing.id)" tone="info" icon="lucide:wand-sparkles">{{ modeFor(editing.id)?.name }}</UiBadge>
+            </div>
             <p class="truncate text-[13px] text-muted">{{ editing.theme || 'How they look in lists and chat' }}</p>
           </div>
         </div>
@@ -564,6 +754,12 @@ async function revertPresetToBuiltin(p: AgentPreset) {
           <UiField label="Look" hint="Pick their avatar. Lists and chat use it.">
             <AgentAvatarPicker v-model="editing.avatar" />
           </UiField>
+          <UiField label="Mode" hint="Local preset: its prompt is appended to their soul when you save.">
+            <UiSelect v-model="editing.modeId" :options="modeOptions" />
+          </UiField>
+          <p v-if="editing.modeId && localModes[editing.modeId]" class="rounded-xl border border-line bg-surface-2 p-3 text-[13px] leading-snug whitespace-pre-wrap text-muted">
+            {{ localModes[editing.modeId]?.prompt }}
+          </p>
           <UiField label="Id" hint="Lowercase letters, numbers and dashes. Can't change later.">
             <UiInput v-model="editing.id" :disabled="!editing.isNew" placeholder="scout" class="font-mono" />
           </UiField>
@@ -617,8 +813,16 @@ async function revertPresetToBuiltin(p: AgentPreset) {
           <UiButton variant="ghost" size="sm" :icon-right="editing.advanced ? 'lucide:chevron-up' : 'lucide:chevron-down'" @click="editing.advanced = !editing.advanced">
             {{ editing.advanced ? 'Hide raw TOML' : 'Edit raw TOML' }}
           </UiButton>
-          <UiField v-if="editing.advanced" label="Preset TOML" hint="Only touch this if you know the preset format.">
-            <UiTextarea v-model="editing.toml" :rows="8" mono @input="editing.tomlDirty = true" />
+          <UiField
+            v-if="editing.advanced"
+            :label="editing.tomlGenerated ? 'Preset TOML · Generated from the form' : 'Preset TOML'"
+            :hint="editing.tomlGenerated
+              ? 'No preset file existed, so this mirrors the sheet. Review before saving.'
+              : 'Loaded from this agent\'s preset. Only touch this if you know the preset format.'"
+            :error="tomlError"
+          >
+            <div v-if="detailLoading" class="flex flex-col gap-2"><UiSkeleton class="h-4 w-40" /><UiSkeleton class="h-32" /></div>
+            <UiTextarea v-else v-model="editing.toml" :rows="10" mono @input="editing.tomlDirty = true" />
           </UiField>
         </UiSection>
 
@@ -627,6 +831,32 @@ async function revertPresetToBuiltin(p: AgentPreset) {
       <template #footer>
         <UiButton variant="ghost" @click="editing = null">Cancel</UiButton>
         <UiButton variant="solid" type="submit" form="agent-form" :loading="saving">Save</UiButton>
+      </template>
+    </UiSheet>
+
+    <!-- Local mode create / edit -->
+    <UiSheet v-model:open="modeDraftOpen" :title="modeDraft?.isNew ? 'New local mode' : `Edit ${modeDraft?.name}`" description="A local preset. Stored in this browser; its prompt is merged into the crew member's soul when you save with it.">
+      <form v-if="modeDraft" id="mode-form" class="flex flex-col gap-4" @submit.prevent="saveModeDraft">
+        <div class="grid gap-4 sm:grid-cols-[1fr_5.5rem]">
+          <UiField label="Name" required>
+            <UiInput v-model="modeDraft.name" placeholder="Incident response" autofocus />
+          </UiField>
+          <UiField label="Emoji">
+            <UiInput v-model="modeDraft.emoji" placeholder="🚨" maxlength="4" />
+          </UiField>
+        </div>
+        <UiField label="Id" hint="Used to assign the mode. Can't change later.">
+          <UiInput v-model="modeDraft.id" :disabled="!modeDraft.isNew" placeholder="incident" class="font-mono" />
+        </UiField>
+        <UiField label="Prompt" hint="Appended to the crew member's soul when you save them with this mode.">
+          <UiTextarea v-model="modeDraft.prompt" :rows="6" autoresize placeholder="Prioritise impact, timeline, mitigation, rollback and clear status updates." />
+        </UiField>
+        <UiField label="Tool policy" hint="Modes are prompt overlays only: restrict tools with the crew member's own tools and skills fields." />
+        <p v-if="modeError" class="text-[13px] text-danger" role="alert">{{ modeError }}</p>
+      </form>
+      <template #footer>
+        <UiButton variant="ghost" @click="modeDraft = null">Cancel</UiButton>
+        <UiButton variant="solid" type="submit" form="mode-form">Save mode</UiButton>
       </template>
     </UiSheet>
 
