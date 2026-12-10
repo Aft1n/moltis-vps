@@ -2,7 +2,7 @@
 // one chat store, one controllable TTS player. The same engines chat already uses — no second stack.
 import type { ChatMessage } from '~/api/chat'
 import { transcribe } from '~/api/chat'
-import { errMsg } from '~/api/shared'
+import { errMsg, whenConnected } from '~/api/shared'
 import { moltis } from '~/core/rpc'
 import { useChatStore } from '~/stores/chat'
 import { probeVoiceCapabilities, serverTtsConfigured, sttMode, sttUnavailable, ttsMode } from '~/composables/useVoiceCapabilities'
@@ -530,8 +530,16 @@ export function useTalkingMode(sessionKey: string) {
     return (sttMode.value === 'server' && canRecord) || dictationSupported()
   }
 
-  async function start() {
+  async function waitForCapabilities() {
+    // Probe can no-op while the socket is still connecting; give it a moment, then fall back.
+    if (moltis.state.status !== 'connected') {
+      await Promise.race([whenConnected(), new Promise((resolve) => setTimeout(resolve, 2000))])
+    }
     await probeVoiceCapabilities()
+  }
+
+  async function start() {
+    await waitForCapabilities()
     if (disposed) return
     error.value = null
     note.value = ''
@@ -557,7 +565,7 @@ export function useTalkingMode(sessionKey: string) {
   /** Mount entry: granted permission starts hands-free; otherwise wait for a visible gesture. */
   async function enterLive() {
     disposed = false
-    await probeVoiceCapabilities()
+    await waitForCapabilities()
     if (disposed) return
     const p = await microphonePermission()
     if (disposed) return
@@ -616,6 +624,7 @@ export function useTalkingMode(sessionKey: string) {
   }
 
   function dispose() {
+    if (disposed) return
     disposed = true
     stopDictation()
     cancelUtterance()

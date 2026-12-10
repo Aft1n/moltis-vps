@@ -31,11 +31,15 @@ onMounted(() => {
 
 onBeforeUnmount(() => tm.dispose())
 
+function exitMode() {
+  tm.dispose()
+  router.push(chatPath.value)
+}
+
 function onKey(e: KeyboardEvent) {
   if (history.value) return
   if (e.key === 'Escape') {
-    tm.dispose()
-    router.push(chatPath.value)
+    exitMode()
     return
   }
   if (e.key !== ' ' || e.repeat) return
@@ -62,7 +66,7 @@ useEventListener(window, 'keydown', onKey)
         @click="tm.toggleCaptions()"
       />
       <UiButton variant="ghost" size="sm" icon="lucide:scroll-text" @click="history = true">History</UiButton>
-      <UiIconButton icon="lucide:x" label="Close and return to chat" :to="chatPath" variant="soft" size="sm" />
+      <UiIconButton icon="lucide:x" label="Exit live mode" variant="soft" size="md" @click="exitMode" />
     </header>
 
     <main class="relative z-10 flex min-h-0 flex-1 flex-col">
