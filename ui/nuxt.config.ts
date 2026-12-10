@@ -10,6 +10,11 @@ const upstreamOrigin = new URL(target).origin
 export default defineNuxtConfig({
   compatibilityDate: '2026-12-01',
   ssr: false,
+  // Stamped once per build; the pwa plugin registers /service-worker.js?v=<this> so a deploy is a new URL
+  // and the Cloudflare edge (which caches .js for hours) cannot serve a phone a stale worker.
+  runtimeConfig: {
+    public: { serviceWorkerVersion: process.env.GITHUB_SHA || process.env.NUXT_BUILD_ID || String(Date.now()) },
+  },
   devtools: { enabled: false },
   modules: ['@pinia/nuxt', '@vueuse/nuxt', '@vite-pwa/nuxt', '@nuxt/icon', 'motion-v/nuxt'],
   css: ['~/assets/css/main.css'],
@@ -55,7 +60,7 @@ export default defineNuxtConfig({
   // PWA: installable app shell, offline fallback, media caching, web push (app/sw/push.js).
   pwa: {
     registerType: 'autoUpdate',
-    injectRegister: 'auto',
+    injectRegister: false,
     manifest: {
       name: 'Moltis',
       short_name: 'Moltis',

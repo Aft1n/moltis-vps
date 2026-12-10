@@ -3,7 +3,7 @@ export default defineNuxtPlugin(() => {
   const toast = useToast()
   const FLAG = 'moltis-sw-updated'
 
-  if ('serviceWorker' in navigator) {
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
     const hadController = !!navigator.serviceWorker.controller
     // A new worker replaced the old one mid-session: reload once so the page uses the new build.
     navigator.serviceWorker.addEventListener('controllerchange', () => {
@@ -13,10 +13,25 @@ export default defineNuxtPlugin(() => {
       sessionStorage.setItem(FLAG, '1')
       setTimeout(() => location.reload(), 300)
     })
-    // Keep the worker fresh while the app is open (mobile browsers keep tabs alive for days).
-    const update = () => navigator.serviceWorker.getRegistration().then((r) => r?.update()).catch(() => {})
-    setInterval(update, 60_000)
-    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') update() })
+    // Registered by hand (the PWA module's injectRegister is off): the build-stamped query is a new URL
+    // per deploy, so Cloudflare's .js cache cannot hand a phone the previous worker.
+    try {
+      const version = useRuntimeConfig().public.serviceWorkerVersion
+      navigator.serviceWorker.register(`/service-worker.js?v=${encodeURIComponent(version)}`, { scope: '/', updateViaCache: 'none' })
+        .then((registration) => {
+          registration.addEventListener('updatefound', () => {
+            const next = registration.installing
+            next?.addEventListener('statechange', () => {
+              if (next.state === 'installed') registration.waiting?.postMessage({ type: 'SKIP_WAITING' })
+            })
+          })
+          // Keep the worker fresh while the app is open (mobile browsers keep tabs alive for days).
+          const update = () => registration.update().catch(() => {})
+          setInterval(update, 60_000)
+          document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') update() })
+        })
+        .catch(() => {})
+    } catch {}
     navigator.serviceWorker.addEventListener('message', (e) => {
       if (e.data?.type === 'navigate' && typeof e.data.url === 'string') navigateTo(e.data.url)
     })
