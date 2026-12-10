@@ -122,6 +122,13 @@ export function sessionTitle(entry: SessionEntry): string {
   return 'Chat'
 }
 
+/** Server entries refresh cached ones; cached rows stay until an explicit delete event. */
+function mergeSessionEntries(cached: SessionEntry[], server: SessionEntry[]): SessionEntry[] {
+  const byKey = new Map(cached.map((e) => [e.key, e]))
+  for (const entry of server) byKey.set(entry.key, { ...byKey.get(entry.key), ...entry })
+  return [...byKey.values()].sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt))
+}
+
 export function groupByDate(items: SessionItem[], now = Date.now()): { label: string; items: SessionItem[] }[] {
   const day = 86_400_000
   const buckets: { label: string; test: (t: number) => boolean }[] = [
@@ -233,13 +240,14 @@ export const useSessions = createSharedComposable((): SessionsState => {
     if (!opts.silent) loading.value = true
     try {
       const page = await api<SessionsPage>(`/api/sessions?limit=200${opts.includeArchived ? '&includeArchived=true' : ''}`)
-      entries.value = asArray<SessionEntry>(page, 'sessions')
+      entries.value = mergeSessionEntries(entries.value, asArray<SessionEntry>(page, 'sessions'))
       hasMore.value = page.hasMore ?? false
       cursor.value = page.nextCursor ?? null
-      total.value = page.total ?? entries.value.length
+      total.value = entries.value.length
       error.value = null
       stale.value = false
       saveSync(SESSIONS_CACHE, entries.value)
+      void chat.prefetch(entries.value.map((e) => e.key))
       if (opts.purge !== false) void purgeEmpty()
     } catch (e) {
       // Keep the cached list on screen: a stale list is better than an error page.
@@ -415,7 +423,14 @@ export const useSessions = createSharedComposable((): SessionsState => {
     if (timer) clearTimeout(timer)
     timer = setTimeout(() => { refresh({ silent: true }) }, 600)
   }
-  on('session', schedule)
+  on<{ kind?: string; sessionKey?: string }>('session', (p) => {
+    if (p.kind === 'deleted' && p.sessionKey) {
+      entries.value = entries.value.filter((e) => e.key !== p.sessionKey)
+      saveSync(SESSIONS_CACHE, entries.value)
+      chat.dropCache(p.sessionKey)
+    }
+    schedule()
+  })
   on('chat', (p: { state?: string }) => {
     if (p.state === 'final' || p.state === 'error' || p.state === 'aborted' || p.state === 'session_cleared' || p.state === 'channel_user') schedule()
   })

@@ -10,6 +10,7 @@ const toast = useToast()
 const { confirm } = useConfirm()
 const { sessions, loading, error, stale, hasMore, refresh, loadMore, search, rename, archive, remove, share, generateTitle } = useSessions()
 
+const online = useOnline()
 const activeKey = computed(() => (route.path.startsWith('/c/') ? decodeURIComponent(String(route.params.key ?? '')) : ''))
 const showArchived = ref(false)
 const query = ref('')
@@ -135,9 +136,9 @@ function rel(ts: number) {
     </div>
 
     <ChatDefaultChatCard @navigate="emit('navigate')" />
-    <div v-if="stale" class="flex shrink-0 items-center gap-1.5 px-3 pb-1 text-[11px] text-faint">
-      <Icon name="lucide:history" class="size-3" aria-hidden="true" />
-      Cached · updating…
+    <div v-if="stale && online" class="flex shrink-0 items-start gap-1.5 px-3 pb-1 text-[11px] leading-tight text-faint" role="status" aria-live="polite">
+      <Icon name="lucide:history" class="mt-px size-3" aria-hidden="true" />
+      <span class="flex flex-col"><strong class="font-semibold text-muted">Saved</strong><span>updating…</span></span>
     </div>
 
     <div class="scroll-y min-h-0 flex-1 px-2 pb-3">

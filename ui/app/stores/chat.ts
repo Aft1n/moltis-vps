@@ -203,16 +203,17 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   /** Load a conversation from IndexedDB before the socket answers. */
-  async function hydrateCache(key: string) {
+  async function hydrateCache(key: string): Promise<boolean> {
     const v = viewOf(key)
-    if (v.loaded) return
+    if (v.loaded) return v.cached === true
     const env = await cacheGet<{ messages: ChatMessage[] }>(chatCacheKey(key))
     const cached = env?.data.messages
-    if (!cached?.length) return
+    if (!cached?.length) return false
     v.messages = cached.map((m) => ({ ...m, streaming: false, pending: false }))
     v.loaded = true
     v.historyLoaded = false
     v.cached = true
+    return true
   }
 
   function dropCache(key: string) {
@@ -222,8 +223,84 @@ export const useChatStore = defineStore('chat', () => {
     saveSync(CHAT_KEYS_INDEX, chatCacheKeys().filter((k) => k !== key))
   }
 
+  // ── idle prefetch ──────────────────────────────────────────
+  // Warm the newest 10 sessions while the browser is idle, so the next visit paints from cache.
+  const PREFETCH_KEYS = 10
+  const PREFETCH_COOLDOWN_MS = 5 * 60_000
+  let prefetchGen = 0
+  let prefetchHandle: number | null = null
+  let lastPrefetchAt = 0
+
+  function idle(fn: () => void): number {
+    if (typeof requestIdleCallback === 'function') return requestIdleCallback(fn, { timeout: 1500 }) as unknown as number
+    return setTimeout(fn, 200) as unknown as number
+  }
+
+  function cancelPrefetch() {
+    prefetchGen++
+    if (prefetchHandle === null) return
+    if (typeof cancelIdleCallback === 'function') cancelIdleCallback(prefetchHandle)
+    clearTimeout(prefetchHandle)
+    prefetchHandle = null
+  }
+
+  async function prefetch(keys: string[]) {
+    if (!keys.length || (typeof navigator !== 'undefined' && !navigator.onLine)) return
+    if (Date.now() - lastPrefetchAt < PREFETCH_COOLDOWN_MS) return
+    lastPrefetchAt = Date.now()
+    const gen = ++prefetchGen
+    const queue = keys.slice(0, PREFETCH_KEYS)
+    const step = async () => {
+      prefetchHandle = null
+      if (gen !== prefetchGen) return
+      const key = queue.shift()
+      if (!key) return
+      // Skip only the conversation already open and reconciled; Launchpad itself is a prefetch target.
+      if (key === activeKey.value && views[key]?.historyLoaded) {
+        prefetchHandle = idle(step)
+        return
+      }
+      try {
+        const page = await fetchHistory(key, { limit: 120 })
+        const loaded = historyToMessages(page.history, key)
+        const env = await cacheGet<{ messages: ChatMessage[] }>(chatCacheKey(key))
+        const merged = mergeMessages(loaded, env?.data.messages ?? [])
+        await cacheSet(chatCacheKey(key), { messages: merged.slice(-CHAT_CACHE_CAP) })
+        touchChatCacheKey(key)
+      } catch { /* a prefetch failure must not surface */ }
+      if (gen === prefetchGen) prefetchHandle = idle(step)
+    }
+    // Wait a beat so prefetch never competes with the first paint or its own revalidation request.
+    prefetchHandle = setTimeout(() => { prefetchHandle = idle(step) }, 500) as unknown as number
+  }
+
   // ── history ────────────────────────────────────────────────
-  async function loadLatest(key: string) {
+  /** Server history wins per message id; cached messages the server no longer returns survive. */
+  function mergeMessages(server: ChatMessage[], existing: ChatMessage[]): ChatMessage[] {
+    const out = server.slice()
+    const seen = new Set(out.map((m) => m.id))
+    const extras: ChatMessage[] = []
+    for (const m of existing) {
+      if (seen.has(m.id)) continue
+      const keep = m.streaming || m.pending || m.historyIndex !== undefined ||
+        (m.role === 'user' && (m.runId !== undefined || m.seq !== undefined))
+      if (!keep) continue
+      extras.push(m)
+      seen.add(m.id)
+    }
+    out.push(...extras)
+    // Stable order: server numbering first, live/optimistic messages after it.
+    return out.sort((a, b) => {
+      const ai = a.historyIndex
+      const bi = b.historyIndex
+      if (ai === undefined && bi === undefined) return 0
+      if (ai === undefined) return 1
+      if (bi === undefined) return -1
+      return ai - bi
+    })
+  }
+
+  async function loadLatest(key: string, opts: { replace?: boolean } = {}) {
     const v = viewOf(key)
     const page = await fetchHistory(key, { limit: 120 })
     const loaded = historyToMessages(page.history, key)
@@ -235,12 +312,14 @@ export const useChatStore = defineStore('chat', () => {
     }
     const loadedRuns = new Set(loaded.filter((m) => m.role === 'user' && m.runId).map((m) => m.runId))
     // Keep what history cannot know yet: optimistic sends and live output of a running reply.
-    const live = v.messages.filter((m) =>
+    const previous = v.messages
+    const live = previous.filter((m) =>
       (m.pending && !(m.seq !== undefined && m.seq <= maxSeq)) ||
       (m.streaming && m.historyIndex === undefined) ||
       (m.role === 'user' && m.historyIndex === undefined && m.runId && !loadedRuns.has(m.runId) && !m.failed),
     )
-    v.messages = [...loaded, ...live]
+    // Reconcile instead of blanking: cached messages the server dropped remain until an explicit delete.
+    v.messages = opts.replace ? [...loaded, ...live] : mergeMessages(loaded, previous)
     v.queue = v.queue.filter((m) => (m.seq ?? 0) > maxSeq)
     v.hasMore = page.hasMore
     v.nextCursor = page.nextCursor
@@ -295,49 +374,58 @@ export const useChatStore = defineStore('chat', () => {
     if (activeKey.value !== key) context.value = null
     activeKey.value = key
     const my = ++openSeq
+    cancelPrefetch()
     const v = viewOf(key)
     const st = statusFor(key)
     st.unread = false
-    await hydrateCache(key)
+    const cached = await hydrateCache(key)
     if (opts.isNew) {
       v.loaded = true
       v.historyLoaded = true
       v.cached = false
     }
-    let history: Promise<void> = Promise.resolve()
-    if (!v.historyLoaded || stale.has(key)) {
-      v.loading = !v.loaded
-      if (!v.cached) v.error = null
-      history = loadLatest(key)
-        .catch((e) => { if (!v.messages.length) v.error = errMsg(e, 'Failed to load conversation') })
-        .finally(() => { v.loading = false })
-    }
-    // Offline: cached messages are already on screen; retry this exact view once the socket returns.
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      const off = moltis.onReady(() => { off(); void open(key) })
-      await history
-      return
-    }
-    try {
-      await whenConnected()
-      const params: Record<string, unknown> = { key, include_history: false }
-      if (opts.projectId) params.project_id = opts.projectId
-      const sw = await rpc<SwitchPayload>('sessions.switch', params)
-      await history
-      if (sw?.entry?.model) sessionModels[key] = sw.entry.model
-      if (sw?.replying) {
-        st.replying = true
-        st.voicePending = sw.voicePending === true
-        if (sw.thinkingText) { st.thinkingText = sw.thinkingText; st.thinking = true }
-        await resumeRun(key)
-      } else {
-        settle(st)
+    const reconcile = async () => {
+      let history: Promise<void> = Promise.resolve()
+      if (!v.historyLoaded || stale.has(key)) {
+        v.loading = !v.loaded
+        if (!v.cached) v.error = null
+        history = loadLatest(key)
+          .catch((e) => { if (!v.messages.length) v.error = errMsg(e, 'Failed to load conversation') })
+          .finally(() => { v.loading = false })
       }
-      if (my === openSeq) scheduleContext()
-    } catch (e) {
-      if (!v.loaded) v.error = errMsg(e, 'Failed to open conversation')
+      // Offline: cached messages are already on screen; retry this exact view once the socket returns.
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        const off = moltis.onReady(() => { off(); void open(key) })
+        await history
+        return
+      }
+      try {
+        await whenConnected()
+        const params: Record<string, unknown> = { key, include_history: false }
+        if (opts.projectId) params.project_id = opts.projectId
+        const sw = await rpc<SwitchPayload>('sessions.switch', params)
+        await history
+        if (sw?.entry?.model) sessionModels[key] = sw.entry.model
+        if (sw?.replying) {
+          st.replying = true
+          st.voicePending = sw.voicePending === true
+          if (sw.thinkingText) { st.thinkingText = sw.thinkingText; st.thinking = true }
+          await resumeRun(key)
+        } else {
+          settle(st)
+        }
+        if (my === openSeq) scheduleContext()
+      } catch (e) {
+        if (!v.loaded) v.error = errMsg(e, 'Failed to open conversation')
+      }
+      await history
     }
-    await history
+    // Cached content is the first paint: reconciliation runs after it, never before or beside it.
+    if (cached) {
+      const start = () => { void reconcile() }
+      if (typeof requestIdleCallback === 'function') requestIdleCallback(start, { timeout: 400 })
+      else setTimeout(start, 16)
+    } else await reconcile()
   }
 
   /** Start a fresh conversation (`session:<uuid>`); the server creates it on switch and inherits the agent. */
@@ -504,7 +592,7 @@ export const useChatStore = defineStore('chat', () => {
     const pending = notice(key, 'Compacting conversation…')
     try {
       await rpc('chat.compact', { _session_key: key }, 300_000)
-      await loadLatest(key)
+      await loadLatest(key, { replace: true })
     } finally {
       dismiss(pending.id)
     }
@@ -960,6 +1048,7 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   function onUserMessage(key: string, st: SessionStatus, v: SessionView | undefined, p: ChatPayload) {
+    scheduleCache(key)
     if (key === 'main') {
       entryDigestCount = entryDigestTally() + 1
       try { localStorage.setItem(ENTRY_DIGEST_COUNT_KEY, String(entryDigestCount)) } catch { /* private mode */ }
@@ -1047,6 +1136,6 @@ export const useChatStore = defineStore('chat', () => {
     view, messages, queue, status, replying, anyReplying, model,
     statusOf, open, newSession, loadOlder, reload, send, steer, sendVoice, abort, cancelQueued, clear, compact, retry,
     continueRun, resolveApproval, voiceIt, rate, forkFrom, setModel, runSlash, refreshContext, rawPrompt,
-    fullContext, refreshPromptMemory, dismiss, dropCache,
+    fullContext, refreshPromptMemory, dismiss, dropCache, prefetch,
   }
 })

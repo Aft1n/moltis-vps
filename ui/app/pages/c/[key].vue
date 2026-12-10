@@ -35,7 +35,8 @@ onBeforeRouteLeave(() => {
 const view = computed(() => chat.view)
 const status = computed(() => chat.statusOf(key.value))
 const online = useOnline()
-const cacheStale = computed(() => conn.stale || sessions.stale.value || view.value?.cached === true)
+// Revalidating only makes sense online; offline is covered by the connection banner.
+const cacheStale = computed(() => online.value && (conn.stale || sessions.stale.value || view.value?.cached === true))
 const agentEmoji = computed(() => (conn.identity as { emoji?: string }).emoji)
 const agentName = computed(() => conn.identity.name || 'Moltis')
 const empty = computed(() => view.value?.loaded && !chat.messages.length && !chat.queue.length && !status.value.thinking)
@@ -337,7 +338,9 @@ function openImage(url: string, all: { url: string; name?: string }[]) {
     <header class="flex h-12 shrink-0 items-center gap-2 border-b border-line px-3 sm:px-5">
       <div class="flex min-w-0 flex-1 items-center gap-2">
         <h1 class="truncate text-[15px] font-semibold text-fg">{{ title }}</h1>
-        <UiBadge v-if="cacheStale" tone="neutral" icon="lucide:history">Cached · updating…</UiBadge>
+        <div v-if="cacheStale" class="flex flex-col rounded-pill border border-line bg-surface-2/60 px-2.5 py-1 text-[10px] leading-tight text-faint" role="status" aria-live="polite">
+          <span class="font-semibold text-muted">Saved</span><span>updating…</span>
+        </div>
         <UiBadge v-if="session?.kind === 'channel'" tone="info" icon="lucide:messages-square">Channel</UiBadge>
         <UiBadge v-else-if="session?.kind === 'cron'" tone="warning" icon="lucide:alarm-clock">Routine</UiBadge>
         <UiBadge v-if="pendingProject" tone="accent" icon="lucide:folder-plus">New in {{ pendingProjectLabel }}</UiBadge>
@@ -494,7 +497,7 @@ function openImage(url: string, all: { url: string; name?: string }[]) {
         :disabled="!online || conn.status !== 'connected'"
         :transcribing="voiceState === 'transcribing'"
         :placeholder="view?.commandMode ? 'Shell command…' : `Message ${agentName}`"
-        :disabled-hint="!online ? 'Offline — showing saved chats' : 'Waiting for connection…'"
+        :disabled-hint="!online ? 'Offline — saved chats' : 'Waiting for connection…'"
         autofocus
         @send="send"
         @steer="steer"

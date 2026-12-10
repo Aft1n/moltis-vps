@@ -19,7 +19,7 @@ async function signIn() {
       >
         <template v-if="!online">
           <Icon name="lucide:wifi-off" class="size-4" aria-hidden="true" />
-          Offline — showing saved chats.
+          Offline — saved chats.
         </template>
         <template v-else-if="conn.status === 'unauthorized'">
           <Icon name="lucide:lock-keyhole" class="size-4" aria-hidden="true" />
