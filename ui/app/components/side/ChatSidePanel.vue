@@ -10,7 +10,6 @@ const props = defineProps<{
   messages: ChatMessage[]
   sessionKey: string
   status: { replying: boolean; thinking: boolean }
-  initialTab?: 'visuals' | 'sources' | 'ask'
   initialQuestion?: string
   /** A live page handed over by a `browser` block. */
   browser?: { url: string; title?: string; reason?: string } | null
@@ -584,6 +583,7 @@ watch(() => selected.value?.messages.length, () => {
         </div>
       </div>
     </div>
+
     <UiDialog v-model:open="renaming.open" title="Rename sidechat" description="Only the card title changes.">
       <form id="canvas-rename" @submit.prevent="saveRename">
         <UiField label="Title">
