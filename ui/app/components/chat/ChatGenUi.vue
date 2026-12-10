@@ -2,6 +2,48 @@
 // Renders agent-authored UI blocks (see app/utils/genui.ts) with the app's design tokens.
 // Data-only: JSON in, curated components out. Raw HTML artifacts are opt-in (Settings → Appearance).
 import type { GenBlock, GenTreeNode } from '~/utils/genui'
+import { useSessions } from '~/api/sessions'
+
+const { sessions } = useSessions()
+const router = useRouter()
+
+const SESSIONS_MAX = 8
+const sessionsQuery = (b: GenBlock) => (b.query ?? '').trim().toLowerCase()
+
+/** Known chats for a `sessions` block: exact `keys` win, else a case-insensitive title/preview query. */
+function sessionRows(b: GenBlock): { key: string; title: string; snippet: string; updatedAt: number; agentId: string | null }[] {
+  const limit = Math.min(Math.max(1, Number(b.limit) || 4), SESSIONS_MAX)
+  // Keys may arrive percent-encoded; match the store's raw key too.
+  const rawKey = (k: string) => { try { return decodeURIComponent(k) } catch { return k } }
+  const known = (k: string) => sessions.value.find((s) => s.key === k || s.key === rawKey(k))
+  if (b.keys?.length) {
+    return b.keys.slice(0, limit).map((k) => {
+      const hit = known(k)
+      return { key: k, title: hit?.title ?? '', snippet: hit?.preview ?? '', updatedAt: hit?.updatedAt ?? 0, agentId: hit?.agentId ?? null }
+    })
+  }
+  const q = sessionsQuery(b)
+  const rows = (q
+    ? sessions.value.filter((s) => `${s.title} ${s.preview ?? ''}`.toLowerCase().includes(q))
+    : sessions.value
+  ).slice(0, limit)
+  return rows.map((s) => ({ key: s.key, title: s.title, snippet: s.preview ?? '', updatedAt: s.updatedAt, agentId: s.agentId }))
+}
+/** Session keys may arrive already encoded; decode first so the route helper never double-encodes. */
+function sessionHref(key: string): string {
+  let raw = key
+  try { raw = decodeURIComponent(key) } catch { /* keep as-is */ }
+  return `/c/${encodeURIComponent(raw)}`
+}
+function openSession(key: string) { void router.push(sessionHref(key)) }
+function sessionTime(ts: number): string {
+  if (!ts) return ''
+  const d = Date.now() - ts
+  if (d < 60_000) return 'now'
+  if (d < 3_600_000) return `${Math.floor(d / 60_000)}m ago`
+  if (d < 86_400_000) return `${Math.floor(d / 3_600_000)}h ago`
+  return new Date(ts).toLocaleDateString([], { month: 'short', day: 'numeric' })
+}
 
 const props = withDefaults(defineProps<{ blocks: GenBlock[]; variant?: 'native' | 'a2ui' }>(), { variant: 'native' })
 const emit = defineEmits<{ image: [url: string]; action: [text: string] }>()
@@ -835,6 +877,41 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
       </div>
 
       <template v-else-if="b.type === 'embed'" />
+
+      <!-- session picker: the agent proposes existing conversations instead of guessing -->
+      <div v-else-if="b.type === 'sessions'" class="overflow-hidden rounded-2xl border border-line bg-surface-2/40">
+        <div class="border-b border-line px-3 py-2.5">
+          <p class="text-[13.5px] font-medium text-fg">{{ b.title || 'Which chat should this go in?' }}</p>
+          <p v-if="b.description" class="mt-0.5 text-[12.5px] text-muted">{{ b.description }}</p>
+        </div>
+        <div class="max-h-64 overflow-y-auto divide-y divide-line">
+          <div
+            v-for="row in sessionRows(b)" :key="row.key"
+            class="flex items-center gap-2.5 px-3 py-2"
+          >
+            <UiAgentAvatar v-if="row.agentId" :id="row.agentId" :name="row.title || row.key" :size="24" />
+            <span v-else class="size-2.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
+            <span class="min-w-0 flex-1">
+              <span class="block truncate text-[13px] font-medium text-fg">{{ row.title || 'Untitled chat' }}</span>
+              <span class="block truncate text-[11.5px] text-faint">
+                <span v-if="row.updatedAt">{{ sessionTime(row.updatedAt) }}</span>
+                <span v-if="row.updatedAt && row.snippet"> · </span>
+                <span v-if="row.snippet">{{ row.snippet }}</span>
+              </span>
+            </span>
+            <button
+              type="button"
+              class="press shrink-0 rounded-pill border border-line bg-surface-2 px-2.5 py-1 text-[12px] text-fg hover:border-accent hover:text-accent"
+              :aria-label="`Open ${row.title || 'untitled chat'}`"
+              @click="openSession(row.key)"
+            >Open</button>
+          </div>
+          <p v-if="!sessionRows(b).length" class="px-3 py-3 text-[12.5px] text-muted">No related chats yet — start one</p>
+        </div>
+        <div class="border-t border-line px-3 py-1.5">
+          <button type="button" class="text-[12px] text-muted underline-offset-2 hover:text-fg hover:underline" aria-label="Start a new chat" @click="router.push('/')">New chat</button>
+        </div>
+      </div>
 
       <!-- raw HTML artifact: only when the user opted in (Settings → Appearance) -->
       <iframe v-else-if="b.type === 'html' && b.html && htmlOn" :srcdoc="b.html" sandbox="allow-scripts" class="h-72 w-full rounded-2xl border border-line bg-white" />

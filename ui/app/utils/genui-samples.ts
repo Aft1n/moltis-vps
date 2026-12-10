@@ -13,6 +13,7 @@ export const SAMPLES: GenBlock[] = [
   { type: 'progress', title: 'Context used', percent: 38, hint: 'of what I can hold' },
   { type: 'kv', pairs: [{ k: 'Region', v: 'hel1' }, { k: 'Version', v: '20261023.01' }, { k: 'Models', v: '40' }, { k: 'Provider', v: 'custom-opendesign' }] },
   { type: 'callout', tone: 'warning', title: 'Heads up', text: 'The domain is public; a passkey is safer than a password.' },
+  { type: 'sessions', title: 'Which chat should this go in?', description: 'I found a few conversations about renting a car in Cyprus.', query: 'cyprus', limit: 3 },
   { type: 'gauge', title: 'Budget used', value: 62, max: 100 },
   { type: 'donut', title: 'Crew time', segments: [{ label: 'Muse', value: 12 }, { label: 'Scout', value: 7 }, { label: 'Forge', value: 9 }] },
   { type: 'heatmap', title: 'Activity', cells: Array.from({ length: 35 }, (_, i) => ({ day: String(i % 7), week: Math.floor(i / 7), value: (i * 13) % 9 })) },

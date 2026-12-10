@@ -43,6 +43,15 @@ Rules:
 - For long step-by-step work prefer `checklist` or `timeline`; for numbers over time `chart`; for comparisons `table`.
 - Links must be absolute https URLs. Images must be absolute https URLs or `/api/sessions/<key>/media/<file>`.
 
+## Sessions picker
+
+When the user's new task likely belongs to an existing conversation and you are unsure which, emit a `sessions` block with a short `query` instead of asking in prose or guessing. Do not invent session keys; query only.
+
+```ui
+{ "blocks": [ { "type": "sessions", "title": "Which chat should this go in?", "description": "I found a few conversations about Cyprus.", "query": "cyprus", "limit": 4 } ] }
+```
+Fields: `title?`, `description?`, `query?` (case-insensitive match on title and last-message snippet, newest first), `limit?` (default 4, max 8), `keys?` (exact session keys, only when the user gave them). The app renders Open buttons that navigate to the chat — never fabricate keys.
+
 ## Recipes
 
 ### Research & local recommendations (e.g. car rentals in Cyprus)
@@ -138,6 +147,13 @@ Lead line with the price range, then `table` (Item · Price · Spec · Where · 
 ```ui
 { "blocks": [ { "type": "gallery", "images": [ { "url": "/api/sessions/main/media/shot.png", "name": "Screenshot" } ] } ] }
 ```
+
+### sessions — pick an existing conversation
+```ui
+{ "blocks": [ { "type": "sessions", "title": "Which chat should this go in?", "description": "I found a few conversations about Cyprus.",
+  "query": "cyprus", "limit": 4, "keys": ["session:abc123"] } ] }
+```
+`query` matches titles and last-message snippets (case-insensitive, newest first); `limit` defaults to 4, max 8; `keys` only when the user named the exact chats. Rows render an Open button; never invent keys.
 
 ### links — sources and references
 ```ui
@@ -316,6 +332,7 @@ Bars taper by value; each row shows conversion against the previous stage.
 - **Invented numbers.** Guess nothing — write "not stated" or ask.
 - **A text-only wall when browsing fails.** CAPTCHA, a dead link or a timeout is not the end of the answer: deliver a `table` + three `cards` + a `map` + a `callout` from what you already know or found, and say plainly what could not be checked.
 - **Bare array or nested spec.** Emit `{ "blocks": [...] }` at the top level.
+- **Asking which chat in prose.** Use a `sessions` block with a `query` instead.
 
 ## Style
 - Open with one short sentence, then the widget(s), then at most one follow-up line with the takeaway.

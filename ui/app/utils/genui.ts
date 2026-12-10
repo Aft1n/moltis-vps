@@ -17,7 +17,7 @@ export interface GenBlock {
   type: 'stat' | 'chart' | 'table' | 'checklist' | 'timeline' | 'cards' | 'progress' | 'kv' | 'callout' | 'gallery' | 'links' | 'html'
     | 'actions' | 'choices' | 'gauge' | 'donut' | 'heatmap' | 'kanban' | 'quote' | 'audio' | 'diff' | 'map' | 'embed'
     | 'flow' | 'funnel' | 'treemap' | 'radar' | 'scatter' | 'waterfall' | 'bullet' | 'tree' | 'stepper' | 'comparison'
-    | 'summary' | 'gantt' | 'matrix'
+    | 'summary' | 'gantt' | 'matrix' | 'sessions'
   title?: string
   // stat
   value?: string | number
@@ -82,6 +82,11 @@ export interface GenBlock {
   tasks?: { label: string; start: number | string; end: number | string }[] // gantt
   xAxis?: string // matrix
   yAxis?: string // matrix
+  // session picker: propose existing conversations instead of guessing which one to use
+  description?: string
+  query?: string
+  limit?: number
+  keys?: string[]
   // html artifact (only rendered when the user explicitly enabled it in Settings)
   html?: string
 }
@@ -165,7 +170,7 @@ export function parseGenUi(raw: string): GenBlock[] {
   }
 }
 
-const KNOWN: Record<string, true> = { flow: true, funnel: true, treemap: true, radar: true, scatter: true, waterfall: true, bullet: true, tree: true, stepper: true, comparison: true, summary: true, gantt: true, matrix: true, stat: true, chart: true, table: true, checklist: true, timeline: true, cards: true, progress: true, kv: true, callout: true, gallery: true, links: true, html: true, actions: true, choices: true, gauge: true, donut: true, heatmap: true, kanban: true, quote: true, audio: true, diff: true, map: true, embed: true }
+const KNOWN: Record<string, true> = { flow: true, funnel: true, treemap: true, radar: true, scatter: true, waterfall: true, bullet: true, tree: true, stepper: true, comparison: true, summary: true, gantt: true, matrix: true, sessions: true, stat: true, chart: true, table: true, checklist: true, timeline: true, cards: true, progress: true, kv: true, callout: true, gallery: true, links: true, html: true, actions: true, choices: true, gauge: true, donut: true, heatmap: true, kanban: true, quote: true, audio: true, diff: true, map: true, embed: true }
 /** Cheap numeric coercion: accepts 60.1, "60.1" and " 60.1 "; anything else is undefined. */
 function finite(v: unknown): number | undefined {
   if (typeof v === 'number') return Number.isFinite(v) ? v : undefined
@@ -248,6 +253,16 @@ function normalizeBlock(b: AnyBlock, type: GenBlock['type']): AnyBlock {
       if (v !== undefined) o.value = typeof v === 'string' || typeof v === 'number' ? v : str(v)
       break
     }
+    case 'sessions': {
+      const q = alias(b, ['query', 'search', 'topic'])
+      if (q !== undefined) o.query = str(q)
+      // `keys` is canonical; `items: [{key|id}]` is the alias models use.
+      const keyList: unknown[] = list(b.keys) ?? entries(alias(b, ['items', 'sessions']))?.map((it) => it.key ?? it.id) ?? []
+      if (keyList.length) o.keys = keyList.map((k) => str(k)).filter(Boolean).slice(0, 8)
+      const limit = finite(b.limit)
+      if (limit !== undefined) o.limit = Math.min(Math.max(1, limit), 8)
+      break
+    }
     default:
       break
   }
@@ -257,7 +272,9 @@ function normalizeBlock(b: AnyBlock, type: GenBlock['type']): AnyBlock {
 function normalizeBlocks(blocks: AnyBlock[]): GenBlock[] {
   const out: GenBlock[] = []
   for (const b of blocks.slice(0, 24)) {
-    const type = String(b.type ?? '').toLowerCase()
+    let type = String(b.type ?? '').toLowerCase()
+    // `{type:'items', items:[{key|id}]}` is a session picker in the wild.
+    if (type === 'items' && entries(b.items)?.some((it) => it.key !== undefined || it.id !== undefined)) type = 'sessions'
     if (!KNOWN[type]) continue
     out.push({ ...(normalizeBlock(b, type as GenBlock['type']) as unknown as GenBlock), type: type as GenBlock['type'] })
   }
