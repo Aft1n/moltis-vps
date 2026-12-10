@@ -13,6 +13,7 @@ export interface ActivityStep {
 }
 
 export interface ActivityCurrent {
+  id: string
   name: string
   status: ActivityStatus
   label: string
@@ -164,7 +165,7 @@ export function deriveActivity(messages: ChatMessage[]): ActivityState {
   const current = running
     ? (() => {
         const s = stepOf(running)
-        return { name: s.toolName, status: s.status, label: s.label, startedAt: s.startedAt } satisfies ActivityCurrent
+        return { id: s.id, name: s.toolName, status: s.status, label: s.label, startedAt: s.startedAt } satisfies ActivityCurrent
       })()
     : null
 

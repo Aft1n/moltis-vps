@@ -109,10 +109,8 @@ onMounted(() => window.addEventListener('moltis:toggle-sidebar', () => { collaps
       </div>
     </UiSheet>
 
-    <div v-if="!collapsed" class="flex min-h-0 flex-1 flex-col px-1 pt-1">
-      <ChatSessionList class="min-h-0 flex-1" />
-    </div>
-    <div v-else class="flex-1" />
+    <ChatSessionList v-if="!collapsed" class="flex min-h-0 flex-1 flex-col px-1 pt-1" />
+    <ChatSessionRail v-else @navigate="() => {}" />
 
     <div class="shrink-0 border-t border-line pt-2">
       <!-- Your stuff dock: each item expands to reveal its name on hover, like a waterfall. -->
@@ -124,12 +122,13 @@ onMounted(() => window.addEventListener('moltis:toggle-sidebar', () => { collaps
           :aria-label="n.label"
           :aria-current="isActive(n.to) ? 'page' : undefined"
           :class="[
-            'group/dock press flex h-9 min-w-0 items-center gap-1.5 rounded-xl px-2 transition-colors',
+            'group/dock press flex h-9 min-w-0 items-center rounded-xl transition-colors',
+            collapsed ? 'w-9 justify-center px-0' : 'gap-1.5 px-2',
             isActive(n.to) ? 'bg-accent-soft text-accent' : 'text-muted hover:bg-surface-2 hover:text-fg',
           ]"
         >
           <Icon :name="n.icon" class="size-[18px] shrink-0" aria-hidden="true" />
-          <span class="max-w-0 overflow-hidden whitespace-nowrap text-[13px] font-medium opacity-0 transition-[max-width,opacity,margin] duration-300 ease-[var(--ease-spring)] group-hover/dock:ml-0.5 group-hover/dock:max-w-24 group-hover/dock:opacity-100 group-focus-visible/dock:max-w-24 group-focus-visible/dock:opacity-100">
+          <span v-if="!collapsed" class="max-w-0 overflow-hidden whitespace-nowrap text-[13px] font-medium opacity-0 transition-[max-width,opacity,margin] duration-300 ease-[var(--ease-spring)] group-hover/dock:ml-0.5 group-hover/dock:max-w-24 group-hover/dock:opacity-100 group-focus-visible/dock:max-w-24 group-focus-visible/dock:opacity-100">
             {{ n.label }}
           </span>
           <span v-if="isActive(n.to)" class="ml-0.5 size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />

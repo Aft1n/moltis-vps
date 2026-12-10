@@ -369,7 +369,7 @@ function openImage(url: string, all: { url: string; name?: string }[]) {
     <Teleport to="body">
       <Transition name="fade">
         <aside v-if="arenaOpen" class="fixed top-0 right-0 z-40 flex h-dvh w-full flex-col border-l border-line bg-bg shadow-lift sm:w-[400px]">
-          <ChatSidePanel :messages="chat.messages" :session-key="key" :status="{ replying: chat.status.replying, thinking: chat.status.thinking }" @action="quickSend" @image="openImage" @close="arenaOpen = false" />
+          <SideChatSidePanel :messages="chat.messages" :session-key="key" :status="{ replying: chat.status.replying, thinking: chat.status.thinking }" @action="quickSend" @image="openImage" @close="arenaOpen = false" />
         </aside>
       </Transition>
     </Teleport>
