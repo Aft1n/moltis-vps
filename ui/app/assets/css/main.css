@@ -243,3 +243,23 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* Chat rows (sidebar + drawer): on fine pointers the relative time fades out and the kebab fades in,
+   both in the same right slot; touch pointers see the kebab always and the time 40px to its left.
+   Plain global classes on purpose — never Tailwind arbitrary media variants, never component-scoped
+   CSS, so the rules cannot be dropped or reordered by utility generation or a late stylesheet. */
+.chat-row-link { padding-right: 0.5rem; }
+.chat-row-time { transition: opacity 150ms ease; }
+.chat-row-actions { opacity: 0; transition: opacity 150ms ease; }
+.chat-row:hover .chat-row-actions,
+.chat-row:focus-within .chat-row-actions { opacity: 1; }
+.chat-row:hover .chat-row-time,
+.chat-row:focus-within .chat-row-time { opacity: 0; }
+
+@media (hover: none), (pointer: coarse) {
+  .chat-row-link { padding-right: 2.5rem; }
+  .chat-row-actions { opacity: 1; }
+  .chat-row-time { transition: none; }
+  .chat-row:hover .chat-row-time,
+  .chat-row:focus-within .chat-row-time { opacity: 1; }
+}

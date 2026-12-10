@@ -178,11 +178,11 @@ function rel(ts: number) {
         <section v-for="g in groups" :key="g.label" class="mb-2">
           <h3 class="sticky top-0 z-[1] bg-gradient-to-b from-[var(--c-surface)] to-transparent px-3 pt-2 pb-1 text-[11px] font-semibold tracking-[0.07em] text-faint uppercase">{{ g.label }}</h3>
           <TransitionGroup tag="ul" name="rise" class="flex flex-col gap-px">
-            <li v-for="s in g.items" :key="s.key" class="group relative">
+            <li v-for="s in g.items" :key="s.key" class="chat-row group relative">
               <NuxtLink
                 :to="`/c/${encodeURIComponent(s.key)}`"
                 :aria-current="activeKey === s.key ? 'page' : undefined"
-                :class="['row-link press flex min-h-11 items-center gap-1.5 rounded-xl py-2 pl-2 transition-colors', activeKey === s.key ? 'bg-surface-3' : 'hover:bg-surface-2']"
+                :class="['chat-row-link press flex min-h-11 items-center gap-1.5 rounded-xl py-2 pl-2 transition-colors', activeKey === s.key ? 'bg-surface-3' : 'hover:bg-surface-2']"
                 @click="emit('navigate')"
               >
                 <span class="relative grid size-4 shrink-0 place-items-center text-faint">
@@ -194,10 +194,10 @@ function rel(ts: number) {
                   <span v-if="s.replying" class="mt-0.5 flex items-center gap-1.5 text-[12px] text-accent"><UiDots :count="3" label="Replying" />replying</span>
                   <span v-else-if="s.preview" class="mt-0.5 block truncate text-[12px] text-faint">{{ s.preview }}</span>
                 </span>
-                <span class="row-time ml-auto w-11 shrink-0 text-right text-[11px] leading-none whitespace-nowrap text-faint">{{ rel(s.updatedAt) }}</span>
+                <span class="chat-row-time ml-auto w-11 shrink-0 text-right text-[11px] leading-none whitespace-nowrap text-faint">{{ rel(s.updatedAt) }}</span>
               </NuxtLink>
 
-              <div class="row-actions absolute top-1/2 right-1 -translate-y-1/2">
+              <div class="chat-row-actions absolute top-1/2 right-1 -translate-y-1/2">
                 <UiMenu :items="menuFor(s)" label="Chat actions">
                   <template #trigger>
                     <button type="button" class="press grid size-8 place-items-center rounded-pill bg-surface-3/90 text-muted shadow-soft hover:bg-surface-3 hover:text-fg" aria-label="Chat actions">
@@ -240,22 +240,3 @@ function rel(ts: number) {
     </UiDialog>
   </div>
 </template>
-<style scoped>
-/* Row hover behaviour lives here, not in Tailwind variants: fine pointers swap the time for the kebab,
-   touch pointers show both side by side (the row reserves the kebab gutter below). */
-.row-link { padding-right: 0.5rem; }
-.row-time { transition: opacity 150ms ease; }
-.row-actions { opacity: 0; transition: opacity 150ms ease; }
-.group:hover .row-actions,
-.group:focus-within .row-actions { opacity: 1; }
-.group:hover .row-time,
-.group:focus-within .row-time { opacity: 0; }
-
-@media (hover: none), (pointer: coarse) {
-  .row-link { padding-right: 2.5rem; }
-  .row-actions { opacity: 1; }
-  .row-time { transition: none; }
-  .group:hover .row-time,
-  .group:focus-within .row-time { opacity: 1; }
-}
-</style>
