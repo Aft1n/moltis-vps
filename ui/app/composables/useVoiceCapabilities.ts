@@ -5,7 +5,16 @@ import { playAudio } from '~/api/settings'
 import { moltis } from '~/core/rpc'
 import { dictationSupported, deviceSpeechSupported, plainSpeech, speakOnDevice } from '~/utils/speech'
 
-interface VoiceProviderInfo { id: string; name?: string; available?: boolean; configured?: boolean; enabled?: boolean; preferred?: boolean }
+interface VoiceProviderInfo {
+  id: string
+  name?: string
+  category?: string
+  settings?: { baseUrl?: string; endpoint?: string }
+  available?: boolean
+  configured?: boolean
+  enabled?: boolean
+  preferred?: boolean
+}
 interface VoiceStatus { enabled?: boolean; configured?: boolean; provider?: string }
 
 const AUTO_READ_KEY = 'moltis:auto-read'
@@ -14,6 +23,12 @@ export const serverTtsConfigured = ref(false)
 const serverSttConfigured = ref(false)
 const serverTtsProvider = ref('')
 const serverSttProvider = ref('')
+/** Base URL of the active provider when the server exposes one (e.g. the local Kokoro sidecar). */
+const ttsEndpoint = ref<string | null>(null)
+const sttEndpoint = ref<string | null>(null)
+/** True when the active engine is a local sidecar (docker host, localhost, .local) rather than a remote API. */
+const ttsLocal = ref(false)
+const sttLocal = ref(false)
 const probed = ref(false)
 export const autoRead = ref(false)
 const pendingDictation = ref(false)
@@ -30,19 +45,38 @@ function usable(p: VoiceProviderInfo | undefined): boolean {
   return !!p && (p.available === true || p.configured === true) && p.enabled !== false
 }
 
+interface VoicePick { ok: boolean; name: string; provider?: VoiceProviderInfo; endpoint: string | null }
+
+function hostOf(endpoint: string): string {
+  try { return new URL(endpoint.includes('://') ? endpoint : `http://${endpoint}`).hostname } catch { return endpoint }
+}
+
+/** A local sidecar host (`tts`, `stt`, `localhost`, `127.0.0.1`, `*.local`) or a provider flagged local. */
+function isLocalProvider(provider: VoiceProviderInfo | undefined, endpoint: string | null): boolean {
+  if (provider?.category === 'local' || (provider?.name ?? '').includes('Local')) return true
+  if (!endpoint) return false
+  const host = hostOf(endpoint).toLowerCase()
+  return host === 'localhost' || host === '127.0.0.1' || host === '::1' || !host.includes('.') || host.endsWith('.local')
+}
+
+function pickOf(provider: VoiceProviderInfo | undefined, fallbackName: string): VoicePick {
+  const endpoint = provider?.settings?.baseUrl || provider?.settings?.endpoint || null
+  return { ok: true, name: provider?.name || fallbackName, provider, endpoint }
+}
+
 /** The server's pinned provider (status.provider) wins; the list is only the fallback signal. */
-function choose(list: VoiceProviderInfo[] | undefined, status: VoiceStatus | null): { ok: boolean; name: string } {
+function choose(list: VoiceProviderInfo[] | undefined, status: VoiceStatus | null): VoicePick {
   // A status endpoint saying off wins over a configured provider (user disabled voice in config).
-  if (status && (status.enabled === false || status.configured === false)) return { ok: false, name: '' }
+  if (status && (status.enabled === false || status.configured === false)) return { ok: false, name: '', endpoint: null }
   // List order lies (a remote 'whisper' can sit above the pinned 'whisper-local'), so trust the status.
   if (status?.enabled !== false && status?.configured === true && status.provider) {
     const pinned = (list ?? []).find((p) => p.id === status.provider)
-    return { ok: true, name: pinned?.name || status.provider }
+    return pickOf(pinned, status.provider)
   }
   const ready = (list ?? []).find((p) => p.preferred && usable(p)) ?? (list ?? []).find(usable)
-  if (ready) return { ok: true, name: ready.name || ready.id }
-  if (status?.configured === true && status.enabled !== false) return { ok: true, name: status.provider || '' }
-  return { ok: false, name: '' }
+  if (ready) return pickOf(ready, ready.id)
+  if (status?.configured === true && status.enabled !== false) return { ok: true, name: status.provider || '', endpoint: null }
+  return { ok: false, name: '', endpoint: null }
 }
 
 async function safe<T>(method: string, params: Record<string, unknown> = {}): Promise<T | null> {
@@ -69,6 +103,10 @@ export function probeVoiceCapabilities(force = false): Promise<void> {
     serverSttConfigured.value = stt.ok
     serverTtsProvider.value = tts.name
     serverSttProvider.value = stt.name
+    ttsEndpoint.value = tts.ok ? tts.endpoint : null
+    sttEndpoint.value = stt.ok ? stt.endpoint : null
+    ttsLocal.value = tts.ok && isLocalProvider(tts.provider, tts.endpoint)
+    sttLocal.value = stt.ok && isLocalProvider(stt.provider, stt.endpoint)
     probed.value = true
   })().finally(() => { probing = null })
   return probing
@@ -135,6 +173,10 @@ export function useVoiceCapabilities() {
     serverSttConfigured,
     serverTtsProvider,
     serverSttProvider,
+    ttsEndpoint,
+    sttEndpoint,
+    ttsLocal,
+    sttLocal,
     ttsMode,
     sttMode,
     autoRead,

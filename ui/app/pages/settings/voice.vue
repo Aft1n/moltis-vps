@@ -6,7 +6,20 @@ import { errMsg } from '~/api/shared'
 const toast = useToast()
 const { confirm } = useConfirm()
 const chat = useChatStore()
-const { serverTtsProvider, serverSttProvider, ttsMode, sttMode, autoRead, setAutoRead, refresh: refreshCapabilities } = useVoiceCapabilities()
+const {
+  serverTtsProvider, serverSttProvider, ttsMode, sttMode, ttsEndpoint, sttEndpoint, ttsLocal, sttLocal,
+  autoRead, setAutoRead, refresh: refreshCapabilities,
+} = useVoiceCapabilities()
+
+/** Host of the configured sidecar/API, for the tiny "via …" hint. */
+function endpointHost(endpoint: string | null): string {
+  if (!endpoint) return ''
+  try { return new URL(endpoint.includes('://') ? endpoint : `http://${endpoint}`).host } catch { return endpoint }
+}
+const ttsVia = computed(() => endpointHost(ttsEndpoint.value))
+const sttVia = computed(() => endpointHost(sttEndpoint.value))
+const deviceTts = computed(() => import.meta.client && 'speechSynthesis' in window)
+const deviceStt = computed(() => import.meta.client && ('SpeechRecognition' in window || 'webkitSpeechRecognition' in window))
 const {
   voiceProviders, personas, voxtralReqs, voiceLoading, voiceError, refreshVoice,
   toggleVoiceProvider, saveVoiceKey, saveVoiceSettings, testTts, setTtsProvider,
@@ -209,12 +222,18 @@ function captureKey() {
             <div class="min-w-0">
               <p class="text-[15px] font-medium text-fg">Text to speech</p>
               <p class="mt-0.5 text-[13px] text-muted">
-                {{ ttsMode === 'server' ? `Server${serverTtsProvider ? ` (${serverTtsProvider})` : ''}` : ttsMode === 'device' ? 'This device (system voice)' : 'Not available' }}
+                {{ ttsMode === 'server' ? `Server · ${serverTtsProvider || 'voice'}` : ttsMode === 'device' ? 'This device (system voice)' : 'Not available' }}
+              </p>
+              <p v-if="ttsMode === 'server'" class="mt-0.5 text-[12px] text-muted">
+                {{ ttsVia ? `via ${ttsVia} (${ttsLocal ? 'local' : 'external'})` : ttsLocal ? 'on your Moltis server' : 'external provider key' }}
               </p>
               <p class="mt-1 text-[13px] text-faint">
                 {{ ttsMode === 'server' ? 'Replies are spoken by the server’s voice.' : ttsMode === 'device' ? 'Uses the voice built into your phone or browser. Nothing extra to set up.' : 'This browser has no built-in voice, and no server voice is set up.' }}
               </p>
-              <p v-if="ttsMode === 'server'" class="mt-1 text-[12px] text-faint">If the server voice fails, this device’s voice is used.</p>
+              <p v-if="ttsMode === 'server'" class="mt-1 text-[12px] text-faint">
+                {{ ttsLocal ? 'Runs on your Moltis server — no API key needed.' : 'Uses an external provider key.' }}
+              </p>
+              <p class="mt-1 text-[12px] text-faint">On-device fallback: {{ deviceTts ? 'available' : 'not supported' }}</p>
             </div>
             <UiBadge :tone="ttsMode === 'none' ? 'neutral' : ttsMode === 'server' ? 'warning' : 'success'" dot>{{ ttsMode === 'none' ? 'Off' : ttsMode === 'server' ? 'Configured' : 'Ready' }}</UiBadge>
           </div>
@@ -224,12 +243,18 @@ function captureKey() {
             <div class="min-w-0">
               <p class="text-[15px] font-medium text-fg">Speech to text</p>
               <p class="mt-0.5 text-[13px] text-muted">
-                {{ sttMode === 'server' ? `Server${serverSttProvider ? ` (${serverSttProvider})` : ''}` : sttMode === 'device' ? 'This device (browser dictation)' : 'Not available' }}
+                {{ sttMode === 'server' ? `Server · ${serverSttProvider || 'speech to text'}` : sttMode === 'device' ? 'This device (browser dictation)' : 'Not available' }}
+              </p>
+              <p v-if="sttMode === 'server'" class="mt-0.5 text-[12px] text-muted">
+                {{ sttVia ? `via ${sttVia} (${sttLocal ? 'local' : 'external'})` : sttLocal ? 'on your Moltis server' : 'external provider key' }}
               </p>
               <p class="mt-1 text-[13px] text-faint">
                 {{ sttMode === 'server' ? 'Your recordings are turned into text by the server.' : sttMode === 'device' ? 'Dictation types what you say. Audio stays on this device.' : 'Voice typing isn’t available in this browser.' }}
               </p>
-              <p v-if="sttMode === 'server'" class="mt-1 text-[12px] text-faint">If server transcription fails, this device’s dictation is used where supported.</p>
+              <p v-if="sttMode === 'server'" class="mt-1 text-[12px] text-faint">
+                {{ sttLocal ? 'Runs on your Moltis server — no API key needed.' : 'Uses an external provider key.' }}
+              </p>
+              <p class="mt-1 text-[12px] text-faint">On-device fallback: {{ deviceStt ? 'available' : 'not supported' }}</p>
             </div>
             <UiBadge :tone="sttMode === 'none' ? 'neutral' : sttMode === 'server' ? 'warning' : 'success'" dot>{{ sttMode === 'none' ? 'Off' : sttMode === 'server' ? 'Configured' : 'Ready' }}</UiBadge>
           </div>
