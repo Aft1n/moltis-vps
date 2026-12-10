@@ -2,8 +2,10 @@
 import { useAgents, csvList, type AgentPersona, type AgentPreset, type ModePreset, type PresetInput } from '~/api/agents'
 import { useSessions } from '~/api/sessions'
 import { errMsg } from '~/api/shared'
+import type { AgentAvatar } from '~/composables/useAgentAvatars'
 
 const toast = useToast()
+const { get: getAvatar, set: setAvatar, reset: resetAvatar } = useAgentAvatars()
 const seeding = ref(false)
 const STARTERS = [
   { id: 'muse', name: 'Muse', emoji: '🎨', soul: 'You are Muse, a creative partner. You think in images, metaphors and tasteful design references; you write copy that sounds human and you sketch visual directions before code.' },
@@ -47,6 +49,7 @@ interface AgentDraft {
   isNew: boolean
   name: string
   emoji: string
+  avatar: AgentAvatar | null
   theme: string
   soul: string
   model: string
@@ -82,7 +85,7 @@ interface PresetDraft {
 
 function blankAgent(overrides: Partial<AgentDraft> = {}): AgentDraft {
   return {
-    id: '', isNew: true, name: '', emoji: '', theme: '', soul: '',
+    id: '', isNew: true, name: '', emoji: '', avatar: null, theme: '', soul: '',
     model: '', toolsAllow: '', toolsDeny: '', delegateOnly: false,
     mcpMode: 'all', mcpServers: '', sandboxMode: '', skillsAllow: '', skillsDeny: '',
     toml: '', advanced: false, tomlDirty: false,
@@ -95,6 +98,11 @@ const detailLoading = ref(false)
 const saving = ref(false)
 const formError = ref('')
 const agentOpen = computed({ get: () => !!editing.value, set: (v) => { if (!v) editing.value = null } })
+const previewAvatar = computed(() => {
+  const id = editing.value?.id.trim() || 'new-crew'
+  const a = editing.value?.avatar
+  return { seed: a?.seed ?? id, style: a?.style ?? defaultAvatarStyle(id) }
+})
 
 const presetEditing = ref<PresetDraft | null>(null)
 const presetLoading = ref(false)
@@ -142,7 +150,7 @@ function openNew() {
 
 async function openEdit(a: AgentPersona) {
   const draft = blankAgent({
-    id: a.id, isNew: false, name: a.name, emoji: a.emoji ?? '', theme: a.theme ?? '',
+    id: a.id, isNew: false, name: a.name, emoji: a.emoji ?? '', avatar: getAvatar(a.id) ?? null, theme: a.theme ?? '',
   })
   editing.value = draft
   formError.value = ''
@@ -208,6 +216,8 @@ async function saveAgent() {
       await updatePreset(fields)
     }
     await saveSoul(id, d.soul)
+    if (d.avatar) setAvatar(id, d.avatar)
+    else resetAvatar(id)
     toast.success(d.isNew ? 'Crew member added' : 'Saved')
     editing.value = null
   } catch (e) {
@@ -247,6 +257,7 @@ async function deleteAgent(a: AgentPersona) {
   })) return
   try {
     await remove(a.id)
+    resetAvatar(a.id)
     toast.success('Deleted')
   } catch (e) {
     toast.error("Couldn't delete", errMsg(e))
@@ -533,15 +544,26 @@ async function revertPresetToBuiltin(p: AgentPreset) {
     <!-- Agent create / edit -->
     <UiSheet v-model:open="agentOpen" :title="editing && !editing.isNew ? `Edit ${editing.name}` : 'New crew member'" description="A personality with its own chats, memory and tools.">
       <form v-if="editing" id="agent-form" class="flex flex-col gap-5" @submit.prevent="saveAgent">
+        <div class="flex items-center gap-3 rounded-2xl border border-line bg-surface-2 p-3">
+          <UiAgentAvatar :id="editing.id || 'new-crew'" :name="editing.name" :size="64" :seed="previewAvatar.seed" :style="previewAvatar.style" />
+          <div class="min-w-0">
+            <p class="truncate text-[15px] font-semibold text-fg">{{ editing.name || 'New crew member' }}</p>
+            <p class="truncate text-[13px] text-muted">{{ editing.theme || 'How they look in lists and chat' }}</p>
+          </div>
+        </div>
+
         <UiSection title="Identity">
           <div class="grid gap-4 sm:grid-cols-[1fr_5.5rem]">
             <UiField label="Name" required>
               <UiInput v-model="editing.name" placeholder="e.g. Scout" autofocus />
             </UiField>
-            <UiField label="Emoji" hint="One character">
+            <UiField label="Emoji" hint="Fallback badge">
               <UiInput v-model="editing.emoji" placeholder="🦊" maxlength="4" />
             </UiField>
           </div>
+          <UiField label="Look" hint="Pick their avatar. Lists and chat use it.">
+            <AgentAvatarPicker v-model="editing.avatar" />
+          </UiField>
           <UiField label="Id" hint="Lowercase letters, numbers and dashes. Can't change later.">
             <UiInput v-model="editing.id" :disabled="!editing.isNew" placeholder="scout" class="font-mono" />
           </UiField>

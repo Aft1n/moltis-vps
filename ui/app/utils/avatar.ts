@@ -5,6 +5,8 @@ import { adventurer, bottts, croodles, notionists, thumbs } from '@dicebear/coll
 
 const STYLES = { notionists, adventurer, bottts, croodles, thumbs }
 export type AvatarStyle = keyof typeof STYLES
+/** Style names in picker order. */
+export const AVATAR_STYLES = Object.keys(STYLES) as AvatarStyle[]
 const cache = new Map<string, string>()
 const NOTES = ['#f6c453', '#e9b8a5', '#9d8cff', '#7dd3a0', '#f38ba8', '#89b4fa']
 
@@ -14,18 +16,28 @@ function hash(s: string): number {
   return h >>> 0
 }
 
-/** Inline SVG for an agent: deterministic style + palette per id. */
-export function agentAvatar(id: string, opts: { size?: number; style?: AvatarStyle } = {}): string {
-  const key = `${id}:${opts.size ?? 0}:${opts.style ?? ''}`
+/** Random DiceBear seed for the avatar picker. */
+export function avatarSeed(): string {
+  return Math.random().toString(36).slice(2, 10)
+}
+
+/** The deterministic style an id gets without an override. */
+export function defaultAvatarStyle(id: string): AvatarStyle {
+  return AVATAR_STYLES[hash(id || 'agent') % AVATAR_STYLES.length]!
+}
+
+/** Inline SVG for an agent: deterministic style + palette per id, overridable seed/style. */
+export function agentAvatar(id: string, opts: { size?: number; style?: AvatarStyle; seed?: string } = {}): string {
+  const seed = opts.seed ?? (id || 'agent')
+  const key = `${id}:${seed}:${opts.size ?? 0}:${opts.style ?? ''}`
   const hit = cache.get(key)
   if (hit) return hit
-  const h = hash(id || 'agent')
-  const names = Object.keys(STYLES) as AvatarStyle[]
-  const style = opts.style ?? names[h % names.length]!
+  const h = hash(seed)
+  const style = opts.style ?? AVATAR_STYLES[h % AVATAR_STYLES.length]!
   const make = STYLES[style] as unknown as typeof notionists
   const backgroundColor = [NOTES[(h >> 3) % NOTES.length]!.replace('#', '')]
   const svg = createAvatar(make, {
-    seed: id || 'agent',
+    seed,
     size: opts.size,
     radius: 50,
     backgroundColor,
