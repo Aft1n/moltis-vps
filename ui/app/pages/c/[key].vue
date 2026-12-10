@@ -117,6 +117,12 @@ function applyModel(base: string | null, e: string) {
   chat.setModel(base ? withReasoning(base, e) : '', key.value).catch((err) => toast.error("Couldn't switch model", errMsg(err)))
 }
 
+function quoteInto(quotedText: string, kind: 'reply' | 'ask' | 'memory') {
+  const quoted = quotedText.split('\n').map((l) => `> ${l}`).join('\n')
+  const prefix = kind === 'memory' ? `Remember this:\n\n${quoted}\n\n` : kind === 'ask' ? `${quoted}\n\nQuestion: ` : `${quoted}\n\n`
+  text.value = prefix + text.value
+  nextTick(() => composer.value?.focus?.())
+}
 async function quickSend(text: string) {
   if (!text.trim()) return
   list.value?.toBottom()
@@ -392,6 +398,7 @@ function openImage(url: string, all: { url: string; name?: string }[]) {
       @dismiss="chat.dismiss"
       @image="openImage"
           @action="quickSend"
+          @quote="quoteInto"
     />
 
     <div class="mx-auto w-full max-w-3xl shrink-0 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-5">

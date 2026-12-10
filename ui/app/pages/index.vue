@@ -86,10 +86,6 @@ function voice(blob: Blob) {
   voiceState.value = 'transcribing'
   start(() => chat.sendVoice(blob)).finally(() => (voiceState.value = 'idle'))
 }
-function quickSend(text: string) {
-  if (!text.trim()) return
-  start(async () => { await useAgentOnce(); await chat.send({ text, model: model.value ? withReasoning(model.value, reasoning.value) : undefined }) })
-}
 function pick(s: string) {
   text.value = s
   composer.value?.focus()

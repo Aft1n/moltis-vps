@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { NAV } from '~/nav'
+import { SETTINGS_HUB } from '~/nav'
 import { SHORTCUTS, navShortcut, shortcutLabel } from '~/composables/useShortcuts'
 
 const route = useRoute()
 const conn = useConnection()
 const collapsed = useLocalStorage('moltis-sidebar-collapsed', false)
 const onChat = computed(() => route.path === '/' || route.path.startsWith('/c/'))
-const main = NAV.filter((n) => !['/memory', '/skills', '/routines'].includes(n.to))
+const main = NAV.filter((n) => !['/memory', '/skills', '/routines', '/projects'].includes(n.to))
+const bottom = ['/memory', '/projects', '/routines'].map((p) => NAV.find((n) => n.to === p)!).filter(Boolean)
 const memory = NAV.find((n) => n.to === '/memory')!
 
 function isActive(to: string) {
@@ -122,10 +124,19 @@ onMounted(() => window.addEventListener('moltis:toggle-sidebar', () => { collaps
     </div>
     <div v-else class="flex-1" />
 
-    <div class="shrink-0 border-t border-line pt-1.5">
-      <!-- Memory sits at the bottom: it is your memory, not a workspace tool. -->
-      <div class="px-3 pb-1.5">
-        <ShellNavLink :item="memory" :active="isActive('/memory')" :collapsed="collapsed" />
+    <div class="shrink-0 border-t border-line pt-2">
+      <!-- Your stuff: memory, projects, routines as icons; hover reveals the name. -->
+      <div :class="['flex items-center gap-1 px-2 pb-1.5', collapsed ? 'flex-col' : 'justify-center']">
+        <UiTooltip v-for="n in bottom" :key="n.to" :text="n.label" side="top">
+          <UiIconButton
+            :icon="n.icon"
+            :label="n.label"
+            variant="ghost"
+            size="sm"
+            :to="n.to"
+            :class="isActive(n.to) ? 'bg-accent-soft text-accent' : 'text-muted'"
+          />
+        </UiTooltip>
       </div>
       <div :class="['flex items-center gap-1 border-t border-line/70 pb-safe', collapsed ? 'justify-center p-2' : 'p-2']">
         <ShellUserMenu :compact="collapsed" class="min-w-0 flex-1" />

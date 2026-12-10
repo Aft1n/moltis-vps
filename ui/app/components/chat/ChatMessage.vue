@@ -6,6 +6,7 @@ const props = defineProps<{ msg: ChatMessage; sessionKey: string; agentEmoji?: s
 const emit = defineEmits<{
   retry: []; fork: []; share: []; continue: []; speak: []; edit: [text: string]; dismiss: []
   rate: [signal: 'positive' | 'negative']; image: [url: string, all: Media[]]; action: [text: string]
+  quote: [text: string, kind: 'reply' | 'ask' | 'memory']
 }>()
 
 const images = computed<Media[]>(() => props.msg.images ?? [])
@@ -19,6 +20,54 @@ const channelLabel = computed(() => {
   const c = props.msg.channel
   return c ? `via ${c.channel_type ?? 'channel'}${c.sender_name || c.username ? ` · ${c.sender_name || c.username}` : ''}` : ''
 })
+// Context menu: right-click on desktop, long-press (500 ms) on touch. Quoting respects a text
+// selection inside the message; without one the whole message is quoted (trimmed).
+const menu = ref<{ x: number; y: number } | null>(null)
+const root = useTemplateRef<HTMLElement>('root')
+const quoted = ref('')
+function selectionInside(): string {
+  const sel = window.getSelection?.()
+  const text = sel?.toString().trim() ?? ''
+  if (!text || !sel?.anchorNode || !root.value?.contains(sel.anchorNode)) return ''
+  return text.slice(0, 1200)
+}
+function openMenu(e: MouseEvent) {
+  quoted.value = selectionInside() || (props.msg.text ?? '').trim().slice(0, 1200)
+  menu.value = { x: e.clientX, y: e.clientY }
+}
+let pressTimer: ReturnType<typeof setTimeout> | null = null
+let pressedAt: { x: number; y: number } | null = null
+function onPressStart(e: PointerEvent) {
+  if (e.pointerType === 'mouse') return
+  pressedAt = { x: e.clientX, y: e.clientY }
+  pressTimer = setTimeout(() => {
+    if (pressedAt) menu.value = { x: pressedAt.x, y: pressedAt.y }
+    quoted.value = selectionInside() || (props.msg.text ?? '').trim().slice(0, 1200)
+    pressedAt = null
+  }, 500)
+}
+function onPressMove(e: PointerEvent) {
+  if (!pressedAt) return
+  if (Math.hypot(e.clientX - pressedAt.x, e.clientY - pressedAt.y) > 12) cancelPress()
+}
+function cancelPress() { if (pressTimer) clearTimeout(pressTimer); pressTimer = null; pressedAt = null }
+onBeforeUnmount(cancelPress)
+const actions = computed(() => {
+  const a: { label: string; icon: string; danger?: boolean; hint?: string; onSelect: () => void }[] = []
+  const hasQuote = quoted.value.length > 0
+  if (hasQuote) {
+    a.push({ label: props.msg.role === 'user' ? 'Quote in reply' : 'Reply with quote', icon: 'lucide:quote', onSelect: () => emit('quote', quoted.value, 'reply') })
+    a.push({ label: 'Ask a follow-up', icon: 'lucide:message-circle-question', onSelect: () => emit('quote', quoted.value, 'ask') })
+    a.push({ label: 'Save to memory', icon: 'lucide:brain', onSelect: () => emit('quote', quoted.value, 'memory') })
+    a.push({ label: 'Copy', icon: 'lucide:copy', onSelect: () => void navigator.clipboard?.writeText(quoted.value) })
+  }
+  if (props.msg.role === 'assistant') {
+    if (!props.msg.streaming) a.push({ label: 'Read aloud', icon: 'lucide:volume-2', onSelect: () => emit('speak') })
+    if (props.canRetry) a.push({ label: 'Try again', icon: 'lucide:rotate-ccw', onSelect: () => emit('retry') })
+    if (props.msg.historyIndex !== undefined) a.push({ label: 'Fork from here', icon: 'lucide:git-branch', onSelect: () => emit('fork') })
+  }
+  return a
+})
 function openImage(url: string) {
   emit('image', url, images.value)
 }
@@ -26,7 +75,7 @@ function openImage(url: string) {
 
 <template>
   <!-- user -->
-  <div v-if="msg.role === 'user'" :class="['group flex flex-col items-end gap-1.5 pl-10 sm:pl-24', (msg.pending || msg.queued) && 'opacity-70']">
+  <div v-if="msg.role === 'user'" ref="root" @contextmenu.prevent="openMenu" @pointerdown="onPressStart" @pointermove="onPressMove" @pointerup="cancelPress" @pointercancel="cancelPress" :class="['group flex flex-col items-end gap-1.5 pl-10 sm:pl-24', (msg.pending || msg.queued) && 'opacity-70']">
     <span v-if="channelLabel" class="flex items-center gap-1 text-[11px] text-faint"><Icon name="lucide:messages-square" class="size-3" aria-hidden="true" />{{ channelLabel }}</span>
     <div v-if="images.length" class="flex flex-wrap justify-end gap-2">
       <ChatMediaFrame v-for="m in images" :key="m.url" :url="m.url" :name="m.name" compact @open="openImage(m.url)" />
@@ -118,4 +167,5 @@ function openImage(url: string) {
       </div>
     </div>
   </div>
+  <ChatMessageMenu v-if="menu" :x="menu.x" :y="menu.y" :actions="actions" @close="menu = null" />
 </template>

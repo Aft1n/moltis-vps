@@ -46,17 +46,17 @@ watch(() => route.fullPath, () => (more.value = false))
       </li>
     </ul>
     <UiSheet v-model:open="more" side="bottom" title="Everything else">
-      <div class="grid grid-cols-3 gap-2 pb-2">
+      <div class="grid grid-cols-1 gap-1.5 pb-2">
         <NuxtLink
           v-for="(n, i) in [...rest, ...hub]"
           :key="n.to"
           :to="n.to"
           :aria-current="isActive(n.to) ? 'page' : undefined"
-          class="press flex animate-fade-up flex-col items-center gap-2 rounded-2xl border border-line bg-surface-2/60 px-2 py-4 text-center aria-[current=page]:border-accent aria-[current=page]:bg-accent-soft"
+          class="press flex animate-fade-up items-center gap-3 rounded-2xl border border-line bg-surface-2/60 px-3.5 py-2.5 text-left aria-[current=page]:border-accent aria-[current=page]:bg-accent-soft"
           :style="{ animationDelay: `${i * 30}ms` }"
         >
-          <Icon :name="n.icon" class="size-6 text-accent" aria-hidden="true" />
-          <span class="text-[13px] font-medium text-fg">{{ n.label }}</span>
+          <Icon :name="n.icon" class="size-5 shrink-0 text-accent" aria-hidden="true" />
+          <span class="min-w-0"><span class="block text-[13.5px] font-medium text-fg">{{ n.label }}</span><span class="block truncate text-[11.5px] text-faint">{{ n.hint }}</span></span>
         </NuxtLink>
       </div>
       <div class="mt-3 border-t border-line pt-3">
