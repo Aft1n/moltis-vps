@@ -37,7 +37,7 @@ defineExpose({ move, choose, count: computed(() => matches.value.length) })
       :class="['flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[13.5px] transition-colors', i === active ? 'bg-accent-soft text-accent' : 'text-fg hover:bg-surface-2']"
       @mousedown.prevent="emit('select', a)"
     >
-      <span class="grid size-6 place-items-center rounded-full bg-surface-3 text-[15px]">{{ a.emoji || '🤖' }}</span>
+      <UiAgentAvatar :id="a.id" :name="a.name" :size="24" />
       <span class="min-w-0 flex-1 truncate">{{ a.name }}</span>
       <span v-if="a.is_default" class="text-[11px] text-faint">default</span>
     </button>

@@ -4,6 +4,25 @@ import { useSessions } from '~/api/sessions'
 import { errMsg } from '~/api/shared'
 
 const toast = useToast()
+const seeding = ref(false)
+const STARTERS = [
+  { id: 'muse', name: 'Muse', emoji: '🎨', soul: 'You are Muse, a creative partner. You think in images, metaphors and tasteful design references; you write copy that sounds human and you sketch visual directions before code.' },
+  { id: 'scout', name: 'Scout', emoji: '🔎', soul: 'You are Scout, a researcher. You search, verify and cite. You summarise findings as short briefs with links, and you flag uncertainty instead of guessing.' },
+  { id: 'forge', name: 'Forge', emoji: '🛠️', soul: 'You are Forge, a builder. You plan changes, run commands carefully, prefer existing patterns and verify your work before saying it is done.' },
+  { id: 'coach', name: 'Coach', emoji: '🎯', soul: 'You are Coach, a planner and accountability partner. You turn vague goals into weekly steps, ask for the one next action and keep tone warm but direct.' },
+]
+async function addStarterCrew() {
+  seeding.value = true
+  try {
+    for (const m of STARTERS) {
+      if (agents.value.some((a) => a.id === m.id)) continue
+      await create({ id: m.id, name: m.name, emoji: m.emoji })
+      await saveSoul(m.id, m.soul).catch(() => {})
+    }
+    toast.success('Starter crew added', 'Four personas are ready to pick in chat.')
+  } catch (e) { toast.error("Couldn't add the starter crew", errMsg(e)) }
+  finally { seeding.value = false }
+}
 const { confirm } = useConfirm()
 const chat = useChatStore()
 const sessionApi = useSessions()
@@ -402,7 +421,7 @@ async function revertPresetToBuiltin(p: AgentPreset) {
           <UiBadge tone="info">{{ defaultId }} is default</UiBadge>
         </template>
         <UiEmpty v-if="!agents.length" icon="lucide:users-round" title="No crew yet" text="Add a personality to give your assistant a different voice or job.">
-          <template #action><UiButton variant="solid" icon="lucide:plus" @click="openNew">Create one</UiButton></template>
+          <template #action><UiButton variant="solid" icon="lucide:sparkles" :loading="seeding" @click="addStarterCrew">Add starter crew</UiButton></template>
         </UiEmpty>
         <div v-else class="grid gap-3 sm:grid-cols-2">
           <UiCard

@@ -10,6 +10,8 @@
     "postinstall": "nuxt prepare"
   },
   "dependencies": {
+    "@dicebear/collection": "^9.4.3",
+    "@dicebear/core": "^9.4.3",
     "@fontsource-variable/bricolage-grotesque": "^5.3.1",
     "@fontsource-variable/geist-mono": "latest",
     "@iconify-json/lucide": "^1.2.165",
@@ -32,8 +34,8 @@
   "devDependencies": {
     "@types/dompurify": "latest",
     "@types/markdown-it": "latest",
+    "@types/node": "latest",
     "typescript": "latest",
-    "vue-tsc": "latest",
-    "@types/node": "latest"
+    "vue-tsc": "latest"
   }
 }

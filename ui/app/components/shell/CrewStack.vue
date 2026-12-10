@@ -7,9 +7,9 @@ const palette = ['var(--c-accent)', 'var(--c-c2, #9d8cff)', 'var(--c-success)']
 </script>
 <template>
   <span class="flex items-center -space-x-2" aria-hidden="true">
-    <span v-for="(a, i) in shown" :key="a.id" class="grid place-items-center rounded-full border-2 border-surface bg-surface-2 shadow-soft"
+    <span v-for="(a, i) in shown" :key="a.id" class="rounded-full border-2 border-surface shadow-soft"
       :style="{ width: `${size}px`, height: `${size}px`, boxShadow: `0 0 0 1.5px ${palette[i % 3]}55`, zIndex: shown.length - i }">
-      <span :style="{ fontSize: `${Math.round(size * 0.52)}px` }">{{ a.emoji || '🤖' }}</span>
+      <UiAgentAvatar :id="a.id" :name="a.name" :size="size - 4" />
     </span>
     <span v-if="!shown.length" class="grid place-items-center rounded-full border-2 border-surface bg-surface-2 text-muted shadow-soft" :style="{ width: `${size}px`, height: `${size}px` }">
       <Icon name="lucide:users-round" class="size-3.5" />

@@ -68,7 +68,7 @@ onMounted(() => window.addEventListener('moltis:toggle-sidebar', () => { collaps
     ]"
     aria-label="Main navigation"
   >
-    <div :class="['flex h-16 shrink-0 items-center gap-2.5', collapsed ? 'justify-center px-2' : 'px-4']">
+    <div :class="['flex h-16 shrink-0 items-center', collapsed ? 'justify-center px-0' : 'gap-2.5 px-4']">
       <NuxtLink to="/" class="press flex min-w-0 items-center gap-2.5 rounded-2xl" aria-label="Home">
         <ShellOrb :size="38" />
         <span v-if="!collapsed" class="truncate text-lg font-semibold tracking-tight text-fg">{{ conn.identity.name || 'Moltis' }}</span>
@@ -114,7 +114,7 @@ onMounted(() => window.addEventListener('moltis:toggle-sidebar', () => { collaps
 
     <div class="shrink-0 border-t border-line pt-2">
       <!-- Your stuff dock: each item expands to reveal its name on hover, like a waterfall. -->
-      <div :class="['mx-2 mb-2 flex gap-1 rounded-2xl border border-line/70 bg-surface-2/40 p-1.5', collapsed ? 'flex-col items-stretch' : 'items-center']">
+      <div :class="['mx-2 mb-2 flex gap-1 rounded-2xl border border-line/70 bg-surface-2/40 p-1.5', collapsed ? 'flex-col items-center' : 'items-center']">
         <NuxtLink
           v-for="n in bottom"
           :key="n.to"
@@ -135,7 +135,7 @@ onMounted(() => window.addEventListener('moltis:toggle-sidebar', () => { collaps
         </NuxtLink>
       </div>
       <div :class="['flex items-center gap-1 border-t border-line/70 pb-safe', collapsed ? 'justify-center p-2' : 'p-2']">
-        <ShellUserMenu :compact="collapsed" class="min-w-0 flex-1" />
+        <ShellUserMenu :compact="collapsed" :class="collapsed ? 'mx-auto' : 'min-w-0 flex-1'" />
         <UiTooltip :text="`Settings · ${shortcutLabel(SHORTCUTS.settings)}`" side="top">
           <UiIconButton icon="lucide:settings-2" label="Settings" variant="ghost" size="sm" to="/settings" />
         </UiTooltip>

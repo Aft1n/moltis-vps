@@ -48,6 +48,12 @@ const effort = computed<string>({
   set: (e) => applyModel(modelBase.value, e),
 })
 const { agents: crew, setSession } = useAgents()
+const currentAgentName = computed(() => crew.value.find((a) => a.id === session.value?.agentId)?.name || 'Default')
+const crewMenu = computed(() => crew.value.map((a) => ({ label: a.name, icon: 'lucide:user-round', onSelect: () => switchAgent(a.id) })))
+async function switchAgent(id: string) {
+  try { await setSession(key.value, id); toast.success('Crew switched', 'This chat is now answered by ' + (crew.value.find((a) => a.id === id)?.name || id)) }
+  catch (e) { toast.error("Couldn't switch crew member", errMsg(e)) }
+}
 const mentionAgent = ref('')
 const { projects, save: saveProject } = useProjects()
 const routines = useRoutines()
@@ -316,6 +322,11 @@ function openImage(url: string, all: { url: string; name?: string }[]) {
           {{ chat.contextUsage.percent }}%
         </span>
       </UiTooltip>
+      <UiMenu :items="crewMenu" label="Who answers">
+        <template #trigger>
+          <UiButton size="sm" variant="soft" icon="lucide:users-round">{{ currentAgentName }}</UiButton>
+        </template>
+      </UiMenu>
       <UiTooltip text="Arena: watch the agent work" side="bottom">
         <UiIconButton icon="lucide:radar" label="Arena" size="sm" :active="arenaOpen" @click="arenaOpen = !arenaOpen" />
       </UiTooltip>
