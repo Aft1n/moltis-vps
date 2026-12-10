@@ -10,6 +10,14 @@ const toast = useToast()
 const { choices } = useModels()
 const { agents: crew, setSession } = useAgents()
 const mentionAgent = ref('')
+const route = useRoute()
+// "New chat in this project" arrives as /?project=<id>: start a fresh session there.
+onMounted(() => {
+  const pid = typeof route.query.project === 'string' ? route.query.project : ''
+  if (!pid) return
+  const key = `session:${crypto.randomUUID()}`
+  navigateTo(`/c/${encodeURIComponent(key)}?project=${encodeURIComponent(pid)}`)
+})
 
 const text = ref('')
 const files = ref<{ id: string; file: File; url: string; kind: 'image' | 'file' }[]>([])

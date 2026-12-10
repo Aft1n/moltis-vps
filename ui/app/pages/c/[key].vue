@@ -55,6 +55,8 @@ const projectOf = computed(() => projects.value.find((p) => p.id === session.val
 
 // Assign this chat to a workspace project (or create one on the spot).
 const projectOpen = ref(false)
+const pendingProject = ref(typeof route.query.project === 'string' ? route.query.project : '')
+const pendingProjectLabel = computed(() => projects.value.find((p) => p.id === pendingProject.value)?.label || pendingProject.value)
 const projectNew = ref(false)
 const projectDraft = reactive({ label: '', emoji: '✨', goal: '' })
 const savingProject = ref(false)
@@ -135,6 +137,12 @@ async function send() {
   try {
     if (mentionAgent.value) await setSession(key.value, mentionAgent.value)
     await chat.send(payload)
+    if (pendingProject.value) {
+      await sessions.patch(key.value, { projectId: pendingProject.value })
+      pendingProject.value = ''
+      const rest = { ...route.query }; delete rest.project
+      await navigateTo({ path: route.path, query: rest }, { replace: true })
+    }
   } catch (e) {
     toast.error("Couldn't send that", errMsg(e))
   }
@@ -283,6 +291,7 @@ function openImage(url: string, all: { url: string; name?: string }[]) {
         <h1 class="truncate text-[15px] font-semibold text-fg">{{ title }}</h1>
         <UiBadge v-if="session?.kind === 'channel'" tone="info" icon="lucide:messages-square">Channel</UiBadge>
         <UiBadge v-else-if="session?.kind === 'cron'" tone="warning" icon="lucide:alarm-clock">Routine</UiBadge>
+        <UiBadge v-if="pendingProject" tone="accent" icon="lucide:folder-plus">New in {{ pendingProjectLabel }}</UiBadge>
         <button v-if="projectOf" type="button" class="press" @click="projectOpen = true">
           <UiBadge tone="accent" icon="lucide:folder-kanban">{{ projectOf.label }}</UiBadge>
         </button>
