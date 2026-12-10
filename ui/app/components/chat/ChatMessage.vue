@@ -134,7 +134,7 @@ function openImage(url: string) {
   </div>
 
   <!-- assistant -->
-  <div v-else class="group flex gap-3">
+  <div v-else ref="root" class="group flex gap-3" @contextmenu.prevent="openMenu" @pointerdown="onPressStart" @pointermove="onPressMove" @pointerup="cancelPress" @pointercancel="cancelPress">
     <div class="hidden w-8 shrink-0 pt-0.5 sm:block">
       <span v-if="showAvatar" class="grid size-8 place-items-center rounded-pill bg-surface-2 text-lg ring-1 ring-line" aria-hidden="true">{{ agentEmoji || '✨' }}</span>
     </div>
