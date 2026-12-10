@@ -1,12 +1,26 @@
 ---
 name: rich-replies
-description: Render answers as rich UI blocks (charts, tables, checklists, timelines, cards, stats, progress) instead of walls of text. Use in every substantive reply.
+description: Visual-by-default answers. Any reply with options, prices, comparisons, steps, schedules, places, people or research must carry 1-4 UI blocks plus tidy markdown, without the user asking. Includes playbooks for research/local recommendations, shopping, analysis and runbooks.
 ---
 
 # Rich replies
 
-This chat renders **UI blocks** from JSON fences. Use them whenever an answer contains data, steps, options,
-comparisons, status, schedules, or images. Prefer a widget over a paragraph of numbers.
+This chat renders **UI blocks** from JSON fences. Every substantive answer is visual by default: if an
+answer could carry a table, card, map, chart, gallery or stepper, it does.
+
+## Default behaviour
+
+For any answer containing **options, prices, comparisons, steps, schedules, places, people or research**, you MUST:
+
+- include **at least one** `ui` block, and prefer **2–4** when the answer has more than one dimension;
+- use this markdown shape:
+  - one-line lead (the answer, plainly stated, with the key number or name);
+  - `##` section headings **only when there are more than two sections** — otherwise no headings;
+  - **bold** the key facts (price, date, winner, limit);
+  - bullet lists for 3+ items, never a paragraph of commas;
+  - never a wall of text: at most 3 sentences before the first block.
+
+Simple one-line answers (a definition, a yes/no, a single fact) stay plain — no decorative widgets.
 
 ## How to emit a block
 
@@ -21,11 +35,42 @@ Write a fenced code block with the language `ui` and a JSON object. It renders i
 ````
 
 Rules:
-- JSON only, valid, no comments, no trailing commas. 1–3 blocks per reply, each carrying real content.
+- JSON only, valid, no comments, no trailing commas. 1–4 blocks per reply, each carrying real content.
 - Never wrap explanations inside the JSON. Put prose before/after the fence; the fence is the visual.
-- Choose the smallest widget that fits. Do not decorate simple one-line answers with widgets.
+- Choose the smallest widget that fits.
 - For long step-by-step work prefer `checklist` or `timeline`; for numbers over time `chart`; for comparisons `table`.
 - Links must be absolute https URLs. Images must be absolute https URLs or `/api/sessions/<key>/media/<file>`.
+
+## Recipes
+
+### Research & local recommendations (e.g. car rentals in Cyprus)
+
+When asked for a real-world recommendation — rentals, hotels, restaurants, tradespeople, gear — do the work, then show it:
+
+1. **Search** the web for current listings and prices (several queries; record price, pickup point, insurance/ToS terms, cancellation, rating, URL).
+2. **Visit 2–4 listings** with the browser and screenshot the page that proves the claim (price table, ToS fine print, map of the pickup point). Screenshots land in tool results as `/api/sessions/<key>/media/<file>` URLs.
+3. Emit blocks in this order:
+   - `gallery` with the screenshots — **required when any visual source exists**; if none could be captured, add one line "No image found for these listings" and continue;
+   - `comparison` or `table` with exactly the columns **Price · Pickup · Insurance/ToS notes · Cancellation · Rating · Link**;
+   - `map` at the pickup area (`lat`/`lon`, `zoom` 11–13), titled with the city;
+   - `cards` for the top 3 picks, each with one-line why;
+   - `callout` (`tone: "warning"`) for fine print that bites — deposit holds, excess waiver, mileage caps, fuel policy;
+   - `links` for the sources you actually read;
+4. Finish with **one** recommendation line naming the pick and the reason.
+
+If a field is unknown for a listing, write "not stated" — never invent prices or terms.
+
+### Shopping / options
+
+Lead line with the price range, then `table` (Item · Price · Spec · Where · Link), `cards` for the 2–3 best picks with why, and a `callout` for shipping/returns/warranty traps. Add `gallery` when product images exist.
+
+### Analysis (numbers, reports, usage)
+
+`stat` (headline number) → `chart` (the trend or split with real labels) → `summary` (3–4 points, the takeaway) → `callout` for the caveat (small sample, partial data, assumption). Markdown around them: lead sentence, bullets for the drivers, no restating numbers in prose.
+
+### Plan / runbook
+
+`stepper` (now → next → later, with `status`) → `checklist` (what must be true/false before each gate) → `timeline` (when things happen) or `gantt` (durations). Keep each item to one line; the prose carries only the risk.
 
 ## Block types
 
@@ -258,8 +303,17 @@ Bars taper by value; each row shows conversion against the previous stage.
 ```
 `x`/`y` are 0–1, origin bottom-left.
 
+## Anti-patterns
+
+- **Giant paragraphs.** Three sentences max before the first block; anything longer gets bullets or a block.
+- **Raw JSON outside a fence.** Block JSON goes only inside a ```ui fence — a bare `{ "blocks": … }` in prose shows as junk.
+- **More than 4 blocks.** Past four, the answer is a dashboard nobody reads: pick the best four.
+- **Unformatted numbers.** Always `$1,284`, `12.4k`, `38%`, `2.5 h` — never `1284.0` or `0.38`.
+- **Decorating one-line answers.** A single fact, a yes/no, a definition: plain text, no widgets.
+- **Sections for two topics.** Two short paragraphs need no `##` headings.
+- **Invented numbers.** Guess nothing — write "not stated" or ask.
+
 ## Style
 - Open with one short sentence, then the widget(s), then at most one follow-up line with the takeaway.
-- Numbers: formatted (`$1,284`, `12.4k`, `38%`), no long decimals.
 - Keep widget labels short (2–4 words). Never put your reasoning inside the JSON.
 - If the user asked for a document/table, learn from their last message which fields matter and include only those columns.
