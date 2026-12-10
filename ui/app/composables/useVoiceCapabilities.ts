@@ -30,10 +30,15 @@ function usable(p: VoiceProviderInfo | undefined): boolean {
   return !!p && (p.available === true || p.configured === true) && p.enabled !== false
 }
 
-/** A provider list item wins; the plain status endpoint is the fallback signal. */
+/** The server's pinned provider (status.provider) wins; the list is only the fallback signal. */
 function choose(list: VoiceProviderInfo[] | undefined, status: VoiceStatus | null): { ok: boolean; name: string } {
   // A status endpoint saying off wins over a configured provider (user disabled voice in config).
   if (status && (status.enabled === false || status.configured === false)) return { ok: false, name: '' }
+  // List order lies (a remote 'whisper' can sit above the pinned 'whisper-local'), so trust the status.
+  if (status?.enabled !== false && status?.configured === true && status.provider) {
+    const pinned = (list ?? []).find((p) => p.id === status.provider)
+    return { ok: true, name: pinned?.name || status.provider }
+  }
   const ready = (list ?? []).find((p) => p.preferred && usable(p)) ?? (list ?? []).find(usable)
   if (ready) return { ok: true, name: ready.name || ready.id }
   if (status?.configured === true && status.enabled !== false) return { ok: true, name: status.provider || '' }
