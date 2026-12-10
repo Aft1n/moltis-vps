@@ -33,6 +33,27 @@ URL. **Done — send page to chat** calls `snapshot` once and emits a user messa
 (`Bot check solved by user in UI browser` + title, final URL, ≤1500 chars of body
 text), which the chat sends as a normal user turn. Polling continues at 1.5 s.
 
+## Status and failure states
+
+- Before a session id exists the pane says **Starting browser…** with a spinner
+  (Chromium cold start measured 1.7 s, gateway cap 60 s), never "Inactive".
+- `openUrl` failure shows the gateway message and **Retry**; `pool exhausted: no
+  browser instances available` gets the "close the other browser (Kill) or wait
+  ~60s" advice. A page whose socket never connected maps to "Not connected to
+  Moltis"; `openUrl` calls `moltis.connect()` first and waits 5 s.
+- **Kill browser** appears with the session id (before the first frame), sends one
+  `{action:'close'}`, clears the shared id, and toasts; the pane then offers
+  **Start browser** for the same handoff URL.
+- A failed open followed by a second Solve re-runs `openUrl` (dock `nonce` watch),
+  even though the URL string is unchanged.
+
+Observed live (`moltis.lotor.in`, headless Chrome): navigate →
+`{ok:true,payload:{success:true,session_id:"browser-d82f…",url:"…"}}` in 1.68 s;
+second navigate while one instance lived → `{ok:true,payload:{success:false,
+session_id:"",error:"pool exhausted: no browser instances available"}}`.
+`MOLTIS_TOOLS__BROWSER__MAX_INSTANCES=1` is shared by the UI's own gateway
+BrowserService (the agent tool has a separate manager/pool).
+
 ## Components
 
 - `<BrowserControl :session-id="id" :session-key="chatKey" :prompt="needsHuman" @continue="..." />`

@@ -997,7 +997,7 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
           </div>
         </div>
         <div class="flex flex-wrap items-center gap-2 border-t border-warning/30 px-3.5 py-2.5">
-          <UiButton size="sm" variant="solid" icon="lucide:monitor" :disabled="!browserHref(b.url)" @click="solveInBrowser(b)">Solve in browser</UiButton>
+          <UiButton size="sm" variant="solid" icon="lucide:monitor" :disabled="!browserHref(b.url) || browserHandoff.state.opening" :loading="browserHandoff.state.opening" @click="solveInBrowser(b)">{{ browserHandoff.state.opening ? 'Opening browser…' : 'Solve in browser' }}</UiButton>
           <UiButton size="sm" icon="lucide:link" :disabled="!browserHref(b.url)" @click="copyBrowserLink(b)">Copy link</UiButton>
           <span class="ml-auto text-[11px] text-faint">Opens the panel — the page runs there, not in my browser.</span>
         </div>

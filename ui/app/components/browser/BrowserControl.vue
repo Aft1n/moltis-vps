@@ -27,7 +27,7 @@ const browser = useBrowserControl({
   sessionId: () => props.sessionId,
   pollMs: props.pollMs,
 })
-const { screenshot, dpr, pageUrl, pageTitle, pending, busy, error, active, focusedRef } = browser
+const { screenshot, dpr, pageUrl, pageTitle, pending, busy, opening, error, active, focusedRef } = browser
 const handoff = useBrowserHandoff()
 const toast = useToast()
 const sending = ref(false)
@@ -36,22 +36,53 @@ onMounted(() => browser.start())
 // A pane that goes away (back to Canvas, another thread, dock closed) takes its
 // browser with it: Chromium costs ~0.4 GB, so don't leave it to the idle TTL.
 onUnmounted(async () => {
-  if (await browser.close()) toast.success('Browser closed — RAM freed')
+  handoff.state.opening = false
+  const closed = await browser.close()
+  emit('session', '')
+  if (closed) toast.success('Browser closed — RAM freed')
 })
 
 watch(() => browser.sessionId.value, (id) => {
-  if (id && id !== props.sessionId) emit('session', id)
+  if (!id) return
+  handoff.state.opening = false
+  if (id !== props.sessionId) emit('session', id)
 })
+
+// The card disables Solve while the pane is starting or waiting on a failed open.
+watch(() => browser.opening.value, (v) => { handoff.state.opening = v })
+watch(() => browser.error.value, (e) => { if (e) handoff.state.opening = false })
 
 watch(() => props.url, (url) => {
   if (url) void browser.openUrl(url)
 }, { immediate: true })
 
+// A second Solve (after a failure or after Kill) must retry even though the
+// address string is unchanged; the dock bumps nonce on every handoff.
+watch(() => handoff.state.nonce, () => {
+  if (!browser.sessionId.value && props.url) void browser.openUrl(props.url)
+})
+
 /** Stop polling, close the gateway session, forget it, and tell the user RAM is back. */
 async function kill(announce = true) {
   const closed = await browser.close()
+  handoff.state.opening = false
   emit('session', '')
   if (closed && announce) toast.success('Browser closed — RAM freed')
+}
+
+/** After a failed open: start again. A session that never produced a frame is discarded first. */
+async function retry() {
+  if (!browser.sessionId.value) {
+    if (props.url) void browser.openUrl(props.url)
+    return
+  }
+  if (!pageUrl.value && props.url) {
+    await browser.close()
+    emit('session', '')
+    void browser.openUrl(props.url)
+    return
+  }
+  void browser.load()
 }
 
 function send(message = CONTINUE_MESSAGE) {
@@ -88,7 +119,7 @@ async function sendDigest() {
       />
       <div class="min-w-0 flex-1">
         <p class="m-0 truncate text-[13px] font-semibold text-fg">{{ pageTitle || 'Browser' }}</p>
-        <p class="m-0 truncate text-[11px] text-faint">{{ pageUrl || (active ? 'No page loaded' : 'No browser session') }}</p>
+        <p class="m-0 truncate text-[11px] text-faint">{{ pageUrl || (opening ? 'Opening…' : active ? 'No page loaded' : 'No browser session') }}</p>
       </div>
       <UiIconButton
         v-if="active"
@@ -99,22 +130,44 @@ async function sendDigest() {
         @click="kill()"
       />
       <span class="shrink-0 text-[11px] text-faint" aria-live="polite">
-        {{ !active ? 'Inactive' : pending ? 'Loading…' : busy ? 'Working…' : 'Live' }}
+        {{ !active ? (opening ? 'Starting browser…' : error ? 'Browser failed' : 'No browser session') : pending ? 'Loading…' : busy ? 'Working…' : 'Live' }}
       </span>
     </header>
 
-    <div v-if="!active" class="flex flex-col items-center gap-3 rounded-xl border border-line bg-surface-2/50 px-4 py-6 text-center">
+    <div v-if="opening && !active" class="flex flex-col items-center gap-3 rounded-xl border border-line bg-surface-2/50 px-4 py-6 text-center">
+      <UiSpinner :size="20" label="Starting browser" />
+      <p class="m-0 text-[13px] font-medium text-fg">Starting the browser…</p>
+      <p class="m-0 max-w-sm text-[12px] leading-relaxed text-muted">
+        Chromium is cold-starting for this page. The first launch can take up to 20 seconds.
+      </p>
+    </div>
+
+    <div v-else-if="!active && error" role="alert" class="flex flex-col gap-3 rounded-xl border border-danger/40 bg-danger-soft px-4 py-4">
+      <div class="flex items-start gap-2.5 text-[12.5px] text-danger">
+        <Icon name="lucide:circle-alert" class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+        <p class="m-0 min-w-0 flex-1 leading-relaxed">{{ error }}</p>
+      </div>
+      <div class="flex flex-wrap gap-2">
+        <UiButton size="sm" variant="solid" icon="lucide:rotate-cw" :loading="opening" @click="retry">Retry</UiButton>
+        <UiButton size="sm" icon="lucide:play" @click="send()">Ask the agent to continue</UiButton>
+      </div>
+    </div>
+
+    <div v-else-if="!active" class="flex flex-col items-center gap-3 rounded-xl border border-line bg-surface-2/50 px-4 py-6 text-center">
       <Icon name="lucide:monitor-off" class="size-6 text-faint" aria-hidden="true" />
       <p class="m-0 max-w-sm text-[13px] leading-relaxed text-muted">
         The browser isn't running for this chat — ask the agent to open a page.
       </p>
-      <UiButton size="sm" icon="lucide:play" @click="send()">Ask the agent to continue</UiButton>
+      <div class="flex flex-wrap justify-center gap-2">
+        <UiButton v-if="url" size="sm" variant="solid" icon="lucide:rotate-cw" :loading="opening" @click="retry">Start browser</UiButton>
+        <UiButton size="sm" icon="lucide:play" @click="send()">Ask the agent to continue</UiButton>
+      </div>
     </div>
 
     <template v-else>
       <div v-if="error" role="alert" class="flex flex-wrap items-center gap-2 rounded-xl border border-danger/40 bg-danger-soft px-3 py-2 text-[12px] text-danger">
         <span class="min-w-0 flex-1">{{ error }}</span>
-        <UiButton size="sm" icon="lucide:rotate-cw" @click="browser.load()">Retry</UiButton>
+        <UiButton size="sm" icon="lucide:rotate-cw" @click="retry">Retry</UiButton>
       </div>
 
       <BrowserView

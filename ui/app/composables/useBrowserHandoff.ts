@@ -14,10 +14,12 @@ interface BrowserHandoffState {
   sessionId: string
   /** Bumped on every open so the dock remounts the pane and re-navigates. */
   nonce: number
+  /** True from Solve until the pane has a session or a failure to show. */
+  opening: boolean
   digests: Record<string, string>
 }
 
-const state = reactive<BrowserHandoffState>({ request: null, sessionId: '', nonce: 0, digests: {} })
+const state = reactive<BrowserHandoffState>({ request: null, sessionId: '', nonce: 0, opening: false, digests: {} })
 
 /** Host for display/caching; tolerates a malformed URL. */
 export function browserHost(url: string): string {
@@ -31,7 +33,10 @@ export function browserHost(url: string): string {
 export function useBrowserHandoff() {
   function open(request: BrowserHandoffRequest) {
     state.request = request
-    state.nonce++
+    state.opening = true
+    const nonce = ++state.nonce
+    // No dock (or nothing listening) must not leave the card stuck on "Opening…".
+    setTimeout(() => { if (state.nonce === nonce) state.opening = false }, 25000)
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent(BROWSER_OPEN_EVENT, { detail: request }))
     }

@@ -57,8 +57,10 @@ const selectedId = ref('')
 const selected = computed(() => threads.value.find((t) => t.id === selectedId.value) || null)
 const browserPane = ref(false)
 const handoff = useBrowserHandoff()
-watch(() => props.browser?.url, (url) => {
-  if (!url) return
+// Watch the request object, not its url: reopening the same bot-wall page must
+// switch back to the pane even though the address string did not change.
+watch(() => props.browser, (request) => {
+  if (!request?.url) return
   browserPane.value = true
   selectedId.value = ''
 }, { immediate: true })

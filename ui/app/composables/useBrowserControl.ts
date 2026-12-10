@@ -25,6 +25,8 @@ export function useBrowserControl(options: BrowserControlOptions = {}) {
   const pageTitle = ref('')
   const pending = ref(true)
   const busy = ref(false)
+  /** A UI-owned session is being created/navigated; the pane is not Inactive yet. */
+  const opening = ref(false)
   const error = ref<string | null>(null)
   const focusedRef = ref<number | null>(null)
   const active = computed(() => !!sessionId.value)
@@ -48,6 +50,32 @@ export function useBrowserControl(options: BrowserControlOptions = {}) {
     },
   )
 
+  /** Gateway/browser failures the user can act on, in their words. */
+  function browserErrorText(e: unknown): string {
+    const raw = errMsg(e, 'Could not open the browser')
+    if (/pool exhausted|no browser instances|max_instances|memory limit/i.test(raw))
+      return `${raw} — close the other browser (Kill) or wait ~60s for it to idle out, then retry.`
+    if (/not connected|disconnected/i.test(raw) || moltis.state.status === 'unauthorized')
+      return moltis.state.status === 'unauthorized'
+        ? 'Your Moltis session expired — reload the page and sign in again.'
+        : 'Not connected to Moltis — retry in a moment, or reload the page.'
+    if (/browser support is disabled|unknown method/i.test(raw))
+      return 'Browser automation is disabled on the server (tools.browser.enabled=false).'
+    return raw
+  }
+
+  /** A page that loaded without a socket (failed auth fetch, background tab) never retries on its own. */
+  async function ensureConnection(timeoutMs = 5000) {
+    if (moltis.state.status === 'connected') return
+    moltis.connect()
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline) {
+      if (String(moltis.state.status) === 'connected') return
+      await new Promise((resolve) => setTimeout(resolve, 150))
+    }
+    throw new Error(moltis.state.status === 'unauthorized' ? 'unauthorized' : 'not connected')
+  }
+
   function apply(res: BrowserResponse) {
     if (res.screenshot) {
       screenshot.value = screenshotSrc(res.screenshot)
@@ -68,6 +96,7 @@ export function useBrowserControl(options: BrowserControlOptions = {}) {
 
   async function call(action: BrowserAction, timeoutMs = 60000): Promise<BrowserResponse> {
     if (!sessionId.value) throw new Error('No browser session')
+    await ensureConnection()
     const res = await moltis.rpc<BrowserResponse>(
       'browser.request',
       { session_id: sessionId.value, ...action },
@@ -86,7 +115,7 @@ export function useBrowserControl(options: BrowserControlOptions = {}) {
       await call({ action: 'screenshot' })
       error.value = null
     } catch (e) {
-      error.value = errMsg(e, 'Could not refresh the browser view')
+      error.value = browserErrorText(e)
     } finally {
       pending.value = false
       ticking = false
@@ -101,7 +130,7 @@ export function useBrowserControl(options: BrowserControlOptions = {}) {
       await call(action)
       await load()
     } catch (e) {
-      error.value = errMsg(e)
+      error.value = browserErrorText(e)
     } finally {
       busy.value = false
     }
@@ -119,19 +148,24 @@ export function useBrowserControl(options: BrowserControlOptions = {}) {
       await act({ action: 'navigate', url })
       return
     }
-    if (busy.value) return
+    if (busy.value || opening.value) return
     busy.value = true
+    opening.value = true
     error.value = null
     try {
+      await ensureConnection()
       const res = await moltis.rpc<BrowserResponse>('browser.request', { action: 'navigate', url }, 60000)
       if (!res.success) throw new Error(res.error || 'Could not open that page')
-      if (res.session_id) sessionId.value = res.session_id
+      if (!res.session_id) throw new Error('The gateway did not return a browser session id.')
+      sessionId.value = res.session_id
       apply(res)
       await load()
     } catch (e) {
-      error.value = errMsg(e)
+      error.value = browserErrorText(e)
     } finally {
+      opening.value = false
       busy.value = false
+      pending.value = false
     }
   }
 
@@ -272,6 +306,7 @@ export function useBrowserControl(options: BrowserControlOptions = {}) {
     pageTitle,
     pending,
     busy,
+    opening,
     error,
     focusedRef,
     active,
