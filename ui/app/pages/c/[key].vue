@@ -6,6 +6,7 @@ import { useRoutines, cronExpr, SCHEDULE_PRESETS, TIMED_PRESETS } from '~/api/ro
 import { useModels, parseModelId, withReasoning } from '~/api/models'
 import { useSessions } from '~/api/sessions'
 import { errMsg } from '~/api/shared'
+import { deriveActivity } from '~/utils/activity'
 
 const route = useRoute()
 const chat = useChatStore()
@@ -61,14 +62,21 @@ const projectOf = computed(() => projects.value.find((p) => p.id === session.val
 
 // Assign this chat to a workspace project (or create one on the spot).
 const arenaOpen = ref(false)
-const arenaTab = ref<'activity' | 'ask'>('activity')
-const btwQuestion = ref('')
-onMounted(() => window.addEventListener('moltis:btw', (e) => {
-  const q = (e as CustomEvent<{ question?: string }>).detail?.question ?? ''
-  btwQuestion.value = q
-  arenaTab.value = 'ask'
-  arenaOpen.value = true
-}))
+const dock = useTemplateRef<{ show: (tab?: 'activity' | 'ask', question?: string) => void }>('dock')
+const arenaActivity = computed(() => deriveActivity(chat.messages))
+// Header status: only while the agent is working; tappable to open the dock.
+const arenaPill = computed<{ label: string } | null>(() => {
+  const a = arenaActivity.value
+  const n = a.steps.length
+  if (!chat.status.thinking && !chat.status.replying) return null
+  const browsing = /browser/.test(a.current?.name || '') || /browser/.test(a.steps.at(-1)?.toolName || '')
+  return { label: browsing ? 'browsing' : n ? `${n} step${n === 1 ? '' : 's'}` : 'thinking' }
+})
+function onBtw(e: Event) {
+  dock.value?.show('ask', (e as CustomEvent<{ question?: string }>).detail?.question ?? '')
+}
+onMounted(() => window.addEventListener('moltis:btw', onBtw))
+onUnmounted(() => window.removeEventListener('moltis:btw', onBtw))
 const projectOpen = ref(false)
 const pendingProject = ref(typeof route.query.project === 'string' ? route.query.project : '')
 const pendingProjectLabel = computed(() => projects.value.find((p) => p.id === pendingProject.value)?.label || pendingProject.value)
@@ -307,7 +315,7 @@ function openImage(url: string, all: { url: string; name?: string }[]) {
 </script>
 
 <template>
-  <div class="relative flex h-full flex-col">
+  <div class="relative flex h-full flex-col transition-[padding] duration-300 ease-out" :class="arenaOpen ? 'md:pr-[384px]' : ''">
     <header class="flex h-12 shrink-0 items-center gap-2 border-b border-line px-3 sm:px-5">
       <div class="flex min-w-0 flex-1 items-center gap-2">
         <h1 class="truncate text-[15px] font-semibold text-fg">{{ title }}</h1>
@@ -336,7 +344,19 @@ function openImage(url: string, all: { url: string; name?: string }[]) {
           <UiButton size="sm" variant="soft" icon="lucide:users-round">{{ currentAgentName }}</UiButton>
         </template>
       </UiMenu>
-      <UiTooltip text="Arena: watch the agent work" side="bottom">
+      <button
+        v-if="arenaPill"
+        type="button"
+        class="press flex h-8 shrink-0 items-center gap-1.5 rounded-pill border border-line bg-surface-2/60 pr-2.5 pl-1.5 text-[12px] font-medium text-muted transition-colors hover:border-line-strong hover:text-fg"
+        aria-controls="arena-dock"
+        :aria-expanded="arenaOpen"
+        :aria-label="`Arena: ${arenaPill.label}`"
+        @click="arenaOpen = true"
+      >
+        <UiOrb state="thinking" :size="18" />
+        <span class="tabular-nums max-sm:hidden">{{ arenaPill.label }}</span>
+      </button>
+      <UiTooltip v-else text="Arena: watch the agent work" side="bottom">
         <UiIconButton icon="lucide:radar" label="Arena" size="sm" :active="arenaOpen" @click="arenaOpen = !arenaOpen" />
       </UiTooltip>
       <UiMenu :items="menu" label="Chat options" />
@@ -386,13 +406,15 @@ function openImage(url: string, all: { url: string; name?: string }[]) {
       </div>
     </UiSheet>
 
-    <Teleport to="body">
-      <Transition name="fade">
-        <aside v-if="arenaOpen" class="fixed top-0 right-0 z-40 flex h-dvh w-full flex-col border-l border-line bg-bg shadow-lift sm:w-[400px]">
-          <SideChatSidePanel :messages="chat.messages" :session-key="key" :status="{ replying: chat.status.replying, thinking: chat.status.thinking }" :initial-tab="arenaTab" :initial-question="btwQuestion" @action="quickSend" @image="openImage" @close="arenaOpen = false" />
-        </aside>
-      </Transition>
-    </Teleport>
+    <SideDock
+      ref="dock"
+      v-model:open="arenaOpen"
+      :messages="chat.messages"
+      :session-key="key"
+      :status="{ replying: chat.status.replying, thinking: chat.status.thinking }"
+      @action="quickSend"
+      @image="openImage"
+    />
 
     <div v-if="view?.loading && !chat.messages.length" class="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-5 px-4 pt-8 sm:px-6">
       <UiSkeleton class="ml-auto h-12 w-2/3 rounded-3xl" />
