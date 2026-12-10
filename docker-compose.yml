@@ -74,6 +74,28 @@ services:
       # a browser policy to /data/AGENTS.md so agents pass "browser": "auto".
       MOLTIS_TOOLS__EXEC__SANDBOX__MODE: 'off'
       MOLTIS_TOOLS__BROWSER__CHROME_PATH: '/usr/bin/chromium'
+      # Least-RAM browser policy (keys: crates/config/src/schema/tools.rs, BrowserConfig).
+      # Defaults are max_instances 0 (unlimited), idle_timeout_secs 300, viewport 2560x1440,
+      # device_scale_factor 2.0 -> a 5120x2880 PNG per screenshot, and low_memory_threshold_mb
+      # 2048 which never fires on a 15.6 GB host. Measured: one such Chromium = 24 processes,
+      # ~1.05 GB RSS, freed only by the 5-minute idle sweep.
+      MOLTIS_TOOLS__BROWSER__MAX_INSTANCES: '1'
+      MOLTIS_TOOLS__BROWSER__IDLE_TIMEOUT_SECS: '120'
+      MOLTIS_TOOLS__BROWSER__VIEWPORT_WIDTH: '1280'
+      MOLTIS_TOOLS__BROWSER__VIEWPORT_HEIGHT: '800'
+      # Pixel scale of the screenshot only: the UI still lays it out correctly from
+      # screenshot_scale, so a 1x image is not stretched.
+      MOLTIS_TOOLS__BROWSER__DEVICE_SCALE_FACTOR: '1'
+      # Above the host's total RAM so the low-memory branch always fires:
+      # --single-process --renderer-process-limit=1 --js-flags=--max-old-space-size=128.
+      MOLTIS_TOOLS__BROWSER__LOW_MEMORY_THRESHOLD_MB: '20000'
+      MOLTIS_TOOLS__BROWSER__MEMORY_LIMIT_PERCENT: '85'
+      # A shared profile dir keeps Chromium's SingletonLock after every kill/drop teardown;
+      # once the recorded PID is reused by another container process, relaunch dies with
+      # "The profile appears to be in use by another Chromium process". Ephemeral profiles
+      # also cost nothing here: instances are capped at 30 minutes anyway (pool.rs
+      # MAX_BROWSER_INSTANCE_LIFETIME), so cookies never outlive a session for long.
+      MOLTIS_TOOLS__BROWSER__PERSIST_PROFILE: 'false'
 
       # Web tools: web_fetch hits CAPTCHAs, so it is never registered; pages are read
       # through the browser tool. Search is Brave-only (no searxng/tavily provider exists)
