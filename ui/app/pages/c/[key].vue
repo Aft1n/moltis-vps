@@ -54,6 +54,7 @@ const routines = useRoutines()
 const projectOf = computed(() => projects.value.find((p) => p.id === session.value?.projectId) || null)
 
 // Assign this chat to a workspace project (or create one on the spot).
+const arenaOpen = ref(false)
 const projectOpen = ref(false)
 const pendingProject = ref(typeof route.query.project === 'string' ? route.query.project : '')
 const pendingProjectLabel = computed(() => projects.value.find((p) => p.id === pendingProject.value)?.label || pendingProject.value)
@@ -315,6 +316,9 @@ function openImage(url: string, all: { url: string; name?: string }[]) {
           {{ chat.contextUsage.percent }}%
         </span>
       </UiTooltip>
+      <UiTooltip text="Arena: watch the agent work" side="bottom">
+        <UiIconButton icon="lucide:radar" label="Arena" size="sm" :active="arenaOpen" @click="arenaOpen = !arenaOpen" />
+      </UiTooltip>
       <UiMenu :items="menu" label="Chat options" />
     </header>
 
@@ -361,6 +365,14 @@ function openImage(url: string, all: { url: string; name?: string }[]) {
         <p class="text-[12px] text-faint">Manage all routines in Settings → Assistant → Routines.</p>
       </div>
     </UiSheet>
+
+    <Teleport to="body">
+      <Transition name="fade">
+        <aside v-if="arenaOpen" class="fixed top-0 right-0 z-40 flex h-dvh w-full flex-col border-l border-line bg-bg shadow-lift sm:w-[400px]">
+          <ChatSidePanel :messages="chat.messages" :session-key="key" :status="{ replying: chat.status.replying, thinking: chat.status.thinking }" @action="quickSend" @image="openImage" @close="arenaOpen = false" />
+        </aside>
+      </Transition>
+    </Teleport>
 
     <div v-if="view?.loading && !chat.messages.length" class="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-5 px-4 pt-8 sm:px-6">
       <UiSkeleton class="ml-auto h-12 w-2/3 rounded-3xl" />

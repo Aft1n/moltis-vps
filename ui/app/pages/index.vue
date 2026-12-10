@@ -10,6 +10,11 @@ const toast = useToast()
 const { choices } = useModels()
 const { agents: crew, setSession } = useAgents()
 const mentionAgent = ref('')
+// Create-with-the-crew links arrive as /?agent=<id>: pre-bind that agent for the next turn.
+onMounted(() => {
+  const aid = typeof route.query.agent === 'string' ? route.query.agent : ''
+  if (aid) mentionAgent.value = aid
+})
 const route = useRoute()
 // "New chat in this project" arrives as /?project=<id>: start a fresh session there.
 onMounted(() => {

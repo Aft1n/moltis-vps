@@ -158,11 +158,6 @@ services:
       MOLTIS_PROVIDERS__CUSTOM-OPENDESIGN__ALIAS: opendesign
 
       # Local text-to-speech: Coqui's HTTP server sidecar below, no API key and no external provider.
-      MOLTIS_VOICE__TTS__PROVIDER: openai
-      MOLTIS_VOICE__TTS__OPENAI__BASE_URL: http://tts:8880/v1
-      MOLTIS_VOICE__TTS__OPENAI__API_KEY: not-needed
-      MOLTIS_VOICE__TTS__OPENAI__VOICE: af_heart
-      MOLTIS_VOICE__TTS__OPENAI__MODEL: kokoro
     depends_on:
       tts:
         condition: service_started
@@ -179,24 +174,6 @@ services:
       timeout: 10s
       retries: 5
       start_period: 30s
-
-  # On-server text-to-speech (Moltis: voice.tts.provider=coqui, endpoint http://tts:5002).
-  # CPU-only Tacotron2; the model (~110 MB) downloads on first run into the ml cache volume.
-  # Budget ~2 GB RAM (Python + torch + model); no API key and no external provider.
-  # On-server text-to-speech: Kokoro-FastAPI (CPU) exposes OpenAI-compatible /v1/audio/speech on
-  # :8880 with no API key. Moltis uses its openai TTS provider pointed at it.
-  # Budget ≈2 GB RAM; first request downloads/loads the voice.
-  # No published ports: only moltis over the compose network reaches it.
-  tts:
-    image: ghcr.io/remsky/kokoro-fastapi-cpu:latest
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "python3", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8880/health', timeout=3)"]
-      interval: 30s
-      timeout: 5s
-      retries: 5
-      start_period: 180s
-
 
   tailscale:
     image: tailscale/tailscale:stable
