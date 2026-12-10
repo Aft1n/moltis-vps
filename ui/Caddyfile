@@ -30,7 +30,7 @@
 
 	# Entry points that must revalidate so a new deploy lands: SPA shell, service worker,
 	# web app manifest ("/" serves index.html through try_files below).
-	@volatile path / /index.html /*.html /sw.js /sw/* /manifest.webmanifest /registerSW.js
+	@volatile path / /index.html /*.html /service-worker.js /sw.js /sw/* /manifest.webmanifest /registerSW.js
 	header @volatile Cache-Control "no-cache"
 
 	# Moltis behind the UI: API, WebSocket, shared links, auth callbacks, well-known, health.
