@@ -18,6 +18,7 @@ export const NAV: NavItem[] = [
 ]
 
 export const SETTINGS_HUB: NavItem[] = [
+  { to: '/routines', label: 'Routines', icon: 'lucide:alarm-clock', hint: 'Scheduled check-ins, briefings and reminders' },
   { to: '/skills', label: 'Skills', icon: 'lucide:sparkles', hint: 'Things your assistant knows how to do, install or remove' },
   { to: '/channels', label: 'Channels', icon: 'lucide:messages-square', hint: 'Telegram, Discord, WhatsApp and more' },
   { to: '/tools', label: 'Tools', icon: 'lucide:plug-zap', hint: 'Connected apps and MCP servers' },

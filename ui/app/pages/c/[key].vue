@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import type { ChatMessage } from '~/api/chat'
 import { useAgents } from '~/api/agents'
+import { useProjects } from '~/api/projects'
+import { useRoutines, cronExpr, SCHEDULE_PRESETS, TIMED_PRESETS } from '~/api/routines'
 import { useModels, parseModelId, withReasoning } from '~/api/models'
 import { useSessions } from '~/api/sessions'
 import { errMsg } from '~/api/shared'
@@ -47,6 +49,68 @@ const effort = computed<string>({
 })
 const { agents: crew, setSession } = useAgents()
 const mentionAgent = ref('')
+const { projects, save: saveProject } = useProjects()
+const routines = useRoutines()
+const projectOf = computed(() => projects.value.find((p) => p.id === session.value?.projectId) || null)
+
+// Assign this chat to a workspace project (or create one on the spot).
+const projectOpen = ref(false)
+const projectNew = ref(false)
+const projectDraft = reactive({ label: '', emoji: '✨', goal: '' })
+const savingProject = ref(false)
+async function assignProject(projectId: string | null) {
+  run("Couldn't move this chat", async () => {
+    await sessions.patch(key.value, { projectId })
+    projectOpen.value = false
+    toast.success(projectId ? 'Chat moved' : 'Chat is standalone')
+  })
+}
+async function createProjectAndAssign() {
+  if (!projectDraft.label.trim()) return
+  savingProject.value = true
+  try {
+    const id = projectDraft.label.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `project-${Date.now()}`
+    await saveProject({ id, label: `${projectDraft.emoji} ${projectDraft.label.trim()}`.trim(), directory: `/data/projects/${id}`, system_prompt: projectDraft.goal.trim() || null })
+    await sessions.patch(key.value, { projectId: id })
+    projectOpen.value = false
+    projectNew.value = false
+    projectDraft.label = ''
+    toast.success('Project created', 'This chat is now part of it.')
+  } catch (e) { toast.error("Couldn't create the project", errMsg(e)) }
+  finally { savingProject.value = false }
+}
+
+// Turn this chat into a routine (a scheduled follow-up in the same session).
+const routineOpen = ref(false)
+const routineDraft = reactive({ name: '', preset: 'daily', time: '09:00', every: 30, prompt: '' })
+const savingRoutine = ref(false)
+function openRoutine() {
+  routineDraft.name = title.value.slice(0, 40)
+  routineDraft.prompt = `Continue this conversation with a useful check-in about: ${title.value}`
+  routineOpen.value = true
+}
+async function createRoutine() {
+  savingRoutine.value = true
+  try {
+    const every = ['seconds','minutes','hours'].includes('minutes') ? routineDraft.every * 60_000 : 0
+    const schedule = routineDraft.preset === 'interval'
+      ? { kind: 'every', every_ms: routineDraft.every * 60_000 }
+      : { kind: 'cron', expr: cronExpr(routineDraft.preset, routineDraft.time), tz: Intl.DateTimeFormat().resolvedOptions().timeZone }
+    if (schedule.kind === 'every' && !schedule.every_ms) throw new Error('Pick an interval first')
+    await routines.create({
+      name: routineDraft.name.trim() || `Routine for ${title.value}`,
+      schedule,
+      payload: { kind: 'agentTurn', text: routineDraft.prompt.trim(), deliver: true },
+      sessionTarget: key.value,
+      deleteAfterRun: false,
+      enabled: true,
+      sandbox: { enabled: false, image: null },
+    })
+    routineOpen.value = false
+    toast.success('Routine created', 'It will check in on this chat on schedule.')
+  } catch (e) { toast.error("Couldn't create the routine", errMsg(e)) }
+  finally { savingRoutine.value = false }
+}
 function applyModel(base: string | null, e: string) {
   chat.setModel(base ? withReasoning(base, e) : '', key.value).catch((err) => toast.error("Couldn't switch model", errMsg(err)))
 }
@@ -191,6 +255,8 @@ async function suggestName() {
 
 const menu = computed(() => [
   { label: 'Rename chat', icon: 'lucide:pencil', onSelect: startRename },
+  { label: projectOf.value ? 'Change project' : 'Add to project', icon: 'lucide:folder-kanban', onSelect: () => { projectOpen.value = true } },
+  { label: 'Make a routine', icon: 'lucide:alarm-clock', onSelect: openRoutine },
   { label: 'Share link', icon: 'lucide:share', onSelect: () => shareChat('public') },
   { label: 'Share privately', icon: 'lucide:lock', onSelect: () => shareChat('private') },
   { label: 'Fork this chat', icon: 'lucide:git-branch', onSelect: () => forkSession() },
@@ -217,6 +283,9 @@ function openImage(url: string, all: { url: string; name?: string }[]) {
         <h1 class="truncate text-[15px] font-semibold text-fg">{{ title }}</h1>
         <UiBadge v-if="session?.kind === 'channel'" tone="info" icon="lucide:messages-square">Channel</UiBadge>
         <UiBadge v-else-if="session?.kind === 'cron'" tone="warning" icon="lucide:alarm-clock">Routine</UiBadge>
+        <button v-if="projectOf" type="button" class="press" @click="projectOpen = true">
+          <UiBadge tone="accent" icon="lucide:folder-kanban">{{ projectOf.label }}</UiBadge>
+        </button>
       </div>
       <UiTooltip v-if="chat.contextUsage" :text="`Memory used: ${chat.contextUsage.percent}% of what I can hold`" side="bottom">
         <span class="flex h-8 items-center gap-1.5 rounded-pill px-2 text-[12px] text-faint tabular-nums" tabindex="0">
@@ -249,6 +318,34 @@ function openImage(url: string, all: { url: string; name?: string }[]) {
         <UiButton variant="solid" :loading="savingName" form="rename-chat" type="submit">Save</UiButton>
       </template>
     </UiDialog>
+
+    <UiSheet v-model:open="projectOpen" side="right" title="Project" description="Group this chat with an ongoing effort so context carries over.">
+      <div class="flex flex-col gap-2">
+        <UiListItem v-if="session?.projectId" title="No project" subtitle="Keep this chat standalone" icon="lucide:unlink" interactive @click="assignProject(null)" />
+        <UiListItem v-for="p in projects" :key="p.id" :title="p.label" :subtitle="p.directory || 'Notes only'" icon="lucide:folder-kanban" :class="session?.projectId === p.id ? 'border-accent' : ''" interactive @click="assignProject(p.id)" />
+        <UiEmpty v-if="!projects.length && !projectNew" icon="lucide:folder-kanban" title="No projects yet" text="Create one to collect related chats and their context." />
+        <UiButton v-if="!projectNew" variant="soft" icon="lucide:plus" block @click="projectNew = true">New project</UiButton>
+        <div v-else class="flex flex-col gap-2 rounded-2xl border border-line bg-surface-2/60 p-3">
+          <UiField label="Name"><UiInput v-model="projectDraft.label" placeholder="Launch campaign" autofocus aria-label="Project name" /></UiField>
+          <UiField label="What should it know?" hint="Optional context every chat in this project gets"><UiTextarea v-model="projectDraft.goal" :rows="3" placeholder="Audience, goals, links, tone…" /></UiField>
+          <p class="text-[12px] text-faint">Creates a scratch folder on the server: <code class="font-mono">/data/projects/{{ projectDraft.label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'new' }}</code></p>
+          <div class="flex justify-end gap-2"><UiButton variant="ghost" size="sm" @click="projectNew = false">Cancel</UiButton><UiButton variant="solid" size="sm" :loading="savingProject" @click="createProjectAndAssign">Create &amp; add</UiButton></div>
+        </div>
+      </div>
+    </UiSheet>
+    <UiSheet v-model:open="routineOpen" side="right" title="Make a routine" description="A scheduled check-in that continues this chat for you.">
+      <div class="flex flex-col gap-3">
+        <UiField label="Name"><UiInput v-model="routineDraft.name" placeholder="Morning follow-up" aria-label="Routine name" /></UiField>
+        <UiField label="Repeat">
+          <UiSelect v-model="routineDraft.preset" :options="[...TIMED_PRESETS.map((p) => ({ value: p, label: SCHEDULE_PRESETS.find((sp) => sp.value === p)?.label || p })), { value: 'interval', label: 'Every N minutes' }]" />
+        </UiField>
+        <UiField v-if="TIMED_PRESETS.includes(routineDraft.preset)" label="At"><UiInput :model-value="routineDraft.time" type="time" aria-label="Time" @update:model-value="(v) => (routineDraft.time = String(v ?? '09:00'))" /></UiField>
+        <UiField v-else label="Minutes between runs"><UiInput :model-value="routineDraft.every" type="number" min="5" aria-label="Interval minutes" @update:model-value="(v) => (routineDraft.every = Number(v ?? 30) || 30)" /></UiField>
+        <UiField label="What should I say?" hint="This is the message I will get when the routine fires"><UiTextarea v-model="routineDraft.prompt" :rows="4" /></UiField>
+        <UiButton variant="solid" icon="lucide:alarm-clock" :loading="savingRoutine" @click="createRoutine">Create routine</UiButton>
+        <p class="text-[12px] text-faint">Manage all routines in Settings → Assistant → Routines.</p>
+      </div>
+    </UiSheet>
 
     <div v-if="view?.loading && !chat.messages.length" class="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-5 px-4 pt-8 sm:px-6">
       <UiSkeleton class="ml-auto h-12 w-2/3 rounded-3xl" />

@@ -6,7 +6,7 @@ const route = useRoute()
 const conn = useConnection()
 const collapsed = useLocalStorage('moltis-sidebar-collapsed', false)
 const onChat = computed(() => route.path === '/' || route.path.startsWith('/c/'))
-const main = NAV.filter((n) => n.to !== '/memory' && n.to !== '/skills')
+const main = NAV.filter((n) => !['/memory', '/skills', '/routines'].includes(n.to))
 const memory = NAV.find((n) => n.to === '/memory')!
 
 function isActive(to: string) {

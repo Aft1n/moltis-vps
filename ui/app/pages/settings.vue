@@ -5,6 +5,7 @@ const motion = useLocalStorage<'full' | 'reduced'>('moltis-motion', 'full')
 const sections = [
   { group: 'Assistant', items: [
     { to: '/skills', label: 'Skills', icon: 'lucide:sparkles' },
+    { to: '/routines', label: 'Routines', icon: 'lucide:alarm-clock' },
     { to: '/channels', label: 'Channels', icon: 'lucide:messages-square' },
     { to: '/tools', label: 'Tools & MCP', icon: 'lucide:plug-zap' },
     { to: '/models', label: 'Models & providers', icon: 'lucide:cpu' },
