@@ -1,6 +1,5 @@
-// Talking mode: one microphone, one state machine. Recording + server STT (or browser dictation)
-// in, chat store in the middle, one controllable TTS player out. The same engines chat already uses:
-// no second voice stack, just phases and a player that barge-in can stop.
+// Talking mode: a hands-free, always-listening voice screen. One mic stream, one VAD endpointer,
+// one chat store, one controllable TTS player. The same engines chat already uses — no second stack.
 import type { ChatMessage } from '~/api/chat'
 import { transcribe } from '~/api/chat'
 import { errMsg } from '~/api/shared'
@@ -8,11 +7,18 @@ import { moltis } from '~/core/rpc'
 import { useChatStore } from '~/stores/chat'
 import { probeVoiceCapabilities, serverTtsConfigured, sttMode, sttUnavailable, ttsMode } from '~/composables/useVoiceCapabilities'
 import { dictationSupported, deviceSpeechSupported, microphonePermission, plainSpeech, speakOnDevice, startDictation } from '~/utils/speech'
-import { fail, micFor, next, orbFor, PHASE_COPY, type VoiceError, type VoiceEvent, type VoicePhase } from '~/utils/voice-state'
+import {
+  fail, micFor, next, orbFor, phaseCopy, sendModeFor, thresholdForNoise, VAD_DEFAULT_THRESHOLD, VAD_INITIAL, VAD_PARAMS,
+  visibleCaption, vadStep, withoutReasoning,
+  type VoiceError, type VoiceEvent, type VoicePhase,
+} from '~/utils/voice-state'
 
 const BARS = 22
+const CAPTIONS_KEY = 'moltis:voice-captions'
+const CALIBRATION_MS = 1200
 // A silent WAV played on the first tap: Safari only lets an Audio element start after a gesture.
 const SILENCE = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA='
+const FALLBACK_BASELINE = Array<number>(BARS).fill(0.06)
 
 interface ConvertResult { audio?: string; mimeType?: string; content_type?: string }
 
@@ -24,121 +30,144 @@ export function useTalkingMode(sessionKey: string) {
   const phase = ref<VoicePhase>('idle')
   const error = ref<VoiceError | null>(null)
   const interim = ref('')
-  const speakingText = ref('')
-  const levels = ref<number[]>(Array(BARS).fill(0.06))
+  const levels = ref<number[]>(FALLBACK_BASELINE)
   const level = ref(0)
   const elapsedMs = ref(0)
   const note = ref('')
+  const pendingSend = ref(false)
+  const permission = ref<'granted' | 'denied' | 'prompt' | 'unknown'>('unknown')
+  const live = ref(false)
+  const muted = ref(false)
+  const recording = ref(false)
+  const captionsEnabled = ref(true)
+  try { if (localStorage.getItem(CAPTIONS_KEY) === '0') captionsEnabled.value = false } catch { /* private mode */ }
 
-  const phaseEvent = (event: VoiceEvent) => (phase.value = next(phase.value, event))
-
-  let recorder: MediaRecorder | null = null
   let stream: MediaStream | null = null
   let audioCtx: AudioContext | null = null
   let analyser: AnalyserNode | null = null
+  let vadRaf = 0
+  let vadState = { ...VAD_INITIAL }
+  let threshold = VAD_DEFAULT_THRESHOLD
+  let calibrating = true
+  let calibrationStart = 0
+  let calibrationSamples: number[] = []
+  let recorder: MediaRecorder | null = null
   let chunks: Blob[] = []
-  let cancelled = false
+  let utteranceSend = false
   let dictation: { stop: () => void } | null = null
+  let dictationTimer: ReturnType<typeof setTimeout> | undefined
   let clock: number | undefined
-  let raf = 0
   let player: HTMLAudioElement | null = null
   let ownedUrl: string | null = null
   // Messages before this index belong to earlier turns; anything at/after it is our reply.
   let replyFloor = -1
   let spokenReply = ''
   let speechSeq = 0
+  let lastSendAt = 0
+  let steering = false
+  let disposed = false
+  const dictationFallback = ref(false)
 
   const canRecord = typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== 'undefined'
+  const deviceDictation = computed(() => dictationFallback.value || sttMode.value !== 'server' || !canRecord)
 
-  const mic = computed(() => micFor(phase.value))
-  const orb = computed(() => orbFor(phase.value))
+  const mic = computed(() => micFor(phase.value, {
+    live: live.value,
+    muted: muted.value,
+    denied: permission.value === 'denied',
+    sttNone: sttMode.value === 'none',
+  }))
+  const orb = computed(() => orbFor(phase.value, muted.value))
   const elapsed = computed(() => `${(elapsedMs.value / 1000).toFixed(1)}s`)
   const lastAssistant = computed(() => view.value?.messages.findLast((m) => m.role === 'assistant' && m.text.trim()))
   const lastUser = computed(() => view.value?.messages.findLast((m) => m.role === 'user'))
+  const lastRole = computed(() => view.value?.messages.findLast((m) => m.role === 'user' || m.role === 'assistant')?.role)
+  // One caption, never reasoning or tool output: the mic side until I speak, then my reply.
+  const caption = computed(() => visibleCaption(captionsEnabled.value, phase.value, {
+    interim: interim.value,
+    user: lastUser.value?.text,
+    assistant: plainSpeech(lastAssistant.value?.text || ''),
+    lastRole: lastRole.value === 'assistant' ? 'assistant' : 'user',
+  }))
 
   const statusText = computed(() => {
     if (error.value) return error.value.title
-    if (phase.value === 'idle') {
+    if (phase.value === 'idle' && !live.value) {
       if (sttMode.value === 'none') return 'Voice input isn’t available here — type in chat instead'
       if (ttsMode.value === 'none') return 'Tap to talk — replies will show as text'
+      return 'Tap to talk'
     }
-    return PHASE_COPY[phase.value]
+    return phaseCopy(phase.value, muted.value)
   })
   const statusDetail = computed(() => {
     if (error.value) return error.value.detail
-    if (phase.value !== 'idle') return note.value || undefined
+    if (pendingSend.value) return 'Sending in a moment…'
+    if (muted.value && phase.value !== 'idle') return 'Mic off.'
+    if (live.value) return note.value || undefined
     if (sttMode.value !== 'none' && ttsMode.value === 'none') return 'This device has no voice output, so I’ll answer on screen.'
     return note.value || undefined
   })
-
-  function releaseCapture() {
-    cancelAnimationFrame(raf)
-    stream?.getTracks().forEach((t) => t.stop())
-    audioCtx?.close().catch(() => {})
-    stream = null
-    audioCtx = null
-    analyser = null
-    raf = 0
-  }
-
-  function stopClock() {
-    clearInterval(clock)
-    clock = undefined
-  }
-
-  function startClock() {
-    stopClock()
-    const from = performance.now()
-    elapsedMs.value = 0
-    let wave = 0
-    clock = window.setInterval(() => {
-      elapsedMs.value = performance.now() - from
-      if (!dictation) return
-      // Browser dictation exposes no level, so the wave pulses instead of lying flat.
-      const v = 0.12 + Math.abs(Math.sin((wave += 1) / 5)) * 0.6
-      levels.value = [...levels.value.slice(1), v]
-      level.value = v
-    }, 100)
-  }
 
   function releaseAudio() {
     if (!player) return
     player.onended = null
     player.onerror = null
     player.pause()
+    player.currentTime = 0
     player.removeAttribute('src')
     player.load()
     if (ownedUrl) URL.revokeObjectURL(ownedUrl)
     ownedUrl = null
   }
 
+  function releaseMic() {
+    cancelAnimationFrame(vadRaf)
+    vadRaf = 0
+    stream?.getTracks().forEach((t) => t.stop())
+    stream = null
+    audioCtx?.close().catch(() => {})
+    audioCtx = null
+    analyser = null
+    vadState = { ...VAD_INITIAL }
+  }
+
+  function stopClock() {
+    clearInterval(clock)
+    clock = undefined
+    recording.value = false
+  }
+
+  function startClock() {
+    stopClock()
+    const from = performance.now()
+    elapsedMs.value = 0
+    recording.value = true
+    clock = window.setInterval(() => { elapsedMs.value = performance.now() - from }, 100)
+  }
+
   function finishSpeaking() {
     releaseAudio()
-    if (phase.value === 'speaking') phaseEvent('spoken')
+    if (phase.value !== 'speaking') return
+    pendingSend.value = false
+    vadState = { ...VAD_INITIAL }
+    if (live.value && !muted.value) {
+      phase.value = next(phase.value, 'start')
+      if (deviceDictation.value && !dictation) void beginDictation()
+      return
+    }
+    phase.value = next(phase.value, 'spoken')
   }
 
   function stopSpeech() {
     speechSeq++
     try { window.speechSynthesis?.cancel() } catch { /* no synth */ }
     releaseAudio()
-    speakingText.value = ''
-  }
-
-  /** Stop every source of sound/capture without changing phase (callers pick the transition). */
-  function stopAll() {
-    cancelled = true
-    dictation?.stop()
-    dictation = null
-    if (recorder?.state === 'recording') recorder.stop()
-    releaseCapture()
-    stopClock()
-    stopSpeech()
   }
 
   function speakError() {
     releaseAudio()
     error.value = fail('tts')
-    phaseEvent('error')
+    phase.value = next(phase.value, 'error')
   }
 
   function playAudioUrl(url: string, owned: boolean) {
@@ -164,9 +193,9 @@ export function useTalkingMode(sessionKey: string) {
 
   async function speakText(msg: ChatMessage) {
     spokenReply = msg.id
-    speakingText.value = plainSpeech(msg.text)
     const seq = ++speechSeq
-    phaseEvent('reply')
+    vadState = { ...VAD_INITIAL }
+    phase.value = next(phase.value, 'reply')
     await probeVoiceCapabilities()
     if (seq !== speechSeq || phase.value !== 'speaking') return
     if (msg.audio) {
@@ -184,7 +213,7 @@ export function useTalkingMode(sessionKey: string) {
       } catch { /* fall through to the device engine */ }
     }
     if (deviceSpeechSupported()) {
-      if (seq !== speechSeq) return
+      if (seq !== speechSeq || phase.value !== 'speaking') return
       await speakOnDevice(msg.text)
       finishSpeaking()
       return
@@ -192,8 +221,14 @@ export function useTalkingMode(sessionKey: string) {
     speakError()
   }
 
+  function byFloor(): ChatMessage[] {
+    const list = view.value?.messages ?? []
+    return replyFloor >= 0 ? list.slice(replyFloor) : []
+  }
+
   /** The turn's authoritative assistant text, once it has stopped streaming. */
   function settleReply() {
+    if (steering) return
     const after = byFloor()
     const msg = after.findLast((m) => m.role === 'assistant')
     if (msg && !msg.streaming && !msg.aborted && msg.text.trim() && msg.id !== spokenReply) {
@@ -204,39 +239,49 @@ export function useTalkingMode(sessionKey: string) {
     const failure = after.findLast((m) => m.role === 'error')
     if (failure) {
       error.value = fail('send', failure.text)
-      phaseEvent('error')
+      phase.value = next(phase.value, 'error')
       return
     }
-    if (phase.value === 'thinking') phaseEvent('silent')
-  }
-
-  function byFloor(): ChatMessage[] {
-    const list = view.value?.messages ?? []
-    return replyFloor >= 0 ? list.slice(replyFloor) : []
+    if (phase.value === 'thinking') phase.value = next(phase.value, live.value && !muted.value ? 'resume' : 'silent')
   }
 
   async function sendText(text: string, source: 'dictate' | 'transcribed', audioFilename?: string) {
     const clean = text.trim()
     interim.value = ''
     if (!clean) {
-      phaseEvent('empty')
+      if (live.value) phase.value = next(phase.value, 'resume')
       return
     }
-    phaseEvent(source)
+    const mode = sendModeFor(status.value.replying, lastSendAt ? Date.now() - lastSendAt : Infinity)
+    if (mode === 'skip') {
+      if (live.value) phase.value = next(phase.value, 'resume')
+      return
+    }
+    lastSendAt = Date.now()
+    phase.value = next(phase.value, source)
     error.value = null
     note.value = ''
     replyFloor = view.value?.messages.length ?? 0
+    // Talking mode is reasoning-off: the base model id, for this call only (Off = no suffix).
+    const model = withoutReasoning(chat.model || '')
+    const input = {
+      text: clean,
+      sessionKey,
+      ...(model ? { model } : {}),
+      ...(audioFilename ? { voice: { audioFilename } } : {}),
+    }
+    if (mode === 'steer') steering = true
     try {
-      await chat.send({
-        text: clean,
-        sessionKey,
-        ...(audioFilename ? { voice: { audioFilename } } : {}),
-      })
-      phaseEvent('sent')
+      if (mode === 'steer') await chat.steer(input)
+      else await chat.send(input)
+      phase.value = next(phase.value, 'sent')
+      steering = false
       settleReply()
     } catch (e) {
       error.value = fail('send', errMsg(e))
-      phaseEvent('error')
+      phase.value = next(phase.value, 'error')
+    } finally {
+      steering = false
     }
   }
 
@@ -246,32 +291,42 @@ export function useTalkingMode(sessionKey: string) {
       await sendText(text, 'transcribed', filename || undefined)
     } catch (e) {
       if (sttUnavailable(e) && dictationSupported()) {
+        dictationFallback.value = true
         note.value = 'Server transcriber unavailable — switching to on-device dictation.'
-        phaseEvent('fallback')
+        phase.value = next(phase.value, 'fallback')
         void beginDictation()
         return
       }
       const detail = errMsg(e, 'Try again, or type it in chat.')
       if (/no speech|no transcript/i.test(detail)) {
-        note.value = 'I didn’t catch any speech — tap and try again.'
-        phaseEvent('empty')
+        note.value = 'I didn’t catch any speech — still listening.'
+        phase.value = next(phase.value, live.value ? 'resume' : 'empty')
         return
       }
       error.value = fail('stt', detail)
-      phaseEvent('error')
+      phase.value = next(phase.value, 'error')
     }
   }
 
+  function stopDictation() {
+    clearTimeout(dictationTimer)
+    dictation?.stop()
+    dictation = null
+    interim.value = ''
+  }
+
+  function restartDictation() {
+    clearTimeout(dictationTimer)
+    dictationTimer = setTimeout(() => {
+      if (!disposed && live.value && !muted.value && phase.value === 'listening' && !dictation) void beginDictation()
+    }, 400)
+  }
+
   async function beginDictation() {
+    if (disposed || dictation || muted.value || !live.value) return
     if (!dictationSupported()) {
       error.value = fail('stt', 'Use Chrome, Edge or Safari over HTTPS, or turn on a server transcriber.')
-      phaseEvent('error')
-      return
-    }
-    const permission = await microphonePermission()
-    if (permission === 'denied') {
-      error.value = fail('mic')
-      phaseEvent('error')
+      phase.value = next(phase.value, 'error')
       return
     }
     try {
@@ -279,84 +334,188 @@ export function useTalkingMode(sessionKey: string) {
         onText: (text) => { interim.value = text },
         onEnd: (text, err) => {
           dictation = null
-          stopClock()
-          if (cancelled) return
+          if (disposed || muted.value) return
           if (err === 'not-allowed' || err === 'service-not-allowed') {
             error.value = fail('mic', 'Allow microphone access for this site.')
-            phaseEvent('error')
+            phase.value = next(phase.value, 'error')
             return
           }
           if (err && err !== 'no-speech' && err !== 'aborted') {
             error.value = fail('stt', err)
-            phaseEvent('error')
+            phase.value = next(phase.value, 'error')
             return
           }
           if (!text.trim()) {
             interim.value = ''
-            note.value = 'I didn’t catch that — tap and try again.'
-            phaseEvent('empty')
+            if (phase.value === 'listening') restartDictation()
             return
           }
           void sendText(text, 'dictate')
         },
       })
-      startClock()
-      note.value = ''
     } catch (e) {
       dictation = null
       error.value = fail('stt', errMsg(e))
-      phaseEvent('error')
+      phase.value = next(phase.value, 'error')
     }
   }
 
-  function finishRecording() {
+  function startUtterance() {
+    if (!stream || recorder || deviceDictation.value) return
+    const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : MediaRecorder.isTypeSupported('audio/mp4') ? 'audio/mp4' : ''
+    try {
+      recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined)
+      chunks = []
+      utteranceSend = false
+      recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data) }
+      recorder.onstop = finishUtterance
+      recorder.start()
+      startClock()
+    } catch {
+      recorder = null
+      stopClock()
+    }
+  }
+
+  function stopUtterance(send: boolean) {
+    if (!recorder || recorder.state === 'inactive') return
+    utteranceSend = send
+    if (send && phase.value === 'listening') phase.value = next(phase.value, 'stop')
+    stopClock()
+    try { recorder.stop() } catch { /* already stopped */ }
+  }
+
+  function finishUtterance() {
     const type = recorder?.mimeType || 'audio/webm'
     const blob = new Blob(chunks, { type })
     chunks = []
     recorder = null
-    releaseCapture()
     stopClock()
-    if (cancelled || blob.size < 1500) {
-      phaseEvent('empty')
+    if (!utteranceSend || blob.size < 1500) {
+      utteranceSend = false
+      if (phase.value === 'transcribing') phase.value = next(phase.value, live.value ? 'resume' : 'empty')
       return
     }
+    utteranceSend = false
+    if (phase.value !== 'transcribing') return
     void handleBlob(blob)
   }
 
-  async function beginRecording() {
+  function cancelUtterance() {
+    if (!recorder || recorder.state === 'inactive') { recorder = null; return }
+    utteranceSend = false
+    stopClock()
+    try { recorder.stop() } catch { /* already stopped */ }
+  }
+
+  function bargeIn() {
+    if (muted.value || !live.value || phase.value !== 'speaking') return
+    stopSpeech()
+    phase.value = next(phase.value, 'barge')
+    note.value = 'Go ahead — I’m listening'
+    pendingSend.value = false
+    if (deviceDictation.value) void beginDictation()
+    else if (!recorder) startUtterance()
+  }
+
+  function onSpeechStart() {
+    if (muted.value || deviceDictation.value || recorder) return
+    if (phase.value === 'listening' || phase.value === 'speaking') startUtterance()
+  }
+
+  function onSpeechDiscard() {
+    pendingSend.value = false
+    if (recorder) stopUtterance(false)
+  }
+
+  function onUtteranceEnd() {
+    pendingSend.value = false
+    if (phase.value === 'listening' && recorder) stopUtterance(true)
+  }
+
+  function startVad() {
+    cancelAnimationFrame(vadRaf)
+    if (!analyser) return
+    const data = new Uint8Array(analyser.frequencyBinCount)
+    const tick = () => {
+      if (disposed || !analyser || muted.value || !live.value) {
+        vadRaf = 0
+        return
+      }
+      analyser.getByteTimeDomainData(data)
+      let sum = 0
+      for (const v of data) {
+        const s = (v - 128) / 128
+        sum += s * s
+      }
+      const rms = Math.sqrt(sum / data.length)
+      level.value = Math.min(1, rms * 6)
+      levels.value = [...levels.value.slice(1), Math.max(0.06, level.value)]
+      const now = performance.now()
+      // Endpointing runs during calibration too, so speech in the first second is never lost.
+      if (calibrating) {
+        calibrationSamples.push(rms)
+        if (now - calibrationStart >= CALIBRATION_MS && calibrationSamples.length) {
+          const sorted = [...calibrationSamples].sort((a, b) => a - b)
+          // 20th percentile approximates the quiet floor even if someone starts talking early.
+          threshold = thresholdForNoise(sorted[Math.floor(sorted.length * 0.2)] ?? 0)
+          calibrating = false
+        }
+      }
+      const result = vadStep(vadState, rms, now, { threshold, ...VAD_PARAMS })
+      vadState = result.state
+      if (deviceDictation.value) {
+        if (result.speechActive) bargeIn()
+      } else {
+        if (phase.value === 'listening' && result.silenceMs >= 300) pendingSend.value = true
+        if (result.speechStart) {
+          pendingSend.value = false
+          note.value = ''
+          onSpeechStart()
+        }
+        if (result.speechActive) bargeIn()
+        if (result.discard) onSpeechDiscard()
+        if (result.utteranceEnd) onUtteranceEnd()
+      }
+      vadRaf = requestAnimationFrame(tick)
+    }
+    vadRaf = requestAnimationFrame(tick)
+  }
+
+  async function acquireMic(): Promise<boolean> {
+    if (stream) return true
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
+      if (disposed) {
+        stream.getTracks().forEach((t) => t.stop())
+        stream = null
+        return false
+      }
     } catch (e) {
       const name = (e as DOMException).name
+      if (name === 'NotAllowedError' || name === 'SecurityError') permission.value = 'denied'
       error.value = fail('mic', name === 'NotFoundError' ? 'No microphone found.' : errMsg(e))
-      phaseEvent('error')
-      return
+      phase.value = next(phase.value, 'error')
+      return false
     }
-    const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : MediaRecorder.isTypeSupported('audio/mp4') ? 'audio/mp4' : ''
-    recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined)
-    chunks = []
-    cancelled = false
-    recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data) }
-    recorder.onstop = finishRecording
-    recorder.start()
-    startClock()
-    note.value = ''
-    audioCtx = new AudioContext()
-    analyser = audioCtx.createAnalyser()
-    analyser.fftSize = 512
-    audioCtx.createMediaStreamSource(stream).connect(analyser)
-    const data = new Uint8Array(analyser.frequencyBinCount)
-    const meter = () => {
-      if (!analyser) return
-      analyser.getByteTimeDomainData(data)
-      let peak = 0
-      for (const v of data) peak = Math.max(peak, Math.abs(v - 128) / 128)
-      const lvl = Math.min(1, peak * 2.2)
-      levels.value = [...levels.value.slice(1), Math.max(0.06, lvl)]
-      level.value = lvl
-      raf = requestAnimationFrame(meter)
+    stream.getAudioTracks().forEach((t) => { t.enabled = !muted.value })
+    try {
+      audioCtx = new AudioContext()
+      analyser = audioCtx.createAnalyser()
+      analyser.fftSize = 512
+      audioCtx.createMediaStreamSource(stream).connect(analyser)
+      void audioCtx.resume().catch(() => {})
+      calibrating = true
+      calibrationStart = performance.now()
+      calibrationSamples = []
+      threshold = VAD_DEFAULT_THRESHOLD
+      vadState = { ...VAD_INITIAL }
+    } catch {
+      audioCtx = null
+      analyser = null
     }
-    meter()
+    startVad()
+    return true
   }
 
   function unlockPlayer() {
@@ -366,70 +525,116 @@ export function useTalkingMode(sessionKey: string) {
     void player.play().catch(() => {})
   }
 
-  function start() {
+  function canStartVoice(): boolean {
+    if (sttMode.value === 'none') return false
+    return (sttMode.value === 'server' && canRecord) || dictationSupported()
+  }
+
+  async function start() {
+    await probeVoiceCapabilities()
+    if (disposed) return
     error.value = null
     note.value = ''
-    cancelled = false
-    if (sttMode.value === 'none') {
+    if (permission.value === 'denied') {
+      error.value = fail('mic')
+      phase.value = next(phase.value, 'error')
+      return
+    }
+    if (!canStartVoice()) {
       error.value = fail('stt', 'Use chat to type, or turn on a transcriber in Settings → Voice.')
-      phaseEvent('error')
+      phase.value = next(phase.value, 'error')
       return
     }
     unlockPlayer()
     if (phase.value === 'speaking') stopSpeech()
-    phaseEvent('start')
-    elapsedMs.value = 0
-    interim.value = ''
-    speakingText.value = ''
-    note.value = 'Waiting for microphone…'
-    if (sttMode.value === 'server' && canRecord) {
-      void beginRecording()
-      return
-    }
-    if (dictationSupported()) {
-      void beginDictation()
-      return
-    }
-    error.value = fail('stt', 'This browser can’t record audio and has no dictation.')
-    phaseEvent('error')
+    phase.value = next(phase.value, 'start')
+    if (!(await acquireMic())) return
+    live.value = true
+    permission.value = 'granted'
+    if (deviceDictation.value) void beginDictation()
   }
 
-  function stopListening() {
-    if (phase.value !== 'listening') return
-    if (recorder && recorder.state === 'recording') {
-      stopClock()
-      phaseEvent('stop')
-      recorder.stop()
+  /** Mount entry: granted permission starts hands-free; otherwise wait for a visible gesture. */
+  async function enterLive() {
+    disposed = false
+    await probeVoiceCapabilities()
+    if (disposed) return
+    const p = await microphonePermission()
+    if (disposed) return
+    permission.value = p
+    if (sttMode.value === 'none') {
+      error.value = fail('stt', 'Use chat to type, or turn on a transcriber in Settings → Voice.')
+      phase.value = 'error'
       return
     }
-    if (dictation) {
-      dictation.stop()
-      dictation = null
-      stopClock()
+    if (p === 'denied') {
+      error.value = fail('mic')
+      phase.value = 'error'
       return
     }
-    phaseEvent('empty')
+    if (p === 'granted') await start()
   }
 
-  function toggle() {
-    if (mic.value === 'stop') {
-      stopListening()
-      return
-    }
-    if (mic.value !== 'busy') start()
-  }
-
-  function cancel() {
-    stopAll()
-    interim.value = ''
-    error.value = null
+  function mute() {
+    if (!live.value || muted.value) return
+    muted.value = true
+    pendingSend.value = false
     note.value = ''
-    phaseEvent('cancel')
+    stopDictation()
+    cancelUtterance()
+    stream?.getAudioTracks().forEach((t) => { t.enabled = false })
+    cancelAnimationFrame(vadRaf)
+    vadRaf = 0
+    level.value = 0
+    levels.value = FALLBACK_BASELINE
+    if (phase.value === 'listening') phase.value = next(phase.value, 'mute')
+  }
+
+  function unmute() {
+    if (!live.value || !muted.value) return
+    muted.value = false
+    stream?.getAudioTracks().forEach((t) => { t.enabled = true })
+    void audioCtx?.resume().catch(() => {})
+    vadState = { ...VAD_INITIAL }
+    startVad()
+    if (phase.value === 'idle') {
+      phase.value = next(phase.value, 'unmute')
+      pendingSend.value = false
+    }
+    if (phase.value === 'listening' && deviceDictation.value && !dictation) void beginDictation()
+  }
+
+  function toggleMic() {
+    if (mic.value === 'start') void start()
+    else if (mic.value === 'mute') mute()
+    else if (mic.value === 'unmute') unmute()
+  }
+
+  function toggleCaptions() {
+    captionsEnabled.value = !captionsEnabled.value
+    try { localStorage.setItem(CAPTIONS_KEY, captionsEnabled.value ? '1' : '0') } catch { /* private mode */ }
   }
 
   function dispose() {
-    stopAll()
+    disposed = true
+    stopDictation()
+    cancelUtterance()
+    stopClock()
+    releaseMic()
+    stopSpeech()
     phase.value = 'idle'
+    live.value = false
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('pointerdown', resumeAudio)
+      window.removeEventListener('keydown', resumeAudio)
+    }
+  }
+
+  // Safari may start the AudioContext suspended after an auto-start; any gesture may resume it.
+  const resumeAudio = () => { void audioCtx?.resume().catch(() => {}) }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('pointerdown', resumeAudio, { passive: true })
+    window.addEventListener('keydown', resumeAudio)
   }
 
   watch(
@@ -439,8 +644,8 @@ export function useTalkingMode(sessionKey: string) {
 
   return {
     messages: computed(() => view.value?.messages ?? []),
-    phase, interim, speakingText, levels, level, elapsed,
-    mic, orb, statusText, statusDetail, lastAssistant, lastUser,
-    start, stop: stopListening, toggle, cancel, dispose,
+    phase, caption, captionsEnabled, levels, level, elapsed, recording,
+    mic, orb, statusText, statusDetail, live, muted,
+    enterLive, toggleMic, toggleCaptions, dispose,
   }
 }

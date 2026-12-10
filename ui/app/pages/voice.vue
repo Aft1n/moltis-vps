@@ -11,6 +11,7 @@ const query = route.query.session
 const key = (typeof query === 'string' && query.trim()) || 'main'
 const chat = useChatStore()
 const sessions = useSessions()
+const router = useRouter()
 const tm = useTalkingMode(key)
 const history = ref(false)
 
@@ -25,6 +26,7 @@ useHead({ title: () => `Talk · ${title.value}` })
 onMounted(() => {
   void probeVoiceCapabilities()
   chat.open(key).catch(() => {})
+  void tm.enterLive()
 })
 
 onBeforeUnmount(() => tm.dispose())
@@ -32,15 +34,15 @@ onBeforeUnmount(() => tm.dispose())
 function onKey(e: KeyboardEvent) {
   if (history.value) return
   if (e.key === 'Escape') {
-    // The history sheet stops Escape itself; this is the screen's own cancel.
-    tm.cancel()
+    tm.dispose()
+    router.push(chatPath.value)
     return
   }
   if (e.key !== ' ' || e.repeat) return
   const el = e.target as HTMLElement | null
   if (el && (el.closest('button') || el.closest('a') || el.closest('input') || el.closest('textarea') || el.closest('select') || el.isContentEditable)) return
   e.preventDefault()
-  tm.toggle()
+  tm.toggleMic()
 }
 useEventListener(window, 'keydown', onKey)
 </script>
@@ -52,6 +54,13 @@ useEventListener(window, 'keydown', onKey)
         <h1 class="truncate text-[15px] font-semibold tracking-tight">{{ title }}</h1>
         <p class="text-[11px] font-medium tracking-[0.08em] text-faint uppercase">Talking mode</p>
       </div>
+      <UiIconButton
+        :icon="tm.captionsEnabled.value ? 'lucide:eye' : 'lucide:eye-off'"
+        :label="tm.captionsEnabled.value ? 'Captions on' : 'Captions off'"
+        :active="tm.captionsEnabled.value"
+        size="sm"
+        @click="tm.toggleCaptions()"
+      />
       <UiButton variant="ghost" size="sm" icon="lucide:scroll-text" @click="history = true">History</UiButton>
       <UiIconButton icon="lucide:x" label="Close and return to chat" :to="chatPath" variant="soft" size="sm" />
     </header>
@@ -62,18 +71,21 @@ useEventListener(window, 'keydown', onKey)
         :orb="tm.orb.value"
         :status-text="tm.statusText.value"
         :status-detail="tm.statusDetail.value"
+        :caption="tm.caption.value"
+        :recording="tm.recording.value"
         :levels="tm.levels.value"
         :level="tm.level.value"
         :elapsed="tm.elapsed.value"
-        :interim="tm.interim.value"
-        :speaking-text="tm.speakingText.value"
-        :last-assistant="tm.lastAssistant.value"
-        :last-user="tm.lastUser.value"
-        @history="history = true"
       />
 
       <div class="shrink-0 px-4 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-6">
-        <VoiceControls :mic="tm.mic.value" @start="tm.start()" @stop="tm.stop()" />
+        <VoiceControls
+          :mic="tm.mic.value"
+          :live="tm.live.value"
+          :muted="tm.muted.value"
+          :listening="tm.phase.value === 'listening'"
+          @toggle="tm.toggleMic()"
+        />
       </div>
     </main>
 
