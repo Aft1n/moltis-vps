@@ -214,8 +214,9 @@ function captureKey() {
               <p class="mt-1 text-[13px] text-faint">
                 {{ ttsMode === 'server' ? 'Replies are spoken by the server’s voice.' : ttsMode === 'device' ? 'Uses the voice built into your phone or browser. Nothing extra to set up.' : 'This browser has no built-in voice, and no server voice is set up.' }}
               </p>
+              <p v-if="ttsMode === 'server'" class="mt-1 text-[12px] text-faint">If the server voice fails, this device’s voice is used.</p>
             </div>
-            <UiBadge :tone="ttsMode === 'none' ? 'neutral' : 'success'" dot>{{ ttsMode === 'none' ? 'Off' : 'Ready' }}</UiBadge>
+            <UiBadge :tone="ttsMode === 'none' ? 'neutral' : ttsMode === 'server' ? 'warning' : 'success'" dot>{{ ttsMode === 'none' ? 'Off' : ttsMode === 'server' ? 'Configured' : 'Ready' }}</UiBadge>
           </div>
         </UiCard>
         <UiCard>
@@ -228,8 +229,9 @@ function captureKey() {
               <p class="mt-1 text-[13px] text-faint">
                 {{ sttMode === 'server' ? 'Your recordings are turned into text by the server.' : sttMode === 'device' ? 'Dictation types what you say. Audio stays on this device.' : 'Voice typing isn’t available in this browser.' }}
               </p>
+              <p v-if="sttMode === 'server'" class="mt-1 text-[12px] text-faint">If server transcription fails, this device’s dictation is used where supported.</p>
             </div>
-            <UiBadge :tone="sttMode === 'none' ? 'neutral' : 'success'" dot>{{ sttMode === 'none' ? 'Off' : 'Ready' }}</UiBadge>
+            <UiBadge :tone="sttMode === 'none' ? 'neutral' : sttMode === 'server' ? 'warning' : 'success'" dot>{{ sttMode === 'none' ? 'Off' : sttMode === 'server' ? 'Configured' : 'Ready' }}</UiBadge>
           </div>
         </UiCard>
       </div>

@@ -40,11 +40,16 @@ async function cacheFirst(request: Request, cacheName: string, ttl?: number) {
   if (fresh) return hit
   try {
     const res = await fetch(request)
-    if (res && (res.ok || res.type === 'opaque')) {
-      const copy = res.clone()
-      copy.headers.set('x-cached-at', String(Date.now()))
-      cache.put(request, copy)
-      if (cacheName === MEDIA) trimMedia()
+    // Only plain 2xx responses are cached; opaque (status 0) and errors go straight back untouched.
+    if (res && res.ok) {
+      try {
+        // A network response's headers are immutable (even on a clone), so rebuild with new Headers.
+        const copy = res.clone()
+        const headers = new Headers(copy.headers)
+        headers.set('x-cached-at', String(Date.now()))
+        await cache.put(request, new Response(copy.body, { status: copy.status, statusText: copy.statusText, headers }))
+        if (cacheName === MEDIA) trimMedia()
+      } catch {}
     }
     return res
   } catch (err) {
