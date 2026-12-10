@@ -8,6 +8,8 @@ const sections = [
     { to: '/routines', label: 'Routines', icon: 'lucide:alarm-clock' },
     { to: '/channels', label: 'Channels', icon: 'lucide:messages-square' },
     { to: '/tools', label: 'Tools & MCP', icon: 'lucide:plug-zap' },
+    { to: '/settings/browser', label: 'Browser', icon: 'lucide:globe' },
+    { to: '/settings/plugins', label: 'Plugins & add-ons', icon: 'lucide:puzzle' },
     { to: '/models', label: 'Models & providers', icon: 'lucide:cpu' },
     { to: '/advanced', label: 'Advanced', icon: 'lucide:wrench' },
   ] },
