@@ -19,6 +19,7 @@
   --c-line: oklch(0.96 0.03 85 / 0.095);
   --c-line-strong: oklch(0.96 0.03 85 / 0.17);
   --c-dot: oklch(0.96 0.03 85 / 0.075);
+  --c-grain: 0.06;
 
   --c-accent: oklch(0.79 0.155 58);
   --c-accent-fg: oklch(0.22 0.035 48);
@@ -51,6 +52,7 @@
   --c-line: oklch(0.30 0.03 60 / 0.10);
   --c-line-strong: oklch(0.30 0.03 60 / 0.18);
   --c-dot: oklch(0.30 0.03 60 / 0.085);
+  --c-grain: 0.04;
 
   --c-accent: oklch(0.69 0.175 46);
   --c-accent-fg: oklch(0.985 0.012 80);
@@ -153,10 +155,23 @@
 }
 
 /* ── Utilities named in docs/UI-KIT.md ────────────────────────────────────── */
+/* Texture: fine film grain over the aura wash. Replaces the old repeating dot grid; the dot motif
+   now lives in the orb only. Grain is an overlay so it never fights text contrast. */
 @utility dot-grid {
-  background-image: radial-gradient(circle at center, var(--c-dot) 1px, transparent 1.4px);
-  background-size: 18px 18px;
-  background-position: center;
+  position: relative;
+  isolation: isolate;
+  background-image: none;
+  &::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: -1;
+    opacity: var(--c-grain, 0.05);
+    mix-blend-mode: overlay;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    background-size: 140px 140px;
+  }
 }
 @utility glass {
   background: color-mix(in oklab, var(--c-surface) 74%, transparent);
@@ -193,8 +208,9 @@
 }
 @utility bg-aura {
   background-image:
-    radial-gradient(60% 50% at 15% 0%, oklch(from var(--c-peach) l c h / 0.16), transparent 70%),
-    radial-gradient(50% 45% at 90% 10%, oklch(from var(--c-periwinkle) l c h / 0.14), transparent 70%);
+    radial-gradient(60% 50% at 15% 0%, oklch(from var(--c-peach) l c h / 0.18), transparent 70%),
+    radial-gradient(50% 45% at 90% 8%, oklch(from var(--c-periwinkle) l c h / 0.16), transparent 70%),
+    radial-gradient(70% 40% at 50% 105%, oklch(from var(--c-accent) l c h / 0.10), transparent 75%);
 }
 @utility no-scrollbar {
   scrollbar-width: none;
