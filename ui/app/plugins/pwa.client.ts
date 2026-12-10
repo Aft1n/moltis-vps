@@ -1,4 +1,6 @@
-// PWA glue: "updated" toast after an auto-update reload, push state + presence reporting.
+// PWA glue: manual SW registration, "updated" toast after an auto-update reload, install prompt,
+// push state + presence reporting. The @vite-pwa/nuxt client plugin is off (registerPlugin: false)
+// because it also registered an unversioned /service-worker.js next to ours.
 export default defineNuxtPlugin(() => {
   const toast = useToast()
   const FLAG = 'moltis-sw-updated'
@@ -47,4 +49,23 @@ export default defineNuxtPlugin(() => {
     document.addEventListener('visibilitychange', () => push.reportPresence())
     useRouter().afterEach(() => push.reportPresence())
   }
+
+  // Install-to-home-screen: capture the browser prompt here and expose the `$pwa` shape useInstall reads.
+  const installable = shallowRef(false)
+  let deferredPrompt: (Event & { prompt: () => Promise<void>; userChoice?: Promise<unknown> }) | null = null
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault()
+    deferredPrompt = e as Event & { prompt: () => Promise<void> }
+    installable.value = true
+  })
+  window.addEventListener('appinstalled', () => { deferredPrompt = null; installable.value = false })
+  const install = async () => {
+    const prompt = deferredPrompt
+    if (!prompt) return
+    deferredPrompt = null
+    installable.value = false
+    await prompt.prompt()
+    return prompt.userChoice
+  }
+  return { provide: { pwa: reactive({ showInstallPrompt: installable, install }) } }
 })

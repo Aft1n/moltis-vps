@@ -91,7 +91,7 @@ export default defineNuxtConfig({
       swSrc: 'app/sw/service-worker.ts',
       globPatterns: ['**/*.{js,css,html,svg,png,ico,woff2,webmanifest}'],
     },
-    client: { registerPlugin: true, installPrompt: true, periodicSyncForUpdates: 3600 },
+    client: { registerPlugin: false, installPrompt: true, periodicSyncForUpdates: 3600 },
     devOptions: { enabled: false, type: 'module' },
   },
 })

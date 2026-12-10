@@ -1,14 +1,10 @@
-// Moltis service worker (injectManifest): precache the app shell, serve an offline fallback,
-// cache agent media, and host the web-push handlers.
+// Moltis service worker (injectManifest): offline shell, agent media cache, web-push handlers.
 // Own file instead of the generated Workbox SW so push handlers are guaranteed to be registered.
+// Deliberately does NOT intercept app assets (/_nuxt chunks, css, fonts): re-serving them from a
+// cache raced the page's own loads and produced random ERR_FAILED / failed dynamic imports.
 // TS types `self` as Window; inside a service worker it is the SW global scope.
-const sw = self as unknown as ServiceWorkerGlobalScope & {
-  readonly __WB_MANIFEST?: Array<PrecacheEntry | string>
-}
+const sw = self as unknown as ServiceWorkerGlobalScope
 sw.importScripts('/sw/push.js')
-
-interface PrecacheEntry { url?: string }
-const manifest = sw.__WB_MANIFEST ?? []
 
 const PRECACHE = 'moltis-precache'
 const MEDIA = 'moltis-media'
@@ -17,11 +13,8 @@ const MEDIA_MAX = 300
 const MEDIA_TTL = 30 * 24 * 60 * 60 * 1000
 
 sw.addEventListener('install', (event) => {
-  const urls = manifest
-    .map((entry) => (typeof entry === 'string' ? entry : entry.url))
-    .filter((url): url is string => Boolean(url))
   event.waitUntil(
-    caches.open(PRECACHE).then((cache) => cache.addAll(urls.length ? urls : [SHELL, '/manifest.webmanifest'])).then(() => sw.skipWaiting()),
+    caches.open(PRECACHE).then((cache) => cache.addAll(['/', SHELL, '/manifest.webmanifest'])).then(() => sw.skipWaiting()),
   )
 })
 
@@ -65,20 +58,15 @@ sw.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return
   const url = new URL(req.url)
   if (url.origin !== sw.location.origin) return
-  // Never touch the live gateway.
-  if (url.pathname.startsWith('/api/') && !url.pathname.includes('/media/')) return
-  if (url.pathname.startsWith('/ws/') || url.pathname.startsWith('/share/')) return
-  if (url.pathname.startsWith('/api/sessions/') && url.pathname.includes('/media/')) {
-    event.respondWith(cacheFirst(req, MEDIA, MEDIA_TTL))
-    return
-  }
-  if (url.pathname.startsWith('/_nuxt/') || /\.(css|js|woff2|png|svg|ico)$/.test(url.pathname)) {
-    event.respondWith(cacheFirst(req, PRECACHE, 0))
-    return
-  }
+  // Navigations: network first, cached shell only when the network is gone.
   if (req.mode === 'navigate') {
     event.respondWith(
       fetch(req).catch(async () => (await caches.match(SHELL)) || (await caches.match('/')) || Response.error()),
     )
+    return
+  }
+  // Agent media only; every app asset goes straight to the network.
+  if (url.pathname.startsWith('/api/sessions/') && url.pathname.includes('/media/')) {
+    event.respondWith(cacheFirst(req, MEDIA, MEDIA_TTL))
   }
 })
