@@ -13,6 +13,7 @@ import type {
 import { baseName, errMsg, uuid, whenConnected } from '~/api/shared'
 import { useMoltis } from '~/composables/useMoltis'
 import { api, mediaUrl } from '~/core/api'
+import { deviceSpeechSupported, speakOnDevice } from '~/utils/speech'
 import { useConnection } from '~/stores/connection'
 import { compressImage } from '~/utils/images'
 
@@ -447,9 +448,18 @@ export const useChatStore = defineStore('chat', () => {
     if (msg.runId) params.runId = msg.runId
     if (msg.historyIndex !== undefined) params.messageIndex = msg.historyIndex
     if (!msg.runId && msg.historyIndex === undefined) throw new Error('This message cannot be voiced yet')
-    const res = await rpc<{ audio?: string; ttsProvider?: string }>('sessions.voice.generate', params, 120_000)
-    if (!res?.audio) throw new Error('Voice generation failed')
-    msg.audio = mediaUrl(key, baseName(res.audio))
+    try {
+      const res = await rpc<{ audio?: string; ttsProvider?: string }>('sessions.voice.generate', params, 120_000)
+      if (!res?.audio) throw new Error('Voice generation failed')
+      msg.audio = mediaUrl(key, baseName(res.audio))
+    } catch (err) {
+      // No server voice (provider not configured): fall back to the device's own speech engine.
+      if (msg.text && deviceSpeechSupported()) {
+        await speakOnDevice(msg.text)
+        return
+      }
+      throw err
+    }
   }
 
   /** Thumbs up/down (same signal again clears it). Needs `feedbackEnabled` and `msg.runId`. */

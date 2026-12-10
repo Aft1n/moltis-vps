@@ -11,7 +11,7 @@ on:
 
 # GITHUB_TOKEN must be able to push the image to GHCR.
 permissions:
-  contents: read
+  contents: write
   packages: write
 
 concurrency:
