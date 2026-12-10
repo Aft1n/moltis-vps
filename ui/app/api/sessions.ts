@@ -35,6 +35,8 @@ export interface SessionEntry {
   activeChannel: boolean
   externalAgentKind: string | null
   replying: boolean
+  /** Server-reported unread flag (the chat store overrides it while the app is open). */
+  unread?: boolean
 }
 
 export type SessionKind = 'main' | 'chat' | 'channel' | 'cron'
@@ -225,7 +227,7 @@ export const useSessions = createSharedComposable((): SessionsState => {
     const items = entries.value.map((e): SessionItem => ({
       ...e,
       replying: chat.statusOf(e.key)?.replying ?? e.replying ?? false,
-      unread: chat.statusOf(e.key)?.unread ?? false,
+      unread: (chat.statusOf(e.key)?.unread === true) || e.unread === true,
       title: sessionTitle(e),
       kind: sessionKind(e.key),
     }))

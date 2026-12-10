@@ -40,8 +40,6 @@ const visible = computed(() => sessions.value.filter((s) => s.archived === showA
 const archivedCount = computed(() => sessions.value.filter((s) => s.archived && s.kind !== 'main').length)
 const groups = computed(() => groupByDate(visible.value))
 
-const KIND_ICON: Record<string, string> = { main: 'lucide:house', chat: 'lucide:message-circle', channel: 'lucide:messages-square', cron: 'lucide:alarm-clock' }
-
 function go(key: string) {
   emit('navigate')
   navigateTo(`/c/${encodeURIComponent(key)}`)
@@ -185,12 +183,11 @@ function rel(ts: number) {
                 :class="['chat-row-link press flex min-h-11 items-center gap-1.5 rounded-xl py-2 pl-2 transition-colors', activeKey === s.key ? 'bg-surface-3' : 'hover:bg-surface-2']"
                 @click="emit('navigate')"
               >
-                <span class="relative grid size-4 shrink-0 place-items-center text-faint">
-                  <Icon :name="KIND_ICON[s.kind] ?? 'lucide:message-circle'" class="size-3.5" aria-hidden="true" />
-                  <span v-if="s.unread && !s.replying" class="absolute -top-1 -right-1 size-2 rounded-pill bg-accent ring-2 ring-surface" aria-label="Unread" />
-                </span>
                 <span class="min-w-0 flex-1">
-                  <span class="block truncate text-sm font-semibold text-fg">{{ s.title }}</span>
+                  <span class="flex min-w-0 items-center gap-1.5">
+                    <span v-if="s.unread && !s.replying" class="size-1.5 shrink-0 rounded-full bg-accent" aria-label="Unread" />
+                    <span class="min-w-0 truncate text-sm font-semibold text-fg">{{ s.title }}</span>
+                  </span>
                   <span v-if="s.replying" class="mt-0.5 flex items-center gap-1.5 text-[12px] text-accent"><UiDots :count="3" label="Replying" />replying</span>
                   <span v-else-if="s.preview" class="mt-0.5 block truncate text-[12px] text-faint">{{ s.preview }}</span>
                 </span>

@@ -70,10 +70,12 @@ onMounted(() => window.addEventListener('moltis:toggle-sidebar', () => { collaps
     aria-label="Main navigation"
   >
     <div :class="['flex h-16 shrink-0 items-center', collapsed ? 'justify-center px-0' : 'gap-2.5 px-4']">
-      <NuxtLink to="/" class="press flex min-w-0 items-center gap-2.5 rounded-2xl" aria-label="Home">
-        <ShellOrb :size="38" />
-        <span v-if="!collapsed" class="truncate text-lg font-semibold tracking-tight text-fg">{{ conn.identity.name || 'Moltis' }}</span>
-      </NuxtLink>
+      <UiTooltip text="Home" side="right" :disabled="!collapsed">
+        <NuxtLink to="/" class="press flex min-w-0 items-center gap-2.5 rounded-2xl" aria-label="Home">
+          <ShellOrb :size="38" />
+          <span v-if="!collapsed" class="truncate text-lg font-semibold tracking-tight text-fg">{{ conn.identity.name || 'Moltis' }}</span>
+        </NuxtLink>
+      </UiTooltip>
       <UiIconButton
         v-if="!collapsed"
         icon="lucide:panel-left-close"
@@ -116,9 +118,8 @@ onMounted(() => window.addEventListener('moltis:toggle-sidebar', () => { collaps
     <div class="shrink-0 border-t border-line pt-2">
       <!-- Your stuff dock: each item expands to reveal its name on hover, like a waterfall. -->
       <div :class="['mx-2 mb-2 flex gap-1 rounded-2xl border border-line/70 bg-surface-2/40 p-1.5', collapsed ? 'flex-col items-center' : 'items-center']">
+        <UiTooltip v-for="n in bottom" :key="n.to" :text="n.label" side="right" :disabled="!collapsed">
         <NuxtLink
-          v-for="n in bottom"
-          :key="n.to"
           :to="n.to"
           :aria-label="n.label"
           :aria-current="isActive(n.to) ? 'page' : undefined"
@@ -134,6 +135,7 @@ onMounted(() => window.addEventListener('moltis:toggle-sidebar', () => { collaps
           </span>
           <span v-if="isActive(n.to)" class="ml-0.5 size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
         </NuxtLink>
+        </UiTooltip>
       </div>
       <div :class="['flex items-center gap-1 border-t border-line/70 pb-safe', collapsed ? 'justify-center p-2' : 'p-2']">
         <ShellUserMenu :compact="collapsed" :class="collapsed ? 'mx-auto' : 'min-w-0 flex-1'" />
