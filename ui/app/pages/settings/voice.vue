@@ -2,6 +2,7 @@
 import { useSettings, type VoiceProvider, type VoicePersonaResponse } from '~/api/settings'
 import { useChatStore } from '~/stores/chat'
 import { errMsg } from '~/api/shared'
+import { isVoiceEnvPinned } from '~/utils/env-pins'
 
 const toast = useToast()
 const { confirm } = useConfirm()
@@ -104,6 +105,11 @@ const providerIsOn = (provider: VoiceProvider) => provider.enabled === true || p
 const toggleable = (provider: VoiceProvider) => TOGGLEABLE_VOICE_PROVIDERS[provider.type || 'tts']?.[provider.id] === true
 const lockedKey = (provider: VoiceProvider) => `${provider.type || 'tts'}:${provider.id}`
 const lockedEnv = reactive<Record<string, true>>({})
+
+// The payload carries no env flag, so pins declared in the compose lock on first render — no mutation is attempted.
+watch([sttProviders, ttsProviders], (lists) => {
+  for (const list of lists) for (const p of list) if (isVoiceEnvPinned(p.type, p.id)) lockedEnv[lockedKey(p)] = true
+}, { immediate: true })
 
 async function toggle(provider: VoiceProvider, enabled: boolean) {
   if (lockedEnv[lockedKey(provider)] || !toggleable(provider)) return
@@ -338,9 +344,13 @@ function captureKey() {
                 <UiBadge :tone="provider.available ? 'success' : 'neutral'" dot>{{ provider.available ? 'Ready' : 'Not configured' }}</UiBadge>
                 <UiBadge v-if="lockedEnv[lockedKey(provider)]" tone="warning" icon="lucide:lock">Managed by server env</UiBadge>
                 <UiBadge v-else-if="!toggleable(provider)" tone="neutral" icon="lucide:lock">Read-only</UiBadge>
+                <UiTooltip v-if="lockedEnv[lockedKey(provider)]" :text="`Managed by server env: ${voiceEnvNames(provider)}`">
+                  <UiSwitch :model-value="providerIsOn(provider)" disabled />
+                </UiTooltip>
                 <UiSwitch
+                  v-else
                   :model-value="providerIsOn(provider)"
-                  :disabled="busy === provider.id || lockedEnv[lockedKey(provider)] || !toggleable(provider)"
+                  :disabled="busy === provider.id || !toggleable(provider)"
                   @update:model-value="(v: boolean) => toggle(provider, v)"
                 />
               </div>
@@ -380,9 +390,13 @@ function captureKey() {
                 <UiBadge :tone="provider.available ? 'success' : 'neutral'" dot>{{ provider.available ? 'Ready' : 'Not configured' }}</UiBadge>
                 <UiBadge v-if="lockedEnv[lockedKey(provider)]" tone="warning" icon="lucide:lock">Managed by server env</UiBadge>
                 <UiBadge v-else-if="!toggleable(provider)" tone="neutral" icon="lucide:lock">Read-only</UiBadge>
+                <UiTooltip v-if="lockedEnv[lockedKey(provider)]" :text="`Managed by server env: ${voiceEnvNames(provider)}`">
+                  <UiSwitch :model-value="providerIsOn(provider)" disabled />
+                </UiTooltip>
                 <UiSwitch
+                  v-else
                   :model-value="providerIsOn(provider)"
-                  :disabled="busy === provider.id || lockedEnv[lockedKey(provider)] || !toggleable(provider)"
+                  :disabled="busy === provider.id || !toggleable(provider)"
                   @update:model-value="(v: boolean) => toggle(provider, v)"
                 />
               </div>

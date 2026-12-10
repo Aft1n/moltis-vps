@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { errMsg } from '~/api/shared'
 import { modelLabel, parseModelId, useModels, type ModelInfo, type ProviderGroup } from '~/api/models'
+import { ENV_PINNED_LLM_PROVIDERS } from '~/utils/env-pins'
 import ProviderChain from '~/components/models/ProviderChain.vue'
 
 const toast = useToast()
@@ -21,7 +22,7 @@ const prefDefault = ref('')
 const prefSearch = ref('')
 const savingPref = ref(false)
 /** Providers a failed removal proved to be supplied by container env (MOLTIS_PROVIDERS__*). */
-const envLocked = reactive<Record<string, true>>({})
+const envLocked = reactive<Record<string, true>>({ ...ENV_PINNED_LLM_PROVIDERS })
 
 onMounted(() => { void refreshAll() })
 
