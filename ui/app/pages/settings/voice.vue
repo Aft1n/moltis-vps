@@ -3,6 +3,8 @@ import { useSettings, type VoiceProvider, type VoicePersonaResponse } from '~/ap
 import { useChatStore } from '~/stores/chat'
 import { errMsg } from '~/api/shared'
 import { isVoiceEnvPinned } from '~/utils/env-pins'
+import { useMoltis } from '~/composables/useMoltis'
+import VoiceRoutingCard from '~/components/settings/voice/VoiceRoutingCard.vue'
 
 const toast = useToast()
 const { confirm } = useConfirm()
@@ -27,13 +29,28 @@ const {
   createPersona, updatePersona, deletePersona, setActivePersona, gon,
 } = useSettings()
 
+const tab = ref<'stt' | 'tts' | 'routing' | 'personas' | 'input'>('stt')
+
 onMounted(() => {
   refreshVoice()
+  loadVoiceConfig()
   // Visiting settings re-checks engine availability (a provider may have just been configured).
   refreshCapabilities()
 })
 
-const tab = ref<'stt' | 'tts' | 'personas' | 'input'>('stt')
+const { rpc } = useMoltis()
+/** Server-active providers (`voice.config.get`); the routing cards badge the matching row. */
+const voiceConfig = ref<{ tts?: { provider?: string | null }; stt?: { provider?: string | null } } | null>(null)
+async function loadVoiceConfig() {
+  try { voiceConfig.value = await rpc('voice.config.get', {}) } catch { voiceConfig.value = null }
+}
+
+watch(tab, (value) => {
+  if (value !== 'routing') return
+  refreshVoice()
+  loadVoiceConfig()
+})
+
 const busy = ref<string | null>(null)
 const testResults = reactive<Record<string, { text?: string | null; error?: string | null }>>({})
 
@@ -318,6 +335,7 @@ function captureKey() {
     <UiTabs v-model="tab" :tabs="[
       { value: 'stt', label: 'Speech to text' },
       { value: 'tts', label: 'Text to speech' },
+      { value: 'routing', label: 'Routing', icon: 'lucide:route' },
       { value: 'personas', label: 'Personas', count: personas.length },
       { value: 'input', label: 'Input settings' },
     ]" />
@@ -328,6 +346,25 @@ function captureKey() {
     </UiEmpty>
 
     <template v-else>
+      <template v-if="tab === 'routing'">
+        <VoiceRoutingCard
+          kind="tts"
+          :providers="ttsProviders"
+          :active-id="voiceConfig?.tts?.provider ?? null"
+          :loading="voiceLoading"
+          :error="voiceError"
+          :device-supported="deviceTts"
+        />
+        <VoiceRoutingCard
+          kind="stt"
+          :providers="sttProviders"
+          :active-id="voiceConfig?.stt?.provider ?? null"
+          :loading="voiceLoading"
+          :error="voiceError"
+          :device-supported="deviceStt"
+        />
+      </template>
+
       <UiSection v-if="tab === 'stt'" title="Speech to text" description="Use the microphone button in chat to record and transcribe voice input.">
         <UiCard v-if="gon?.stt_enabled === false" class="mb-3 border-warning/40 bg-warning-soft/20">
           <p class="text-[13px] text-muted">Speech-to-text is disabled in your config (<code class="font-mono">voice.stt.enabled = false</code>). Providers are shown for reference.</p>
