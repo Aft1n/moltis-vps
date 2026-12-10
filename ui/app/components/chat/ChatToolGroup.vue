@@ -13,7 +13,8 @@ const emit = defineEmits<{
   dismiss: [id: string]
 }>()
 
-const open = ref(!!props.live)
+// A folded run that produced screenshots reads as "nothing happened": open it so they show.
+const open = ref(!!props.live || props.msgs.some((m) => !!m.images?.length))
 const running = computed(() => props.msgs.some((m) => m.tool?.status === 'running'))
 const lastLabel = computed(() => props.msgs.at(-1)?.tool?.summary || props.msgs.at(-1)?.tool?.name || 'step')
 const allImages = computed(() => props.msgs.flatMap((m) => (m.images ?? []).map((i) => ({ url: i.url, name: i.name }))))

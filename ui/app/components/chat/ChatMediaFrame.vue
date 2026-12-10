@@ -21,7 +21,7 @@ const fileIcon = computed(() => {
   <button
     v-if="kind === 'image'"
     type="button"
-    :class="['press group relative block overflow-hidden rounded-2xl border border-line bg-surface-2', compact ? 'size-28' : 'max-w-[min(100%,26rem)]']"
+    :class="['press group relative block overflow-hidden rounded-2xl border border-line bg-surface-2', compact ? 'size-28' : 'w-full max-w-[26rem]']"
     :aria-label="`Open image${name ? ` ${name}` : ''}`"
     @click="emit('open')"
   >
@@ -35,7 +35,7 @@ const fileIcon = computed(() => {
       :alt="name || 'Image'"
       loading="lazy"
       decoding="async"
-      :class="['block transition-[opacity,scale] duration-500 group-hover:scale-[1.02]', compact ? 'size-full object-cover' : 'max-h-[26rem] w-auto object-contain', loaded ? 'opacity-100' : 'min-h-40 min-w-56 opacity-0']"
+      :class="['block transition-[opacity,scale] duration-500 group-hover:scale-[1.02]', compact ? 'size-full object-cover' : 'h-auto w-full max-h-[min(70vh,26rem)] object-contain', loaded ? 'opacity-100' : 'min-h-40 min-w-56 opacity-0']"
       @load="loaded = true"
       @error="failed = true"
     >

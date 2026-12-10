@@ -94,9 +94,9 @@ function openImage(url: string) {
 
   <!-- tool call -->
   <div v-else-if="msg.role === 'tool' && msg.tool" class="sm:pl-11">
-    <ChatToolCard :tool="msg.tool" :session-key="sessionKey" :reasoning="msg.reasoning" @image="(u) => emit('image', u, [{ url: u, name: 'Screenshot' }])" />
+    <ChatToolCard :tool="msg.tool" :session-key="sessionKey" :reasoning="msg.reasoning" />
     <div v-if="images.length" class="mt-2 flex flex-wrap gap-2">
-      <ChatMediaFrame v-for="m in images" :key="m.url" :url="m.url" :name="m.name" compact @open="openImage(m.url)" />
+      <ChatMediaFrame v-for="m in images" :key="m.url" :url="m.url" :name="m.name" @open="openImage(m.url)" />
     </div>
     <div v-if="msg.documents?.length" class="mt-2 flex flex-col gap-2">
       <ChatMediaFrame v-for="d in msg.documents" :key="d.url" :url="d.url" kind="file" :name="d.name" :mime="d.mime" :size="d.size" />
@@ -143,7 +143,7 @@ function openImage(url: string) {
       <ChatMarkdown v-if="msg.text" :text="msg.text" :streaming="msg.streaming" @image="openImage" @action="(t) => emit('action', t)" />
       <p v-if="msg.aborted" class="mt-1 flex items-center gap-1.5 text-[13px] text-faint"><Icon name="lucide:square" class="size-3" />Stopped</p>
       <div v-if="images.length" class="mt-2 flex flex-wrap gap-2">
-        <ChatMediaFrame v-for="m in images" :key="m.url" :url="m.url" :name="m.name" :compact="images.length > 1" @open="openImage(m.url)" />
+        <ChatMediaFrame v-for="m in images" :key="m.url" :url="m.url" :name="m.name" @open="openImage(m.url)" />
       </div>
       <div v-if="msg.documents?.length || msg.audio" class="mt-2 flex flex-col gap-2">
         <ChatMediaFrame v-if="msg.audio" :url="msg.audio" kind="audio" name="Spoken reply" />

@@ -9,7 +9,6 @@ interface ToolResult {
   [k: string]: unknown
 }
 const props = defineProps<{ tool: ChatToolCall; sessionKey?: string; reasoning?: string }>()
-const emit = defineEmits<{ image: [url: string] }>()
 const open = ref(false)
 
 const FRIENDLY: Array<[RegExp, string, string]> = [
@@ -53,10 +52,6 @@ const result = computed(() => (props.tool.result && typeof props.tool.result ===
 const plain = computed(() => (typeof props.tool.result === 'string' ? props.tool.result : ''))
 const errorText = computed(() => props.tool.error || (props.tool.status === 'rejected' ? 'Not allowed to run.' : ''))
 const failed = computed(() => props.tool.status === 'error' || props.tool.status === 'rejected')
-const screenshot = computed(() => {
-  const s = result.value?.screenshot
-  return s ? (s.startsWith('data:') ? s : `data:image/png;base64,${s}`) : ''
-})
 const docUrl = computed(() => {
   const ref = result.value?.document_ref
   if (!ref) return ''
@@ -99,8 +94,7 @@ const hasDetails = computed(() => !!(props.reasoning || argsJson.value || result
       <Icon v-if="hasDetails" name="lucide:chevron-down" :class="['size-4 shrink-0 text-faint transition-transform duration-300', open && 'rotate-180']" aria-hidden="true" />
     </button>
 
-    <div v-if="screenshot || docUrl || mapLink" class="flex flex-wrap gap-2 px-3 pb-3">
-      <ChatMediaFrame v-if="screenshot" :url="screenshot" name="Screenshot" @open="emit('image', screenshot)" />
+    <div v-if="docUrl || mapLink" class="flex flex-wrap gap-2 px-3 pb-3">
       <ChatMediaFrame v-if="docUrl" :url="docUrl" kind="file" :name="result?.filename" :mime="result?.mime_type" :size="result?.size_bytes" />
       <a v-if="mapLink" :href="mapLink" target="_blank" rel="noopener" class="press inline-flex h-9 items-center gap-2 rounded-pill bg-surface-2 px-3.5 text-sm text-fg hover:bg-surface-3">
         <Icon name="lucide:map" class="size-4 text-accent" />{{ result?.label || result?.points?.[0]?.label || 'Open map' }}
