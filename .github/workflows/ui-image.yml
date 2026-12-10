@@ -24,6 +24,28 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      # The UI is deployed from a public GitHub release asset, not a private registry image, so
+      # any host can pull it without credentials (Coolify included).
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Package static site
+        working-directory: ui
+        run: |
+          npm ci --no-audit --no-fund
+          npx nuxt generate
+          tar -czf ../site.tgz -C .output/public .
+
+      - name: Publish site asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view ui-assets >/dev/null 2>&1 || gh release create ui-assets --title "UI build" --notes "Static site, deployed by the ui-fetch service."
+          gh release upload ui-assets site.tgz --clobber
+
       # amd64 only: the Nuxt/rolldown build segfaults under QEMU emulation on arm64 runners.
       # Add linux/arm64 natively (or a native arm64 runner) if a host needs it.
       - uses: docker/setup-buildx-action@v3
