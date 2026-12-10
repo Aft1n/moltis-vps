@@ -445,6 +445,8 @@ function openImage(url: string, all: { url: string; name?: string }[]) {
         v-model:files="files"
         v-model:model="modelBase"
         v-model:reasoning="effort"
+        v-model:agentId="mentionAgent"
+        :agents="crew"
         :models="choices"
         :busy="status.replying"
         :disabled="conn.status !== 'connected'"
