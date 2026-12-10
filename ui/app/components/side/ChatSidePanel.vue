@@ -17,9 +17,10 @@ const emit = defineEmits<{
 
 const tab = ref<string>('activity')
 const activity = computed(() => deriveActivity(props.messages))
-const pastSteps = computed(() =>
-  activity.value.current ? activity.value.steps.filter((s) => s.toolName !== activity.value.current?.name || s.label !== activity.value.current?.label) : activity.value.steps,
-)
+const pastSteps = computed(() => {
+  const now = activity.value.current
+  return now ? activity.value.steps.filter((s) => s.id !== now.id) : activity.value.steps
+})
 const latest = computed(() => activity.value.screenshots[0] ?? null)
 const hasActivity = computed(() => activity.value.steps.length > 0 || activity.value.screenshots.length > 0)
 

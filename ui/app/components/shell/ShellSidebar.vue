@@ -121,11 +121,10 @@ onMounted(() => window.addEventListener('moltis:toggle-sidebar', () => { collaps
           v-for="n in bottom"
           :key="n.to"
           :to="n.to"
-          group/dock
           :aria-label="n.label"
           :aria-current="isActive(n.to) ? 'page' : undefined"
           :class="[
-            'press flex h-9 min-w-0 items-center gap-1.5 rounded-xl px-2 transition-colors',
+            'group/dock press flex h-9 min-w-0 items-center gap-1.5 rounded-xl px-2 transition-colors',
             isActive(n.to) ? 'bg-accent-soft text-accent' : 'text-muted hover:bg-surface-2 hover:text-fg',
           ]"
         >
