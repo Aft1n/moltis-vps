@@ -218,7 +218,8 @@ function command(action: string) {
         :models="choices"
         :disabled="!online || conn.status !== 'connected' || sending"
         :transcribing="voiceState === 'transcribing'"
-        :placeholder="!online ? 'Offline — showing saved chats' : `Message ${agentName}`"
+        :placeholder="`Message ${agentName}`"
+        :disabled-hint="!online ? 'Offline — showing saved chats' : 'Waiting for connection…'"
         autofocus
         @send="send"
         @steer="steer"

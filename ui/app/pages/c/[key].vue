@@ -486,7 +486,8 @@ function openImage(url: string, all: { url: string; name?: string }[]) {
         :busy="status.replying"
         :disabled="!online || conn.status !== 'connected'"
         :transcribing="voiceState === 'transcribing'"
-        :placeholder="!online ? 'Offline — showing saved chats' : view?.commandMode ? 'Shell command…' : `Message ${agentName}`"
+        :placeholder="view?.commandMode ? 'Shell command…' : `Message ${agentName}`"
+        :disabled-hint="!online ? 'Offline — showing saved chats' : 'Waiting for connection…'"
         autofocus
         @send="send"
         @steer="steer"

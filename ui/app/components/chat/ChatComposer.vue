@@ -12,8 +12,10 @@ const props = withDefaults(defineProps<{
   busy?: boolean
   disabled?: boolean
   placeholder?: string
+  /** Shown instead of the placeholder while the composer is disabled (offline, connecting). */
+  disabledHint?: string
   autofocus?: boolean
-}>(), { models: () => [], placeholder: 'Ask anything' })
+}>(), { models: () => [], placeholder: 'Ask anything', disabledHint: 'Waiting for connection…' })
 
 const text = defineModel<string>({ default: '' })
 const files = defineModel<ComposerAttachment[]>('files', { default: () => [] })
@@ -253,7 +255,7 @@ defineExpose({ focus: () => area.value?.focus(), addFiles, dictate: () => voice.
         autoresize
         :rows="1"
         :max-height="220"
-        :placeholder="disabled ? 'Waiting for connection…' : placeholder"
+        :placeholder="disabled ? disabledHint : placeholder"
         aria-label="Message"
         enterkeyhint="send"
         class="!rounded-none !border-0 !bg-transparent !px-4 !pt-3.5 !pb-1 !text-[16px] !shadow-none"

@@ -72,6 +72,8 @@ export const useConnection = defineStore('connection', () => {
   async function connect() {
     await refreshBootstrap()
     moltis.connect()
+    // Every reconnect clears the stale boot snapshot in the background.
+    moltis.onReady(() => { refreshBootstrap().catch(() => {}) })
     moltis.on('models.updated', () => refreshBootstrap())
     moltis.on('auth.credentials_changed', () => { refreshAuth().catch(() => {}) })
   }
