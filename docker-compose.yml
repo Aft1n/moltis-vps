@@ -84,6 +84,9 @@ services:
       MOLTIS_TOOLS__POLICY__DENY: '["web_fetch*"]'
       MOLTIS_TOOLS__WEB__SEARCH__PROVIDER: 'brave'
       MOLTIS_TOOLS__WEB__SEARCH__MAX_RESULTS: '8'
+      # Keyless interim: search registers on the DuckDuckGo HTML fallback (scrapes DDG, no key).
+      # Brave takes over automatically once BRAVE_API_KEY is set; nothing else changes.
+      MOLTIS_TOOLS__WEB__SEARCH__DUCKDUCKGO_FALLBACK: 'true'
       BRAVE_API_KEY: '${BRAVE_API_KEY:-}'
 
       # Local speech output: the `tts` service (Kokoro) speaks the OpenAI
