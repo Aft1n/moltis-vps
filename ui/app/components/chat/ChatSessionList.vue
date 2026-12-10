@@ -181,22 +181,28 @@ function rel(ts: number) {
               <NuxtLink
                 :to="`/c/${encodeURIComponent(s.key)}`"
                 :aria-current="activeKey === s.key ? 'page' : undefined"
-                :class="['press flex min-h-12 items-center gap-2.5 rounded-xl py-2 pr-10 pl-3 transition-colors', activeKey === s.key ? 'bg-surface-3' : 'hover:bg-surface-2']"
+                :class="['press flex min-h-11 items-center gap-1.5 rounded-xl py-2 pr-9 pl-2 transition-colors', activeKey === s.key ? 'bg-surface-3' : 'hover:bg-surface-2']"
                 @click="emit('navigate')"
               >
-                <span class="relative grid size-7 shrink-0 place-items-center text-faint">
-                  <Icon :name="KIND_ICON[s.kind] ?? 'lucide:message-circle'" class="size-4" aria-hidden="true" />
-                  <span v-if="s.unread && !s.replying" class="absolute -top-0.5 -right-0.5 size-2 rounded-pill bg-accent ring-2 ring-surface" aria-label="Unread" />
+                <span class="relative grid size-4 shrink-0 place-items-center text-faint">
+                  <Icon :name="KIND_ICON[s.kind] ?? 'lucide:message-circle'" class="size-3.5" aria-hidden="true" />
+                  <span v-if="s.unread && !s.replying" class="absolute -top-1 -right-1 size-2 rounded-pill bg-accent ring-2 ring-surface" aria-label="Unread" />
                 </span>
                 <span class="min-w-0 flex-1">
-                  <span :class="['block truncate text-[14px]', s.unread ? 'font-semibold text-fg' : 'text-fg']">{{ s.title }}</span>
-                  <span v-if="s.replying" class="flex items-center gap-1.5 text-[12px] text-accent"><UiDots :count="3" label="Replying" />replying</span>
-                  <span v-else-if="s.preview" class="block truncate text-[12px] text-faint">{{ s.preview }}</span>
+                  <span class="block truncate text-sm font-semibold text-fg">{{ s.title }}</span>
+                  <span v-if="s.replying" class="mt-0.5 flex items-center gap-1.5 text-[12px] text-accent"><UiDots :count="3" label="Replying" />replying</span>
+                  <span v-else-if="s.preview" class="mt-0.5 block truncate text-[12px] text-faint">{{ s.preview }}</span>
                 </span>
-                <span class="shrink-0 text-[11px] text-faint group-hover:opacity-0">{{ rel(s.updatedAt) }}</span>
+                <span class="ml-auto w-11 shrink-0 text-right text-[11px] leading-none whitespace-nowrap text-faint">{{ rel(s.updatedAt) }}</span>
               </NuxtLink>
-              <div class="absolute top-1/2 right-1 -translate-y-1/2 opacity-100 transition-opacity lg:opacity-0 lg:group-focus-within:opacity-100 lg:group-hover:opacity-100">
-                <UiMenu :items="menuFor(s)" :label="`Actions for ${s.title}`" />
+              <div class="absolute top-1/2 right-1 -translate-y-1/2 opacity-0 transition-opacity duration-150 [@media(pointer:coarse)]:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100">
+                <UiMenu :items="menuFor(s)" label="Chat actions">
+                  <template #trigger>
+                    <button type="button" class="press grid size-8 place-items-center rounded-pill text-muted hover:bg-surface-3 hover:text-fg" aria-label="Chat actions">
+                      <Icon name="lucide:ellipsis" class="size-4" aria-hidden="true" />
+                    </button>
+                  </template>
+                </UiMenu>
               </div>
             </li>
           </TransitionGroup>
