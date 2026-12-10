@@ -28,8 +28,12 @@ defineExpose({ move, choose, count: computed(() => matches.value.length) })
 </script>
 
 <template>
-  <div v-if="matches.length" class="glass absolute inset-x-0 bottom-full z-40 mb-2 max-h-64 overflow-y-auto rounded-2xl p-1.5 shadow-lift">
+  <div class="glass absolute inset-x-0 bottom-full z-40 mb-2 max-h-64 overflow-y-auto rounded-2xl p-1.5 shadow-lift">
     <p class="px-2.5 py-1.5 text-[11px] font-semibold tracking-wide text-faint uppercase">Crew</p>
+    <NuxtLink v-if="!matches.length" to="/agents" class="flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-[13.5px] text-muted hover:bg-surface-2 hover:text-fg">
+      <Icon name="lucide:users-round" class="size-4 text-accent" aria-hidden="true" />
+      No crew yet — add starter personas
+    </NuxtLink>
     <button
       v-for="(a, i) in matches"
       :key="a.id"

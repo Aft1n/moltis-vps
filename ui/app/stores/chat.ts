@@ -514,13 +514,8 @@ export const useChatStore = defineStore('chat', () => {
         }
         case 'btw': {
           if (!args) throw new Error('Usage: /btw <question>')
-          const pending = notice(key, 'Thinking…')
-          try {
-            const res = await rpc<{ text?: string } | string>('chat.send_sync', { text: args, _ephemeral: true, _tool_policy: { deny: ['*'] }, _session_key: key }, 300_000)
-            notice(key, (typeof res === 'string' ? res : res?.text) || '(no response)', { title: 'By the way' })
-          } finally {
-            dismiss(pending.id)
-          }
+          // Side questions belong in the Arena panel, not the transcript.
+          if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('moltis:btw', { detail: { question: args, sessionKey: key } }))
           return
         }
         case 'fast': {

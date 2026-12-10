@@ -8,6 +8,8 @@ const props = defineProps<{
   messages: ChatMessage[]
   sessionKey: string
   status: { replying: boolean; thinking: boolean }
+  initialTab?: 'activity' | 'ask'
+  initialQuestion?: string
 }>()
 const emit = defineEmits<{
   action: [text: string]
@@ -15,7 +17,8 @@ const emit = defineEmits<{
   close: []
 }>()
 
-const tab = ref<string>('activity')
+const tab = ref<string>(props.initialTab ?? 'activity')
+watch(() => props.initialTab, (v) => { if (v) tab.value = v })
 const activity = computed(() => deriveActivity(props.messages))
 const pastSteps = computed(() => {
   const now = activity.value.current
@@ -181,7 +184,7 @@ function askClick(el: BrowserElement) {
     </div>
 
     <div v-else class="flex min-h-0 flex-1 flex-col px-3 pt-3 pb-3">
-      <SideBtwBox :session-key="sessionKey" />
+      <SideBtwBox :initial-question="initialQuestion" :session-key="sessionKey" />
     </div>
   </div>
 </template>

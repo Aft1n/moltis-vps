@@ -11,6 +11,14 @@ const STARTERS = [
   { id: 'forge', name: 'Forge', emoji: '🛠️', soul: 'You are Forge, a builder. You plan changes, run commands carefully, prefer existing patterns and verify your work before saying it is done.' },
   { id: 'coach', name: 'Coach', emoji: '🎯', soul: 'You are Coach, a planner and accountability partner. You turn vague goals into weekly steps, ask for the one next action and keep tone warm but direct.' },
 ]
+onMounted(() => {
+  setTimeout(() => {
+    try {
+      if (localStorage.getItem('moltis-crew-seeded')) return
+      if (agents.value.length <= 1) addStarterCrew().finally(() => localStorage.setItem('moltis-crew-seeded', '1'))
+    } catch { /* private mode */ }
+  }, 400)
+})
 async function addStarterCrew() {
   seeding.value = true
   try {

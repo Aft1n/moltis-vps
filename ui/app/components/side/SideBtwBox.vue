@@ -3,7 +3,7 @@
 // ephemeral, no tools, and nothing saved to history.
 import { errMsg } from '~/api/shared'
 
-const props = defineProps<{ sessionKey: string }>()
+const props = defineProps<{ sessionKey: string; initialQuestion?: string }>()
 const { rpc } = useMoltis()
 const toast = useToast()
 

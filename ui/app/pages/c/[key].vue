@@ -61,6 +61,8 @@ const projectOf = computed(() => projects.value.find((p) => p.id === session.val
 
 // Assign this chat to a workspace project (or create one on the spot).
 const arenaOpen = ref(false)
+const arenaTab = ref<'activity' | 'ask'>('activity')
+const btwQuestion = ref('')
 const projectOpen = ref(false)
 const pendingProject = ref(typeof route.query.project === 'string' ? route.query.project : '')
 const pendingProjectLabel = computed(() => projects.value.find((p) => p.id === pendingProject.value)?.label || pendingProject.value)
@@ -380,7 +382,7 @@ function openImage(url: string, all: { url: string; name?: string }[]) {
     <Teleport to="body">
       <Transition name="fade">
         <aside v-if="arenaOpen" class="fixed top-0 right-0 z-40 flex h-dvh w-full flex-col border-l border-line bg-bg shadow-lift sm:w-[400px]">
-          <SideChatSidePanel :messages="chat.messages" :session-key="key" :status="{ replying: chat.status.replying, thinking: chat.status.thinking }" @action="quickSend" @image="openImage" @close="arenaOpen = false" />
+          <SideChatSidePanel :messages="chat.messages" :session-key="key" :status="{ replying: chat.status.replying, thinking: chat.status.thinking }" :initial-tab="arenaTab" :initial-question="btwQuestion" @action="quickSend" @image="openImage" @close="arenaOpen = false" />
         </aside>
       </Transition>
     </Teleport>
