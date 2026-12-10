@@ -35,7 +35,7 @@ export function agentAvatar(id: string, opts: { size?: number; style?: AvatarSty
   const h = hash(seed)
   const style = opts.style ?? AVATAR_STYLES[h % AVATAR_STYLES.length]!
   const make = STYLES[style] as unknown as typeof notionists
-  const backgroundColor = [NOTES[(h >> 3) % NOTES.length]!.replace('#', '')]
+  const backgroundColor = [NOTES[(h >>> 3) % NOTES.length]!.replace('#', '')]
   const svg = createAvatar(make, {
     seed,
     size: opts.size,

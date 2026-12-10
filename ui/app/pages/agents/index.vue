@@ -4,6 +4,7 @@ import { useSessions } from '~/api/sessions'
 import { errMsg } from '~/api/shared'
 import type { AgentAvatar } from '~/composables/useAgentAvatars'
 import { tomlErrorIn } from '~/components/agents/toml'
+import AgentAvatarPicker from '~/components/agents/AgentAvatarPicker.vue'
 
 const toast = useToast()
 const { get: getAvatar, set: setAvatar, reset: resetAvatar } = useAgentAvatars()
@@ -164,16 +165,21 @@ const truncatedContext = (a: AgentPersona) =>
 
 // ── Agent create / edit ─────────────────────────────────────
 
+// Guards async loads against a newer sheet opening. Comparing `editing.value` to the raw draft
+// never matches (refs return a reactive proxy), which silently dropped soul + TOML loads.
+let editToken = 0
+
 function openNew() {
   const draft = blankAgent()
+  const token = ++editToken
   editing.value = draft
   formError.value = ''
   tomlError.value = ''
   detailLoading.value = true
   identity('main')
-    .then((i) => { if (editing.value === draft) draft.soul = i.soul ?? '' })
+    .then((i) => { if (token === editToken) draft.soul = i.soul ?? '' })
     .catch(() => { /* a fresh agent can start without a soul */ })
-    .finally(() => { detailLoading.value = false })
+    .finally(() => { if (token === editToken) detailLoading.value = false })
 }
 
 async function openEdit(a: AgentPersona) {
@@ -181,13 +187,14 @@ async function openEdit(a: AgentPersona) {
     id: a.id, isNew: false, name: a.name, emoji: a.emoji ?? '', avatar: getAvatar(a.id) ?? null,
     modeId: modeAssign.value[a.id] ?? '', theme: a.theme ?? '',
   })
+  const token = ++editToken
   editing.value = draft
   formError.value = ''
   tomlError.value = ''
   detailLoading.value = true
   try {
     const [ident, detail] = await Promise.all([identity(a.id), preset(a.id)])
-    if (editing.value !== draft) return
+    if (token !== editToken) return
     draft.soul = ident.soul ?? ''
     const fields = detail.fields
     draft.model = fields?.model ?? ''
@@ -202,7 +209,7 @@ async function openEdit(a: AgentPersona) {
   } catch (e) {
     toast.error("Couldn't load that crew member", errMsg(e))
   } finally {
-    detailLoading.value = false
+    if (token === editToken) detailLoading.value = false
   }
 }
 
