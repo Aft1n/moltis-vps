@@ -153,7 +153,32 @@ function edit(t: string) {
   composer.value?.focus()
 }
 
+const renameOpen = ref(false)
+const newLabel = ref('')
+const savingName = ref(false)
+const suggesting = ref(false)
+function startRename() {
+  newLabel.value = session.value?.label || title.value
+  renameOpen.value = true
+}
+async function saveRename() {
+  savingName.value = true
+  try {
+    await sessions.rename(key.value, newLabel.value.trim())
+    renameOpen.value = false
+    toast.success('Renamed')
+  } catch (e) { toast.error("Couldn't rename", errMsg(e)) }
+  finally { savingName.value = false }
+}
+async function suggestName() {
+  suggesting.value = true
+  try { newLabel.value = await sessions.generateTitle(key.value) || newLabel.value }
+  catch (e) { toast.error("Couldn't suggest a name", errMsg(e)) }
+  finally { suggesting.value = false }
+}
+
 const menu = computed(() => [
+  { label: 'Rename chat', icon: 'lucide:pencil', onSelect: startRename },
   { label: 'Share link', icon: 'lucide:share', onSelect: () => shareChat('public') },
   { label: 'Share privately', icon: 'lucide:lock', onSelect: () => shareChat('private') },
   { label: 'Fork this chat', icon: 'lucide:git-branch', onSelect: () => forkSession() },
@@ -196,6 +221,22 @@ function openImage(url: string, all: { url: string; name?: string }[]) {
       </UiTooltip>
       <UiMenu :items="menu" label="Chat options" />
     </header>
+
+    <UiDialog v-model:open="renameOpen" title="Rename chat" description="This name shows in your chat list.">
+      <form id="rename-chat" class="flex flex-col gap-3" @submit.prevent="saveRename">
+        <UiField label="Name">
+          <UiInput v-model="newLabel" placeholder="Chat name" autofocus aria-label="Chat name">
+            <template #trailing>
+              <UiIconButton icon="lucide:sparkles" label="Suggest a name" size="sm" :loading="suggesting" @click="suggestName" />
+            </template>
+          </UiInput>
+        </UiField>
+      </form>
+      <template #footer>
+        <UiButton variant="ghost" @click="renameOpen = false">Cancel</UiButton>
+        <UiButton variant="solid" :loading="savingName" form="rename-chat" type="submit">Save</UiButton>
+      </template>
+    </UiDialog>
 
     <div v-if="view?.loading && !chat.messages.length" class="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-5 px-4 pt-8 sm:px-6">
       <UiSkeleton class="ml-auto h-12 w-2/3 rounded-3xl" />
