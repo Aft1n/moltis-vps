@@ -12,8 +12,6 @@
 services:
   # Ships the rich-replies skill into the Moltis data volume. The skill watcher picks SKILL.md up
   # automatically, so every chat can draw charts/tables/checklists instead of walls of text.
-  # Ships the rich-replies skill into the Moltis data volume. The skill watcher picks SKILL.md up
-  # automatically, so every chat can draw charts/tables/checklists instead of walls of text.
   skills-init:
     image: busybox:latest
     restart: 'no'
@@ -157,10 +155,6 @@ services:
       MOLTIS_PROVIDERS__CUSTOM-OPENDESIGN__MODELS: '${OPENDESIGN_MODELS:-["deepseek-v4.1-flash","deepseek-v4-pro","gpt-6-luna","claude-haiku-5.5","glm-5.4","kimi-k2.7-code","minimax-m4","mimo-v2.6-pro","glm-5.3-flash","deepseek-v4.1-flash-eco"]}'
       MOLTIS_PROVIDERS__CUSTOM-OPENDESIGN__ALIAS: opendesign
 
-      # Local text-to-speech: Coqui's HTTP server sidecar below, no API key and no external provider.
-    depends_on:
-      tts:
-        condition: service_started
     volumes:
       - moltis-data:/data
       # Optional, dedicated VPS only (root-equivalent on the host): uncomment for container-isolated
@@ -209,7 +203,8 @@ services:
 
   # Static SPA shell + reverse proxy in front of Moltis (image built by .github/workflows/ui-image.yml).
   # Only this service needs a domain: the UI forwards /api, /ws, /share, /auth, /.well-known and /health
-  # to moltis:13131 over the compose network, so the API never has to be exposed separately.  # Public-deploy UI without a private registry: fetch the latest static site from a GitHub release,
+  # to moltis:13131 over the compose network, so the API never has to be exposed separately.
+  # Public-deploy UI without a private registry: fetch the latest static site from a GitHub release,
   # then serve it with stock Caddy. Upstream stays the moltis container on the compose network.
   ui-fetch:
     image: curlimages/curl:latest
@@ -317,4 +312,3 @@ volumes:
   ui-site:
   moltis-data:
   moltis-tailscale:
-  tts-cache:
