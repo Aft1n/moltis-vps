@@ -171,19 +171,17 @@ export function deriveActivity(messages: ChatMessage[]): ActivityState {
   const shots: ActivityScreenshot[] = []
   let browser: BrowserElement[] | null = null
   for (const m of tools) {
-    const tool = m.tool as ChatToolCall
-    screenshotsOf(tool, shots)
-  }
-  for (const m of messages) {
+    screenshotsOf(m.tool as ChatToolCall, shots)
+    // Tool messages carry resolved media URLs (what history persists).
     for (const img of m.images ?? []) {
       const url = imageUrl(img.url)
       if (url) shots.push({ url, title: img.name })
     }
   }
   for (let i = tools.length - 1; i >= 0 && !browser; i--) {
-    const t = tools[i]
-    if (!t) continue
-    browser = browserOf(obj((t.tool as ChatToolCall).result))
+    const entry = tools[i]
+    if (!entry) continue
+    browser = browserOf(obj((entry.tool as ChatToolCall).result))
   }
 
   // Newest first, one entry per URL.

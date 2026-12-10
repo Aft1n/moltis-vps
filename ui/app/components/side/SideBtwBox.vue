@@ -53,14 +53,13 @@ function clear() {
       </UiButton>
     </form>
 
-    <div v-if="replies.length" class="flex items-center justify-between gap-2 px-1">
+    <div class="flex items-center justify-between gap-2 px-1">
       <span class="flex items-center gap-2 text-[11px] text-faint">
-        Side answers
+        {{ replies.length ? 'Side answers' : 'Answers stay out of the conversation' }}
         <UiBadge icon="lucide:eye-off">not saved</UiBadge>
       </span>
-      <UiIconButton icon="lucide:trash-2" label="Clear side answers" size="sm" @click="clear" />
+      <UiIconButton v-if="replies.length" icon="lucide:trash-2" label="Clear side answers" size="sm" @click="clear" />
     </div>
-    <p v-else class="px-1 text-[11px] text-faint">Answers stay out of the conversation.</p>
 
     <div class="scroll-y min-h-0 flex-1 flex flex-col gap-2">
       <div v-if="asking" class="flex items-center gap-2 rounded-xl border border-line bg-surface-2/60 px-3 py-2.5 text-[13px] text-muted">

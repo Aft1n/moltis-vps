@@ -242,7 +242,7 @@ export function useRoutines() {
 
   async function refreshHeartbeatRuns() {
     try {
-      const res = await rpc('heartbeat.runs', { limit: 10 })
+      const res = await rpc('heartbeat.runs', { limit: 10 }).catch(() => null)
       heartbeatRuns.value = asArray<CronRun>(res, 'runs')
     } catch { /* history is optional */ }
   }
