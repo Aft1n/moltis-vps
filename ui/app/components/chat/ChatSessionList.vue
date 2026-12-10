@@ -6,7 +6,7 @@ const emit = defineEmits<{ navigate: [] }>()
 const route = useRoute()
 const toast = useToast()
 const { confirm } = useConfirm()
-const { sessions, loading, error, hasMore, refresh, loadMore, search, rename, archive, remove, share, generateTitle } = useSessions()
+const { sessions, loading, error, stale, hasMore, refresh, loadMore, search, rename, archive, remove, share, generateTitle } = useSessions()
 
 const activeKey = computed(() => (route.path.startsWith('/c/') ? decodeURIComponent(String(route.params.key ?? '')) : ''))
 const showArchived = ref(false)
@@ -32,8 +32,9 @@ watch(debounced, async (q) => {
   }
 })
 
-const visible = computed(() => sessions.value.filter((s) => s.archived === showArchived.value))
-const archivedCount = computed(() => sessions.value.filter((s) => s.archived).length)
+// `main` lives in the pinned Assistant card above, never in the dated list.
+const visible = computed(() => sessions.value.filter((s) => s.archived === showArchived.value && s.kind !== 'main'))
+const archivedCount = computed(() => sessions.value.filter((s) => s.archived && s.kind !== 'main').length)
 const groups = computed(() => groupByDate(visible.value))
 
 const KIND_ICON: Record<string, string> = { main: 'lucide:house', chat: 'lucide:message-circle', channel: 'lucide:messages-square', cron: 'lucide:alarm-clock' }
@@ -129,6 +130,12 @@ function rel(ts: number) {
   <div class="flex flex-col">
     <div class="shrink-0 px-3 pb-2">
       <UiInput ref="searchInput" v-model="query" icon="lucide:search" placeholder="Search chats" clearable aria-label="Search chats" class="!h-10" />
+    </div>
+
+    <DefaultChatCard @navigate="emit('navigate')" />
+    <div v-if="stale" class="flex shrink-0 items-center gap-1.5 px-3 pb-1 text-[11px] text-faint">
+      <Icon name="lucide:history" class="size-3" aria-hidden="true" />
+      Cached · updating…
     </div>
 
     <div class="scroll-y min-h-0 flex-1 px-2 pb-3">

@@ -1,11 +1,15 @@
 <script setup lang="ts">
 import { useModels, withReasoning } from '~/api/models'
 import { useAgents } from '~/api/agents'
+import { useSessions } from '~/api/sessions'
+import { useProjects } from '~/api/projects'
+import { useRoutines, cronExpr } from '~/api/routines'
 import { errMsg } from '~/api/shared'
 
 useHead({ title: 'New chat' })
 const chat = useChatStore()
 const conn = useConnection()
+const online = useOnline()
 const toast = useToast()
 const { choices } = useModels()
 const { agents: crew, setSession } = useAgents()
@@ -35,6 +39,80 @@ const composer = useTemplateRef<{ focus: () => void }>('composer')
 
 const tourDone = useLocalStorage('moltis-tour-done', false)
 onMounted(() => { if (!tourDone.value) navigateTo('/welcome') })
+
+// ── default-chat actions ──
+// These only exist on "/", the entry surface of the pinned Assistant chat.
+const sessions = useSessions()
+const { create: createRoutine } = useRoutines()
+const { save: saveProject } = useProjects()
+
+const themedOpen = ref(false)
+const themedName = ref('')
+const startingThemed = ref(false)
+function openThemed() {
+  themedName.value = 'New themed chat'
+  themedOpen.value = true
+}
+async function startThemed() {
+  const label = themedName.value.trim()
+  if (!label) return
+  startingThemed.value = true
+  try {
+    // Fork at 0: the new thread is linked to the Assistant but starts with a clean context.
+    const k = await sessions.fork('main', { forkPoint: 0, label: label.slice(0, 60) })
+    themedOpen.value = false
+    await navigateTo(`/c/${encodeURIComponent(k)}`)
+  } catch (e) {
+    toast.error("Couldn't start that chat", errMsg(e))
+  } finally { startingThemed.value = false }
+}
+
+const routineOpen = ref(false)
+const routineDraft = reactive({ name: '', time: '09:00', prompt: '' })
+const savingRoutine = ref(false)
+function openRoutine() {
+  routineDraft.name = 'Weekly check-in'
+  routineDraft.prompt = 'Look back over the entry chat and tell me what deserves attention this week.'
+  routineOpen.value = true
+}
+async function createWeekly() {
+  savingRoutine.value = true
+  try {
+    await createRoutine({
+      name: routineDraft.name.trim() || 'Weekly check-in',
+      schedule: { kind: 'cron', expr: cronExpr('weekly', routineDraft.time), tz: Intl.DateTimeFormat().resolvedOptions().timeZone },
+      payload: { kind: 'agentTurn', text: routineDraft.prompt.trim(), deliver: true },
+      sessionTarget: 'main',
+      deleteAfterRun: false,
+      enabled: true,
+      sandbox: { enabled: false, image: null },
+    })
+    routineOpen.value = false
+    toast.success('Weekly routine created', 'It will check in on the Assistant chat.')
+  } catch (e) {
+    toast.error("Couldn't create the routine", errMsg(e))
+  } finally { savingRoutine.value = false }
+}
+
+const projectOpen = ref(false)
+const projectDraft = reactive({ label: '', goal: '' })
+const savingProject = ref(false)
+const openProject = () => (projectOpen.value = true)
+async function createProject() {
+  const label = projectDraft.label.trim()
+  if (!label) return
+  savingProject.value = true
+  try {
+    const id = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `project-${Date.now()}`
+    await saveProject({ id, label, directory: `/data/projects/${id}`, system_prompt: projectDraft.goal.trim() || null })
+    projectOpen.value = false
+    projectDraft.label = ''
+    projectDraft.goal = ''
+    toast.success('Project created', 'Assign chats to it from any chat’s menu.')
+  } catch (e) {
+    toast.error("Couldn't create the project", errMsg(e))
+  } finally { savingProject.value = false }
+}
 
 const orbState = computed(() => {
   if (conn.status === 'unauthorized') return 'error'
@@ -112,7 +190,21 @@ function command(action: string) {
 <template>
   <div class="dot-grid bg-aura relative flex h-full flex-col">
     <div class="scroll-y flex min-h-0 flex-1 flex-col justify-center py-8">
-      <ChatEmptyState :orb-state="orbState" :level="voiceLevel" :agent-name="agentName" :user-name="userName" @pick="pick" />
+      <ChatEmptyState :orb-state="orbState" :level="voiceLevel" :agent-name="agentName" :user-name="userName" @pick="pick">
+        <template #extras>
+          <div class="mt-5 flex max-w-xl flex-wrap justify-center gap-2">
+            <button type="button" class="press inline-flex h-10 items-center gap-1.5 rounded-pill border border-line bg-surface/70 px-3.5 text-[13.5px] text-muted hover:border-line-strong hover:text-fg" @click="openThemed">
+              <Icon name="lucide:git-branch" class="size-4" aria-hidden="true" />New themed chat
+            </button>
+            <button type="button" class="press inline-flex h-10 items-center gap-1.5 rounded-pill border border-line bg-surface/70 px-3.5 text-[13.5px] text-muted hover:border-line-strong hover:text-fg" @click="openRoutine">
+              <Icon name="lucide:alarm-clock" class="size-4" aria-hidden="true" />Weekly routine
+            </button>
+            <button type="button" class="press inline-flex h-10 items-center gap-1.5 rounded-pill border border-line bg-surface/70 px-3.5 text-[13.5px] text-muted hover:border-line-strong hover:text-fg" @click="openProject">
+              <Icon name="lucide:folder-kanban" class="size-4" aria-hidden="true" />New project
+            </button>
+          </div>
+        </template>
+      </ChatEmptyState>
     </div>
     <div class="mx-auto w-full max-w-3xl shrink-0 px-3 pb-3 sm:px-6 sm:pb-6">
       <ChatComposer
@@ -124,9 +216,9 @@ function command(action: string) {
         v-model:agentId="mentionAgent"
         :agents="crew"
         :models="choices"
-        :disabled="conn.status !== 'connected' || sending"
+        :disabled="!online || conn.status !== 'connected' || sending"
         :transcribing="voiceState === 'transcribing'"
-        :placeholder="`Message ${agentName}`"
+        :placeholder="!online ? 'Offline — showing saved chats' : `Message ${agentName}`"
         autofocus
         @send="send"
         @steer="steer"
@@ -137,5 +229,31 @@ function command(action: string) {
       />
       <ChatTips class="mt-2 hidden sm:flex" />
     </div>
+
+    <UiSheet v-model:open="themedOpen" title="New themed chat" description="A new thread that stays linked to your Assistant chat.">
+      <div class="flex flex-col gap-3">
+        <UiField label="Name"><UiInput v-model="themedName" placeholder="Plan a trip to Cyprus" autofocus aria-label="Chat name" /></UiField>
+        <p class="text-[12.5px] leading-relaxed text-faint">Starts with a clean context; your Assistant’s memory still applies.</p>
+        <UiButton variant="solid" icon="lucide:git-branch" :loading="startingThemed" :disabled="!themedName.trim()" @click="startThemed">Start chat</UiButton>
+      </div>
+    </UiSheet>
+
+    <UiSheet v-model:open="routineOpen" title="Weekly routine" description="A scheduled check-in that continues your Assistant chat.">
+      <div class="flex flex-col gap-3">
+        <UiField label="Name"><UiInput v-model="routineDraft.name" placeholder="Weekly check-in" aria-label="Routine name" /></UiField>
+        <UiField label="Every Monday at"><UiInput :model-value="routineDraft.time" type="time" aria-label="Time" @update:model-value="(v) => (routineDraft.time = String(v ?? '09:00'))" /></UiField>
+        <UiField label="What should it say?" hint="The message you will get when it fires"><UiTextarea v-model="routineDraft.prompt" :rows="4" /></UiField>
+        <UiButton variant="solid" icon="lucide:alarm-clock" :loading="savingRoutine" @click="createWeekly">Create routine</UiButton>
+      </div>
+    </UiSheet>
+
+    <UiSheet v-model:open="projectOpen" title="New project" description="Group related chats under one effort so context carries over.">
+      <div class="flex flex-col gap-3">
+        <UiField label="Name"><UiInput v-model="projectDraft.label" placeholder="Launch campaign" autofocus aria-label="Project name" /></UiField>
+        <UiField label="What should it know?" hint="Optional context every chat in this project gets"><UiTextarea v-model="projectDraft.goal" :rows="3" placeholder="Audience, goals, links, tone…" /></UiField>
+        <p class="text-[12px] text-faint">Creates a scratch folder on the server: <code class="font-mono">/data/projects/…</code></p>
+        <UiButton variant="solid" icon="lucide:folder-kanban" :loading="savingProject" :disabled="!projectDraft.label.trim()" @click="createProject">Create project</UiButton>
+      </div>
+    </UiSheet>
   </div>
 </template>

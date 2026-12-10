@@ -2,6 +2,7 @@
 const toast = useToast()
 const { mode, resolved, cycle } = useTheme()
 const motion = useLocalStorage<'full' | 'reduced'>('moltis-motion', 'full')
+const lean = useLocalStorage('moltis-entry-lean', true)
 const genUi = useLocalStorage<string>('moltis-genui', 'native')
 const genUiOn = ref(true)
 function saveGenUi() {
@@ -56,6 +57,13 @@ const motionOptions = [
       </UiCard>
     </UiSection>
 
+
+    <UiSection title="Entry chat" description="The Assistant chat pinned at the top of your chat list. It is the one thread that should never grow into a monster.">
+      <UiCard class="flex flex-col gap-3">
+        <UiSwitch v-model="lean" label="Keep the Default chat lean" description="After a reply, summarise the entry chat once it is 70% full (at most every 10 minutes), and every 20 messages save 5 durable facts to memory." />
+        <p class="text-[12.5px] leading-relaxed text-faint">Compaction and memory extraction use the model you already picked; the throwaway digest session is deleted afterwards.</p>
+      </UiCard>
+    </UiSection>
 
     <UiSection title="Motion" description="Reduce animation for calmer scrolling and transitions.">
       <UiCard>

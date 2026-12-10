@@ -1,6 +1,7 @@
 // Sessions: list/search/mutate/fork/share plus the pure helpers the sidebar and chat page share.
 // Contract: docs/API-MAP.md ("Sessions"). Shared composable: one fetch/one listener set for the whole app.
 import { computed, ref, shallowRef, type ComputedRef, type Ref, type ShallowRef } from 'vue'
+import { loadSync, saveSync } from '~/core/persist'
 import { api } from '~/core/api'
 import { asArray, createSharedComposable, errMsg, uuid } from '~/api/shared'
 import { useMoltis } from '~/composables/useMoltis'
@@ -170,6 +171,8 @@ interface SessionsState {
   sessions: ComputedRef<SessionItem[]>
   loading: Ref<boolean>
   error: Ref<string | null>
+  /** Cache is on screen and a background refresh has not landed yet. */
+  stale: Ref<boolean>
   hasMore: Ref<boolean>
   total: Ref<number>
   refresh: (opts?: { includeArchived?: boolean; silent?: boolean }) => Promise<void>
@@ -192,14 +195,18 @@ interface SessionsState {
   exportMarkdown: (key: string, title?: string) => Promise<string>
 }
 
+const SESSIONS_CACHE = 'sessions'
+
 export const useSessions = createSharedComposable((): SessionsState => {
   const chat = useChatStore()
   const { rpc, on, onReady } = useMoltis()
-  const entries = shallowRef<SessionEntry[]>([])
+  const cachedEntries = loadSync<SessionEntry[]>(SESSIONS_CACHE)
+  const entries = shallowRef<SessionEntry[]>(cachedEntries ?? [])
   const loading = ref(false)
   const error = ref<string | null>(null)
+  const stale = ref(!!cachedEntries?.length)
   const hasMore = ref(false)
-  const total = ref(0)
+  const total = ref(cachedEntries?.length ?? 0)
   const cursor = ref<string | null>(null)
   let timer: ReturnType<typeof setTimeout> | null = null
 
@@ -227,8 +234,16 @@ export const useSessions = createSharedComposable((): SessionsState => {
       cursor.value = page.nextCursor ?? null
       total.value = page.total ?? entries.value.length
       error.value = null
+      stale.value = false
+      saveSync(SESSIONS_CACHE, entries.value)
     } catch (e) {
-      error.value = errMsg(e, "Couldn't load chats")
+      // Keep the cached list on screen: a stale list is better than an error page.
+      if (entries.value.length) {
+        stale.value = true
+        error.value = null
+      } else {
+        error.value = errMsg(e, "Couldn't load chats")
+      }
     } finally {
       loading.value = false
     }
@@ -241,8 +256,9 @@ export const useSessions = createSharedComposable((): SessionsState => {
       entries.value = [...entries.value, ...asArray<SessionEntry>(page, 'sessions')]
       hasMore.value = page.hasMore ?? false
       cursor.value = page.nextCursor ?? null
+      saveSync(SESSIONS_CACHE, entries.value)
     } catch (e) {
-      error.value = errMsg(e, "Couldn't load more chats")
+      if (!entries.value.length) error.value = errMsg(e, "Couldn't load more chats")
     }
   }
 
@@ -280,10 +296,13 @@ export const useSessions = createSharedComposable((): SessionsState => {
   async function remove(key: string, opts: { force?: boolean } = {}) {
     await rpc('sessions.delete', { key, force: opts.force ?? false })
     entries.value = entries.value.filter((e) => e.key !== key)
+    saveSync(SESSIONS_CACHE, entries.value)
+    chat.dropCache(key)
   }
 
   async function reset(key: string) {
     await rpc('sessions.reset', { key })
+    chat.dropCache(key)
     await refresh({ silent: true })
   }
 
@@ -356,10 +375,10 @@ export const useSessions = createSharedComposable((): SessionsState => {
   on('chat', (p: { state?: string }) => {
     if (p.state === 'final' || p.state === 'error' || p.state === 'aborted' || p.state === 'session_cleared' || p.state === 'channel_user') schedule()
   })
-  onReady(() => { refresh({ silent: true }) })
+  onReady(() => { refresh({ silent: !!entries.value.length }) })
 
   return {
-    entries, sessions, loading, error, hasMore, total,
+    entries, sessions, loading, error, stale, hasMore, total,
     refresh, loadMore, get, search, rename, archive, patch, generateTitle, remove, reset, fork, branches,
     share, listShares, revokeShare, clearAll, unbindChannel, exportMarkdown,
   }

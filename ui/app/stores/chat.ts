@@ -11,7 +11,9 @@ import type {
   SessionStatus, SessionView, UploadedDocument,
 } from '~/api/chat'
 import { baseName, errMsg, uuid, whenConnected } from '~/api/shared'
+import { del as cacheDel, get as cacheGet, set as cacheSet, loadSync, saveSync } from '~/core/persist'
 import { useMoltis } from '~/composables/useMoltis'
+import { moltis } from '~/core/rpc'
 import { api, mediaUrl } from '~/core/api'
 import { autoRead, probeVoiceCapabilities, serverTtsConfigured, speak } from '~/composables/useVoiceCapabilities'
 import { deviceSpeechSupported, speakOnDevice } from '~/utils/speech'
@@ -21,12 +23,30 @@ import { compressImage } from '~/utils/images'
 const MODEL_KEY = 'molt-ui:model'
 const MAX_UPLOAD = 25 * 1024 * 1024
 const COMPACT_DEBOUNCE_MS = 500
+// Offline cache: 400 messages per session, newest 40 sessions overall.
+const CHAT_CACHE_CAP = 400
+const CHAT_CACHE_KEYS = 40
+const CHAT_KEYS_INDEX = 'chat-keys'
+// Default ("entry") chat hygiene: compact when it is 70% full, digest every 20 user messages.
+const ENTRY_COMPACT_PCT = 70
+const ENTRY_COMPACT_WINDOW_MS = 10 * 60_000
+const ENTRY_LEAN_KEY = 'moltis-entry-lean'
+const ENTRY_DIGEST_COUNT_KEY = 'moltis-entry-digest-count'
+const ENTRY_DIGEST_EVERY = 20
+const ENTRY_DIGEST_PROMPT = [
+  'Housekeeping for the entry chat. Do not reply with chatter.',
+  'Read the last 40 messages of session `main` with sessions_history (key: "main", limit: 40).',
+  'Choose the 5 most durable facts — stable preferences, ongoing projects, people, decisions — that should survive a context wipe.',
+  'Save them with memory_save: file "MEMORY.md", append true, content starting with "<!-- entry-digest -->" followed by a dated markdown bullet list of exactly those facts.',
+  'If nothing durable is there, save nothing.',
+].join('\n')
 // Progressively smaller encodes until a message with images fits one WebSocket frame.
 const IMAGE_LEVELS = [{ maxEdge: 1600, quality: 0.82 }, { maxEdge: 1280, quality: 0.75 }, { maxEdge: 1024, quality: 0.7 }, { maxEdge: 768, quality: 0.6 }, { maxEdge: 512, quality: 0.5 }]
 
 const emptyView = (key: string): SessionView => ({
   key, messages: [], queue: [], loaded: false, loading: false, loadingOlder: false, error: null,
   hasMore: false, nextCursor: null, total: null, lastHistoryIndex: -1, lastSeq: 0, commandMode: false,
+  historyLoaded: false,
 })
 const idleStatus = (): SessionStatus => ({ replying: false, runId: null, thinking: false, thinkingText: '', voicePending: false, retry: null, unread: false })
 const IDLE: Readonly<SessionStatus> = Object.freeze(idleStatus())
@@ -65,6 +85,11 @@ export const useChatStore = defineStore('chat', () => {
   const pendingToolEnds = new Map<string, ChatPayload>()
   const lastCompactAt = new Map<string, number>()
   const compactingNotice = new Map<string, string>()
+  let entryCompactAt = 0
+  let entryCompactInFlight = false
+  let entryDigestInFlight = false
+  let entryDigestCount = -1
+  const cacheTimers = new Map<string, ReturnType<typeof setTimeout>>()
   let openSeq = 0
   let contextTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -140,6 +165,63 @@ export const useChatStore = defineStore('chat', () => {
     contextTimer = setTimeout(() => { refreshContext().catch(() => {}) }, 800)
   }
 
+  // ── offline cache ──────────────────────────────────────────
+  const chatCacheKey = (key: string) => `chat:${key}`
+
+  function chatCacheKeys(): string[] {
+    return loadSync<string[]>(CHAT_KEYS_INDEX) ?? []
+  }
+
+  /** Remember the newest N session keys and evict the rest, so the cache cannot grow forever. */
+  function touchChatCacheKey(key: string) {
+    const keys = chatCacheKeys().filter((k) => k !== key)
+    keys.push(key)
+    for (const k of keys.slice(0, Math.max(0, keys.length - CHAT_CACHE_KEYS))) void cacheDel(chatCacheKey(k))
+    saveSync(CHAT_KEYS_INDEX, keys.slice(-CHAT_CACHE_KEYS))
+  }
+
+  async function persistChat(key: string) {
+    const v = views[key]
+    if (!v?.loaded) return
+    const messages = v.messages.slice(-CHAT_CACHE_CAP).map((m) => {
+      const copy = { ...m }
+      delete copy.streaming
+      delete copy.pending
+      return copy
+    })
+    await cacheSet(chatCacheKey(key), { messages })
+    touchChatCacheKey(key)
+  }
+
+  /** Debounced so a streaming turn writes once, not per token. */
+  function scheduleCache(key: string) {
+    clearTimeout(cacheTimers.get(key))
+    cacheTimers.set(key, setTimeout(() => {
+      cacheTimers.delete(key)
+      void persistChat(key)
+    }, 300))
+  }
+
+  /** Load a conversation from IndexedDB before the socket answers. */
+  async function hydrateCache(key: string) {
+    const v = viewOf(key)
+    if (v.loaded) return
+    const env = await cacheGet<{ messages: ChatMessage[] }>(chatCacheKey(key))
+    const cached = env?.data.messages
+    if (!cached?.length) return
+    v.messages = cached.map((m) => ({ ...m, streaming: false, pending: false }))
+    v.loaded = true
+    v.historyLoaded = false
+    v.cached = true
+  }
+
+  function dropCache(key: string) {
+    clearTimeout(cacheTimers.get(key))
+    cacheTimers.delete(key)
+    void cacheDel(chatCacheKey(key))
+    saveSync(CHAT_KEYS_INDEX, chatCacheKeys().filter((k) => k !== key))
+  }
+
   // ── history ────────────────────────────────────────────────
   async function loadLatest(key: string) {
     const v = viewOf(key)
@@ -167,8 +249,11 @@ export const useChatStore = defineStore('chat', () => {
     const kept = [...live, ...v.queue].filter((m) => m.role === 'user').map((m) => m.seq ?? 0)
     v.lastSeq = Math.max(maxSeq, ...kept)
     v.loaded = true
+    v.historyLoaded = true
+    v.cached = false
     v.error = null
     stale.delete(key)
+    scheduleCache(key)
   }
 
   async function loadOlder() {
@@ -183,6 +268,7 @@ export const useChatStore = defineStore('chat', () => {
       v.hasMore = page.hasMore
       v.nextCursor = page.nextCursor
       v.total = page.totalMessages ?? v.total
+      scheduleCache(v.key)
     } finally {
       v.loadingOlder = false
     }
@@ -212,14 +298,25 @@ export const useChatStore = defineStore('chat', () => {
     const v = viewOf(key)
     const st = statusFor(key)
     st.unread = false
-    if (opts.isNew) v.loaded = true
+    await hydrateCache(key)
+    if (opts.isNew) {
+      v.loaded = true
+      v.historyLoaded = true
+      v.cached = false
+    }
     let history: Promise<void> = Promise.resolve()
-    if (!v.loaded || stale.has(key)) {
+    if (!v.historyLoaded || stale.has(key)) {
       v.loading = !v.loaded
-      v.error = null
+      if (!v.cached) v.error = null
       history = loadLatest(key)
-        .catch((e) => { v.error = errMsg(e, 'Failed to load conversation') })
+        .catch((e) => { if (!v.messages.length) v.error = errMsg(e, 'Failed to load conversation') })
         .finally(() => { v.loading = false })
+    }
+    // Offline: cached messages are already on screen; retry this exact view once the socket returns.
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      const off = moltis.onReady(() => { off(); void open(key) })
+      await history
+      return
     }
     try {
       await whenConnected()
@@ -413,6 +510,54 @@ export const useChatStore = defineStore('chat', () => {
     }
   }
 
+  // ── default ("entry") chat hygiene ─────────────────────────
+  // Toggle lives in Settings → Appearance; localStorage is read at call time so it applies immediately.
+  function entryLeanOn() {
+    try { return localStorage.getItem(ENTRY_LEAN_KEY) !== 'false' } catch { return true }
+  }
+
+  function entryDigestTally() {
+    if (entryDigestCount < 0) {
+      try { entryDigestCount = Number(localStorage.getItem(ENTRY_DIGEST_COUNT_KEY) ?? 0) || 0 } catch { entryDigestCount = 0 }
+    }
+    return entryDigestCount
+  }
+
+  /** One turn finished on `main`: compact when it is ≥70% full, at most once per 10 minutes. */
+  async function compactEntryIfHeavy() {
+    if (!entryLeanOn() || entryCompactInFlight) return
+    if (Date.now() - entryCompactAt < ENTRY_COMPACT_WINDOW_MS) return
+    entryCompactInFlight = true
+    try {
+      const ctx = await rpc<ChatContext>('chat.context', { _session_key: 'main' })
+      const usage = computeContextUsage(ctx)
+      if (!usage || usage.percent < ENTRY_COMPACT_PCT) return
+      entryCompactAt = Date.now()
+      await rpc('chat.compact', { _session_key: 'main' }, 300_000)
+      notice('main', 'Compacted the entry chat')
+      if (activeKey.value === 'main') scheduleContext()
+    } catch { /* best effort: the next final turn retries */ }
+    finally { entryCompactInFlight = false }
+  }
+
+  /** Every 20 user messages on `main`, distil 5 durable facts into memory via a throwaway session. */
+  async function digestEntryIfDue() {
+    if (!entryLeanOn() || entryDigestInFlight) return
+    if (entryDigestTally() < ENTRY_DIGEST_EVERY) return
+    entryDigestInFlight = true
+    entryDigestCount = 0
+    try { localStorage.setItem(ENTRY_DIGEST_COUNT_KEY, '0') } catch { /* private mode */ }
+    const key = 'session:entry-digest'
+    try {
+      await rpc('sessions.resolve', { key, include_history: false, inherit_agent_from: 'main' })
+      await rpc('chat.send_sync', { _session_key: key, text: ENTRY_DIGEST_PROMPT }, 300_000)
+    } catch { /* a failed digest must never surface as a chat error */ }
+    finally {
+      await rpc('sessions.delete', { key, force: true }).catch(() => {})
+      entryDigestInFlight = false
+    }
+  }
+
   const retry = (kind: RetryKind) => send({ text: RETRY_PROMPTS[kind] })
   const continueRun = () => send({ text: CONTINUE_PROMPT })
 
@@ -428,8 +573,9 @@ export const useChatStore = defineStore('chat', () => {
 
   function resetView(key: string) {
     const v = viewOf(key)
-    Object.assign(v, { messages: [], queue: [], hasMore: false, nextCursor: null, total: 0, lastHistoryIndex: -1, lastSeq: 0, loaded: true })
+    Object.assign(v, { messages: [], queue: [], hasMore: false, nextCursor: null, total: 0, lastHistoryIndex: -1, lastSeq: 0, loaded: true, historyLoaded: true, cached: false })
     clearPendingEnds(key)
+    scheduleCache(key)
     if (key === activeKey.value) scheduleContext()
   }
 
@@ -715,6 +861,11 @@ export const useChatStore = defineStore('chat', () => {
   function onFinal(key: string, st: SessionStatus, v: SessionView | undefined, p: ChatPayload) {
     clearPendingEnds(key)
     settle(st)
+    scheduleCache(key)
+    if (key === 'main') {
+      void compactEntryIfHeavy()
+      void digestEntryIfDue()
+    }
     if (key !== activeKey.value) st.unread = true
     else scheduleContext()
     if (!v) return
@@ -754,6 +905,7 @@ export const useChatStore = defineStore('chat', () => {
   function onAborted(key: string, st: SessionStatus, v: SessionView | undefined, p: ChatPayload) {
     clearPendingEnds(key)
     settle(st)
+    scheduleCache(key)
     if (!v) return
     finishRunningTools(v, p.runId, 'error', 'Stopped')
     const partial = p.partialMessage
@@ -808,6 +960,10 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   function onUserMessage(key: string, st: SessionStatus, v: SessionView | undefined, p: ChatPayload) {
+    if (key === 'main') {
+      entryDigestCount = entryDigestTally() + 1
+      try { localStorage.setItem(ENTRY_DIGEST_COUNT_KEY, String(entryDigestCount)) } catch { /* private mode */ }
+    }
     if (!v) {
       if (key !== activeKey.value) st.unread = true
       return
@@ -891,6 +1047,6 @@ export const useChatStore = defineStore('chat', () => {
     view, messages, queue, status, replying, anyReplying, model,
     statusOf, open, newSession, loadOlder, reload, send, steer, sendVoice, abort, cancelQueued, clear, compact, retry,
     continueRun, resolveApproval, voiceIt, rate, forkFrom, setModel, runSlash, refreshContext, rawPrompt,
-    fullContext, refreshPromptMemory, dismiss,
+    fullContext, refreshPromptMemory, dismiss, dropCache,
   }
 })

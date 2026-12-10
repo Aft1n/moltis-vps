@@ -18,7 +18,7 @@ const sessions = useSessions()
 
 const key = computed(() => decodeURIComponent(String(route.params.key ?? 'main')))
 const session = computed(() => sessions.sessions.value.find((s) => s.key === key.value))
-const title = computed(() => session.value?.title || (key.value === 'main' ? 'Main chat' : 'Chat'))
+const title = computed(() => key.value === 'main' ? 'Assistant' : session.value?.title || 'Chat')
 useHead({ title })
 
 watch(key, (k) => {
@@ -27,6 +27,8 @@ watch(key, (k) => {
 
 const view = computed(() => chat.view)
 const status = computed(() => chat.statusOf(key.value))
+const online = useOnline()
+const cacheStale = computed(() => conn.stale || sessions.stale.value || view.value?.cached === true)
 const agentEmoji = computed(() => (conn.identity as { emoji?: string }).emoji)
 const agentName = computed(() => conn.identity.name || 'Moltis')
 const empty = computed(() => view.value?.loaded && !chat.messages.length && !chat.queue.length && !status.value.thinking)
@@ -148,6 +150,15 @@ function quoteInto(quotedText: string, kind: 'reply' | 'ask' | 'memory') {
 }
 async function quickSend(text: string) {
   if (!text.trim()) return
+  // Assistant-emitted "Open a themed chat" chips carry `@new <title>`.
+  const newThread = text.trim().match(/^@new\s+(.+)$/i)
+  if (newThread) {
+    run("Couldn't start that chat", async () => {
+      const k = await sessions.fork(key.value, { forkPoint: 0, label: newThread[1]!.trim().slice(0, 60) })
+      await navigateTo(`/c/${encodeURIComponent(k)}`)
+    })
+    return
+  }
   list.value?.toBottom()
   try {
     if (mentionAgent.value) await setSession(key.value, mentionAgent.value)
@@ -319,6 +330,7 @@ function openImage(url: string, all: { url: string; name?: string }[]) {
     <header class="flex h-12 shrink-0 items-center gap-2 border-b border-line px-3 sm:px-5">
       <div class="flex min-w-0 flex-1 items-center gap-2">
         <h1 class="truncate text-[15px] font-semibold text-fg">{{ title }}</h1>
+        <UiBadge v-if="cacheStale" tone="neutral" icon="lucide:history">Cached · updating…</UiBadge>
         <UiBadge v-if="session?.kind === 'channel'" tone="info" icon="lucide:messages-square">Channel</UiBadge>
         <UiBadge v-else-if="session?.kind === 'cron'" tone="warning" icon="lucide:alarm-clock">Routine</UiBadge>
         <UiBadge v-if="pendingProject" tone="accent" icon="lucide:folder-plus">New in {{ pendingProjectLabel }}</UiBadge>
@@ -472,9 +484,9 @@ function openImage(url: string, all: { url: string; name?: string }[]) {
         :agents="crew"
         :models="choices"
         :busy="status.replying"
-        :disabled="conn.status !== 'connected'"
+        :disabled="!online || conn.status !== 'connected'"
         :transcribing="voiceState === 'transcribing'"
-        :placeholder="view?.commandMode ? 'Shell command…' : `Message ${agentName}`"
+        :placeholder="!online ? 'Offline — showing saved chats' : view?.commandMode ? 'Shell command…' : `Message ${agentName}`"
         autofocus
         @send="send"
         @steer="steer"

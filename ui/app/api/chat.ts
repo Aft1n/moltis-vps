@@ -119,6 +119,10 @@ export interface SessionView {
   lastHistoryIndex: number
   lastSeq: number
   commandMode: boolean
+  /** Server history for this view has landed at least once. */
+  historyLoaded: boolean
+  /** Messages are currently on screen from the offline cache. */
+  cached?: boolean
 }
 
 export interface SessionStatus {

@@ -27,6 +27,7 @@ const SUGGESTIONS = [
     <Motion as="p" class="mt-1.5 text-[16px] text-muted" :initial="{ opacity: 0, y: 8 }" :animate="{ opacity: 1, y: 0 }" :transition="{ delay: 0.14, type: 'spring', stiffness: 300, damping: 28 }">
       What's on your mind?
     </Motion>
+    <slot name="extras" />
     <div class="mt-7 flex max-w-xl flex-wrap justify-center gap-2">
       <Motion
         v-for="(s, i) in SUGGESTIONS"
