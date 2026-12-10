@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { AgentPersona } from '~/api/agents'
+import { useChatStore } from '~/stores/chat'
 
 interface ModelInfo { id: string; displayName?: string; provider?: string; supportsVision?: boolean; supportsReasoning?: boolean }
 interface ComposerAttachment { id: string; file: File; url: string; kind: 'image' | 'file' }
@@ -32,6 +33,8 @@ const emit = defineEmits<{
 }>()
 
 const toast = useToast()
+const router = useRouter()
+const chat = useChatStore()
 const { sttMode, pendingDictation } = useVoiceCapabilities()
 const voice = useTemplateRef<{ dictate: () => void }>('voice')
 const dictationBase = ref('')
@@ -76,6 +79,11 @@ function addFiles(list: FileList | File[] | null | undefined) {
     files.value = [...files.value, { id: crypto.randomUUID(), file, url: URL.createObjectURL(file), kind }]
   }
 }
+// Talking mode lives at /voice and reuses this chat's session; it never creates a new one.
+function openTalkingMode() {
+  router.push({ path: '/voice', query: { session: chat.activeKey || 'main' } })
+}
+
 function removeFile(id: string) {
   const f = files.value.find((x) => x.id === id)
   if (f) URL.revokeObjectURL(f.url)
@@ -286,6 +294,17 @@ defineExpose({ focus: () => area.value?.focus(), addFiles, dictate: () => voice.
           <Icon name="lucide:chevron-down" class="size-3.5 shrink-0 opacity-60" aria-hidden="true" />
         </button>
         <div class="flex-1" />
+        <UiTooltip text="Talk without watching the chat" side="top">
+          <button
+            type="button"
+            class="press flex h-9 shrink-0 items-center gap-1.5 rounded-pill px-2.5 text-[13px] font-medium text-muted hover:bg-surface-2 hover:text-fg"
+            aria-label="Talk"
+            @click="openTalkingMode"
+          >
+            <Icon name="lucide:audio-lines" class="size-4" aria-hidden="true" />
+            <span class="max-sm:hidden">Talk</span>
+          </button>
+        </UiTooltip>
         <ChatVoiceButton
           ref="voice"
           :mode="sttMode"
