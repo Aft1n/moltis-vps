@@ -100,7 +100,7 @@ onMounted(() => window.addEventListener('moltis:toggle-sidebar', () => { collaps
     <UiSheet v-model:open="crewOpen" side="right" title="Create with your crew" description="Pick who answers this new chat, or make a new crew member.">
       <div class="flex flex-col gap-1.5">
         <button v-for="a in crew" :key="a.id" type="button" class="press flex items-center gap-3 rounded-2xl border border-line bg-surface-2/60 p-3 text-left hover:border-accent" @click="openCrewChat(a)">
-          <span class="grid size-9 place-items-center rounded-full bg-surface-3 text-xl">{{ a.emoji || '🤖' }}</span>
+          <UiAgentAvatar :id="a.id" :name="a.name" :size="36" />
           <span class="min-w-0"><span class="block text-[14px] font-medium text-fg">{{ a.name }}</span><span class="block truncate text-[12px] text-faint">{{ a.description || 'Crew member' }}</span></span>
           <Icon name="lucide:arrow-right" class="ml-auto size-4 text-faint" />
         </button>

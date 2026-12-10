@@ -7,7 +7,7 @@ const props = defineProps<{ sessionKey: string; initialQuestion?: string }>()
 const { rpc } = useMoltis()
 const toast = useToast()
 
-const text = ref('')
+const text = ref(props.initialQuestion ?? '')
 const asking = ref(false)
 const replies = ref<{ id: number; question: string; answer: string }[]>([])
 let seq = 0
@@ -32,6 +32,13 @@ async function ask() {
     asking.value = false
   }
 }
+
+// `/btw question` arrives as a prop: seed the input and send it straight away (once, on open).
+watch(() => props.initialQuestion, (v) => {
+  if (!v) return
+  text.value = v
+  void ask()
+}, { immediate: true })
 
 function clear() {
   replies.value = []

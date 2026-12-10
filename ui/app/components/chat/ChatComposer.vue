@@ -188,7 +188,11 @@ defineExpose({ focus: () => area.value?.focus(), addFiles })
     <Transition name="pop">
       <div v-if="slashQuery !== null" class="absolute inset-x-0 bottom-full z-20 mb-2">
         <ChatSlashMenu ref="slash" :query="slashQuery" @select="onSlash" />
-      <ChatMentionMenu ref="mention" v-if="mentionQuery !== null" :query="mentionQuery" :agents="agents ?? []" @select="pickAgent" />
+      </div>
+    </Transition>
+    <Transition name="pop">
+      <div v-if="mentionQuery !== null" class="absolute inset-x-0 bottom-full z-20 mb-2">
+        <ChatMentionMenu ref="mention" :query="mentionQuery" :agents="agents ?? []" @select="pickAgent" />
       </div>
     </Transition>
 

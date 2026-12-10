@@ -442,7 +442,7 @@ async function revertPresetToBuiltin(p: AgentPreset) {
             @click="openEdit(a)"
           >
             <div class="flex items-center gap-3.5 p-4">
-              <UiAvatar :emoji="a.emoji ?? undefined" :name="a.name" :size="46" :ring="a.id === defaultId" />
+              <UiAgentAvatar :id="a.id" :name="a.name" :size="46" :ring="a.id === defaultId" />
               <div class="min-w-0 flex-1">
                 <div class="flex flex-wrap items-center gap-2">
                   <h3 class="truncate text-[17px] font-semibold text-fg">{{ a.name }}</h3>
@@ -484,7 +484,7 @@ async function revertPresetToBuiltin(p: AgentPreset) {
         </UiEmpty>
         <UiCard v-else :padded="false" class="divide-y divide-line">
           <div v-for="(p, i) in presets" :key="p.id" class="flex items-center gap-3.5 p-4 animate-fade-up" :style="{ animationDelay: `${i * 40}ms` }">
-            <UiAvatar :emoji="p.emoji ?? undefined" :name="p.name" :size="42" />
+            <UiAgentAvatar :id="p.id" :name="p.name" :size="42" />
             <div class="min-w-0 flex-1">
               <div class="flex flex-wrap items-center gap-2">
                 <h3 class="truncate text-[15px] font-semibold text-fg">{{ p.name }}</h3>
