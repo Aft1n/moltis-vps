@@ -41,6 +41,7 @@ import { parseGenUi, splitGenUi, type GenBlock } from '~/utils/genui'
 
 const props = defineProps<{ text: string; streaming?: boolean }>()
 const genEnabled = ref(true)
+const genVariant = ref<'native' | 'a2ui'>('native')
 const tick = ref(0)
 interface Segment { kind: 'md' | 'ui'; html?: string; blocks?: GenBlock[]; raw?: string }
 const segments = computed<Segment[]>(() => {
@@ -55,7 +56,10 @@ const segments = computed<Segment[]>(() => {
   }
   return out
 })
-onMounted(() => { try { genEnabled.value = localStorage.getItem('moltis-genui-enabled') !== '0' } catch { /* private mode */ } })
+onMounted(() => { try {
+    genEnabled.value = localStorage.getItem('moltis-genui-enabled') !== '0'
+    genVariant.value = localStorage.getItem('moltis-genui') === 'a2ui' ? 'a2ui' : 'native'
+  } catch { /* private mode */ } })
 const emit = defineEmits<{ image: [src: string]; action: [text: string] }>()
 const root = useTemplateRef<HTMLElement>('root')
 const html = ref('')
@@ -115,7 +119,7 @@ function onClick(e: MouseEvent) {
     <template v-for="(seg, si) in segments" :key="si">
       <!-- eslint-disable-next-line vue/no-v-html -- sanitized by DOMPurify -->
       <div v-if="seg.kind === 'md'" v-html="seg.html" />
-      <ChatGenUi v-else-if="seg.blocks?.length" :blocks="seg.blocks" class="my-2" @image="(u) => emit('image', u)" @action="(t) => emit('action', t)" />
+      <ChatGenUi v-else-if="seg.blocks?.length" :blocks="seg.blocks" :variant="genVariant" class="my-2" @image="(u) => emit('image', u)" @action="(t) => emit('action', t)" />
     </template>
   </div>
 </template>

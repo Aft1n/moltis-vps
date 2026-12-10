@@ -51,6 +51,7 @@ const motionOptions = [
             { value: 'html', label: 'Sandboxed HTML artifacts (experimental)' },
           ]" @update:model-value="saveGenUi" />
         </UiField>
+        <UiButton size="sm" variant="soft" icon="lucide:layout-gallery" to="/ui-preview">See every block in the UI gallery</UiButton>
         <p class="text-[12.5px] leading-relaxed text-faint">Install the <strong class="text-fg">rich-replies</strong> skill in your agent so it actually uses these blocks; the skill ships with this stack.</p>
       </UiCard>
     </UiSection>

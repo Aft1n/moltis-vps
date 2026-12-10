@@ -3,7 +3,7 @@
 // Data-only: JSON in, curated components out. Raw HTML artifacts are opt-in (Settings → Appearance).
 import type { GenBlock } from '~/utils/genui'
 
-const props = defineProps<{ blocks: GenBlock[] }>()
+const props = withDefaults(defineProps<{ blocks: GenBlock[]; variant?: 'native' | 'a2ui' }>(), { variant: 'native' })
 const emit = defineEmits<{ image: [url: string]; action: [text: string] }>()
 
 const toneClass: Record<string, string> = {
@@ -87,7 +87,7 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
 </script>
 
 <template>
-  <div class="flex flex-col gap-2.5">
+  <div :class="['flex flex-col', variant === 'a2ui' ? 'gap-2' : 'gap-2.5']">
     <template v-for="(b, i) in blocks" :key="i">
       <!-- stat tiles -->
       <div v-if="b.type === 'stat'" class="flex items-end gap-3 rounded-2xl border border-line bg-surface-2/60 px-4 py-3">

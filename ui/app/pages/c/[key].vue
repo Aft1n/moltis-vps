@@ -63,6 +63,12 @@ const projectOf = computed(() => projects.value.find((p) => p.id === session.val
 const arenaOpen = ref(false)
 const arenaTab = ref<'activity' | 'ask'>('activity')
 const btwQuestion = ref('')
+onMounted(() => window.addEventListener('moltis:btw', (e) => {
+  const q = (e as CustomEvent<{ question?: string }>).detail?.question ?? ''
+  btwQuestion.value = q
+  arenaTab.value = 'ask'
+  arenaOpen.value = true
+}))
 const projectOpen = ref(false)
 const pendingProject = ref(typeof route.query.project === 'string' ? route.query.project : '')
 const pendingProjectLabel = computed(() => projects.value.find((p) => p.id === pendingProject.value)?.label || pendingProject.value)
