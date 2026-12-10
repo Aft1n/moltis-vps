@@ -136,6 +136,7 @@ export function useTalkingMode(sessionKey: string) {
   }
 
   function speakError() {
+    releaseAudio()
     error.value = fail('tts')
     phaseEvent('error')
   }
@@ -147,6 +148,7 @@ export function useTalkingMode(sessionKey: string) {
       player.preload = 'auto'
     }
     ownedUrl = owned ? url : null
+    player.volume = 1 // the unlock pass played silence at volume 0
     player.src = url
     player.onended = finishSpeaking
     player.onerror = () => speakError()
