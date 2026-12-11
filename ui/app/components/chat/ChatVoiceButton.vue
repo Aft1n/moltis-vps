@@ -169,15 +169,16 @@ defineExpose({ start, stop, state, dictate })
 </script>
 
 <template>
-  <div class="flex items-center gap-1.5">
+  <div :class="['flex items-center justify-end gap-1.5', state === 'recording' ? 'min-w-0 flex-1' : 'shrink-0']">
     <Transition name="pop">
-      <div v-if="state === 'recording'" class="flex h-11 items-center gap-2 rounded-pill bg-danger-soft pr-1 pl-3" role="status" aria-live="polite">
-        <span class="size-2 animate-pulse rounded-pill bg-danger" aria-hidden="true" />
-        <span class="font-mono text-xs text-danger tabular-nums">{{ Math.floor(seconds / 60) }}:{{ String(seconds % 60).padStart(2, '0') }}</span>
-        <span class="flex h-6 items-center gap-[2px]" aria-hidden="true">
-          <span v-for="(b, i) in bars" :key="i" class="w-[3px] rounded-pill bg-danger transition-[height] duration-75" :style="{ height: `${Math.round(4 + b * 20)}px` }" />
+      <div v-if="state === 'recording'" class="flex h-11 min-w-0 flex-1 items-center gap-2 overflow-hidden rounded-pill bg-danger-soft pr-1 pl-3" role="status" aria-live="polite">
+        <span class="size-2 shrink-0 animate-pulse rounded-pill bg-danger" aria-hidden="true" />
+        <span class="shrink-0 font-mono text-xs text-danger tabular-nums">{{ Math.floor(seconds / 60) }}:{{ String(seconds % 60).padStart(2, '0') }}</span>
+        <!-- waveform is decoration: it yields first, the timer and Cancel never do -->
+        <span class="flex h-6 min-w-0 items-center gap-[2px] max-sm:hidden" aria-hidden="true">
+          <span v-for="(b, i) in bars" :key="i" class="w-[3px] shrink-0 rounded-pill bg-danger transition-[height] duration-75" :style="{ height: `${Math.round(4 + b * 20)}px` }" />
         </span>
-        <UiIconButton icon="lucide:x" label="Cancel" size="sm" @click="dictating ? stopDictation() : stop(true)" />
+        <UiIconButton icon="lucide:x" label="Cancel" size="md" class="ml-auto shrink-0" @click="dictating ? stopDictation() : stop(true)" />
       </div>
     </Transition>
     <UiIconButton

@@ -74,6 +74,9 @@ function sessionTime(ts: number): string {
 const props = withDefaults(defineProps<{ blocks: GenBlock[]; variant?: 'native' | 'a2ui' }>(), { variant: 'native' })
 const emit = defineEmits<{ image: [url: string]; action: [text: string] }>()
 
+// A source the browser refused (CSP, 404, offline) still needs something tappable.
+const broken = ref<Record<string, true>>({})
+
 // Bot-wall handoff: only absolute http(s) URLs are rendered; the page itself runs
 // in the Canvas browser pane, never in this document.
 const browserHandoff = useBrowserHandoff()
@@ -627,11 +630,20 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
         <div class="min-w-0"><p v-if="b.title" class="font-semibold">{{ b.title }}</p><p class="leading-relaxed">{{ b.text }}</p></div>
       </div>
 
-      <!-- gallery -->
-      <div v-else-if="b.type === 'gallery'" class="grid grid-cols-3 gap-2">
-        <button v-for="(img, gi) in (b.images || []).slice(0, 9)" :key="gi" type="button" class="press overflow-hidden rounded-xl border border-line" @click="emit('image', img.url)">
-          <img :src="img.url" :alt="img.name || 'image'" class="aspect-square w-full object-cover" loading="lazy" />
-        </button>
+      <!-- gallery: two per row on phones so a thumb stays legible, whole image never cropped -->
+      <div v-else-if="b.type === 'gallery'" class="grid grid-cols-2 gap-2 sm:grid-cols-3">
+        <template v-for="(img, gi) in (b.images || []).slice(0, 9)" :key="gi">
+          <a v-if="broken[img.url]" :href="img.url" target="_blank" rel="noopener noreferrer"
+            class="press flex min-h-24 flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-line px-2 py-3 text-center text-[11.5px] text-faint hover:border-line-strong">
+            <Icon name="lucide:image-off" class="size-4" aria-hidden="true" />
+            <span class="line-clamp-2 break-all">{{ img.name || 'Image unavailable' }}</span>
+            <Icon name="lucide:external-link" class="size-3.5" aria-hidden="true" />
+          </a>
+          <button v-else type="button" class="press block min-w-0 overflow-hidden rounded-xl border border-line bg-surface-2"
+            :aria-label="`Open ${img.name || 'image'}`" @click="emit('image', img.url)">
+            <img :src="img.url" :alt="img.name || 'Image'" class="block h-auto max-h-60 w-full object-contain" loading="lazy" decoding="async" @error="broken[img.url] = true">
+          </button>
+        </template>
       </div>
 
       <!-- links -->

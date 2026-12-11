@@ -246,7 +246,7 @@ services:
             		Permissions-Policy "camera=(), geolocation=(), microphone=(self), payment=()"
             		# `unsafe-inline` is required: Nuxt injects the pre-paint theme script and Vue
             		# writes inline styles. Asset, media and API origins are the same host only.
-            		Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'self' ws: wss:; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+            		Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'self' ws: wss:; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
             		# Don't advertise the proxy.
             		-Server
             	}

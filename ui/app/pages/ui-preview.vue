@@ -30,7 +30,7 @@ function apply(v: 'native' | 'a2ui') {
         <p class="text-[12.5px] text-faint">Native = our components. A2UI = Google's declarative protocol mapped onto the same widgets (tighter, flatter).</p>
         <UiButton size="sm" variant="solid" @click="apply(variant)">Use {{ variant }} for chat</UiButton>
       </UiCard>
-      <div class="grid gap-3 rounded-3xl border border-line bg-surface/50 p-4">
+      <div class="flex flex-col gap-3 rounded-3xl border border-line bg-surface/50 p-4">
         <ChatGenUi :blocks="blocks" :variant="variant" @action="(t) => toast.info('Action chip', t)" />
       </div>
       <div class="rounded-3xl border border-dashed border-line p-4">

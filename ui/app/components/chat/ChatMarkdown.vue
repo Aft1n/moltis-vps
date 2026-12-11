@@ -112,10 +112,28 @@ function onClick(e: MouseEvent) {
     emit('image', (el as HTMLImageElement).src)
   }
 }
+
+// An external image the browser refuses (CSP, 404, offline) would collapse to an empty box.
+// Markdown is raw HTML, so catch the error at the root and swap the tag for a tappable link.
+const BROKEN_ICON = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="m3 15 5-5 4 4 3-3 6 6"/><path d="m5 5 14 14"/></svg>'
+function onError(e: Event) {
+  const img = e.target as HTMLImageElement | null
+  if (!img || img.tagName !== 'IMG' || img.classList.contains('md-img-broken')) return
+  const link = document.createElement('a')
+  link.href = img.currentSrc || img.src
+  link.target = '_blank'
+  link.rel = 'noopener noreferrer'
+  link.className = 'md-img-broken'
+  const label = document.createElement('span')
+  label.textContent = img.alt ? `Image unavailable — ${img.alt}` : 'Image unavailable'
+  link.innerHTML = BROKEN_ICON
+  link.append(label)
+  img.replaceWith(link)
+}
 </script>
 
 <template>
-  <div ref="root" :class="['md', streaming && 'md-streaming']" @click="onClick">
+  <div ref="root" :class="['md', streaming && 'md-streaming']" @click="onClick" @error.capture="onError">
     <template v-for="(seg, si) in segments" :key="si">
       <!-- eslint-disable-next-line vue/no-v-html -- sanitized by DOMPurify -->
       <div v-if="seg.kind === 'md'" v-html="seg.html" />
@@ -144,7 +162,10 @@ function onClick(e: MouseEvent) {
 .md hr { border: 0; height: 1px; background: var(--c-line); margin: 1.4em 0; }
 .md blockquote { border-left: 3px solid var(--c-accent); padding: 0.1em 0 0.1em 0.9em; color: var(--c-muted); }
 .md :not(pre) > code { font-family: var(--font-mono); font-size: 0.86em; background: var(--c-surface-3); padding: 0.12em 0.4em; border-radius: 0.4em; }
-.md img { max-width: min(100%, 28rem); border-radius: 1rem; cursor: zoom-in; border: 1px solid var(--c-line); }
+.md img { max-width: 100%; height: auto; object-fit: contain; border-radius: 1rem; cursor: zoom-in; border: 1px solid var(--c-line); }
+.md .md-img-broken { display: inline-flex; max-width: 100%; align-items: center; gap: 0.4em; padding: 0.35em 0.7em; border: 1px dashed var(--c-line); border-radius: 0.7em; color: var(--c-muted); font-size: 0.92em; text-decoration: none; vertical-align: middle; }
+.md .md-img-broken svg { flex: none; }
+.md .md-img-broken span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .md .md-code { border: 1px solid var(--c-line); border-radius: 1rem; overflow: hidden; background: var(--c-surface-2); }
 .md .md-code-bar { display: flex; align-items: center; justify-content: space-between; height: 2.25rem; padding: 0 0.4rem 0 0.9rem; border-bottom: 1px solid var(--c-line); font-family: var(--font-mono); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--c-faint); }
 .md .md-copy { font-family: var(--font-sans); text-transform: none; letter-spacing: 0; font-size: 12px; color: var(--c-muted); padding: 0.3rem 0.7rem; border-radius: 999px; min-height: 28px; }

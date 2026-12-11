@@ -18,24 +18,32 @@ const fileIcon = computed(() => {
 </script>
 
 <template>
+  <!-- a failed image opens the file itself: a blank or icon-only box would just look broken -->
+  <a
+    v-if="kind === 'image' && failed"
+    :href="url"
+    target="_blank"
+    rel="noopener"
+    :class="['press flex min-w-0 items-center gap-2.5 rounded-2xl border border-line bg-surface-2 p-3 pr-4 text-faint hover:border-line-strong', compact ? 'w-full max-w-40' : 'w-full max-w-[26rem]']"
+  >
+    <Icon name="lucide:image-off" class="size-5 shrink-0" aria-hidden="true" />
+    <span class="min-w-0 flex-1 truncate text-[13px]">Image unavailable</span>
+    <Icon name="lucide:external-link" class="size-4 shrink-0" aria-hidden="true" />
+  </a>
   <button
-    v-if="kind === 'image'"
+    v-else-if="kind === 'image'"
     type="button"
-    :class="['press group relative block overflow-hidden rounded-2xl border border-line bg-surface-2', compact ? 'size-28' : 'w-full max-w-[26rem]']"
+    :class="['press group relative block overflow-hidden rounded-2xl border border-line bg-surface-2', compact ? 'size-28' : 'w-full max-w-full sm:max-w-[26rem]']"
     :aria-label="`Open image${name ? ` ${name}` : ''}`"
     @click="emit('open')"
   >
-    <UiSkeleton v-if="!loaded && !failed" :class="['absolute inset-0 rounded-none', !compact && 'min-h-40 min-w-56']" />
-    <div v-if="failed" class="grid min-h-28 min-w-40 place-items-center p-4 text-center text-[13px] text-faint">
-      <Icon name="lucide:image-off" class="mb-1 size-6" />Image unavailable
-    </div>
+    <UiSkeleton v-if="!loaded" class="absolute inset-0 rounded-none" />
     <img
-      v-else
       :src="url"
       :alt="name || 'Image'"
       loading="lazy"
       decoding="async"
-      :class="['block transition-[opacity,scale] duration-500 group-hover:scale-[1.02]', compact ? 'size-full object-cover' : 'h-auto w-full max-h-[min(70vh,26rem)] object-contain', loaded ? 'opacity-100' : 'min-h-40 min-w-56 opacity-0']"
+      :class="['block transition-[opacity,scale] duration-500 group-hover:scale-[1.02]', compact ? 'size-full object-cover' : 'h-auto w-full max-h-[min(70vh,26rem)] object-contain', loaded ? 'opacity-100' : 'min-h-40 w-full opacity-0']"
       @load="loaded = true"
       @error="failed = true"
     >

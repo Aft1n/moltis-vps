@@ -12,7 +12,8 @@ sw.importScripts('/sw/push.js')
 const VERSION = (() => { try { return new URL(sw.location.href).searchParams.get('v') || 'dev' } catch { return 'dev' } })()
 const PRECACHE = `moltis-precache-${VERSION}`
 const ASSETS = `moltis-assets-${VERSION}`
-const MEDIA = 'moltis-media'
+// Versioned by build: a deploy must never keep serving an image cached from a former (broken) build.
+const MEDIA = `moltis-media-${VERSION}`
 const SHELL = '/index.html'
 const ASSET_MAX = 400
 const MEDIA_MAX = 300
@@ -85,7 +86,9 @@ async function cacheFirst(request: Request, cacheName: string, ttl?: number) {
   try {
     const res = await fetch(request)
     // Only plain 2xx responses are cached; opaque (status 0) and errors go straight back untouched.
-    if (res && res.ok) {
+    // Media must really be media: an HTML error page cached as an image would never recover.
+    const media = !cacheName.startsWith('moltis-media') || /^(image|audio|video)\//i.test(res?.headers.get('content-type') || '')
+    if (res && res.ok && media) {
       try {
         // A network response's headers are immutable (even on a clone), so rebuild with new Headers.
         const copy = res.clone()

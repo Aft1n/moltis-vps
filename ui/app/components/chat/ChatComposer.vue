@@ -33,6 +33,13 @@ const emit = defineEmits<{
 }>()
 
 const toast = useToast()
+// A live recorder pill takes far more width than an icon, so the row sheds the model chip and
+// Talk button on phones while it is up (both return on the next idle state).
+const recording = ref(false)
+function onVoiceState(state: 'idle' | 'recording' | 'transcribing') {
+  recording.value = state === 'recording'
+  emit('voiceState', state)
+}
 const router = useRouter()
 const chat = useChatStore()
 const { sttMode, pendingDictation } = useVoiceCapabilities()
@@ -276,7 +283,7 @@ defineExpose({ focus: () => area.value?.focus(), addFiles, dictate: () => voice.
         @paste="onPaste"
       />
 
-      <div class="flex items-center gap-1 px-2 pb-2">
+      <div class="flex min-w-0 items-center gap-1 px-2 pb-2">
         <UiMenu :items="attachItems" align="start" label="Attach">
           <template #trigger>
             <UiIconButton icon="lucide:plus" label="Attach photos or files" variant="soft" size="md" />
@@ -284,20 +291,20 @@ defineExpose({ focus: () => area.value?.focus(), addFiles, dictate: () => voice.
         </UiMenu>
         <button
           type="button"
-          class="press flex h-9 max-w-[45vw] items-center gap-1.5 rounded-pill px-3 text-[13px] font-medium text-muted hover:bg-surface-2 hover:text-fg sm:max-w-56"
+          :class="['press flex h-9 min-w-0 max-w-[45vw] items-center gap-1.5 rounded-pill px-3 text-[13px] font-medium text-muted hover:bg-surface-2 hover:text-fg sm:max-w-56', recording && 'max-sm:hidden']"
           :aria-label="`Model: ${modelLabel}. Change model`"
           @click="modelOpen = true"
         >
           <Icon name="lucide:cpu" class="size-4 shrink-0" aria-hidden="true" />
-          <span class="truncate">{{ modelLabel }}</span>
+          <span class="min-w-0 truncate">{{ modelLabel }}</span>
           <Icon v-if="reasoning" name="lucide:brain" class="size-3.5 shrink-0 text-accent" aria-label="Reasoning on" />
           <Icon name="lucide:chevron-down" class="size-3.5 shrink-0 opacity-60" aria-hidden="true" />
         </button>
-        <div class="flex-1" />
+        <div :class="['min-w-0 flex-1', recording && 'max-sm:hidden']" />
         <UiTooltip text="Talk without watching the chat" side="top">
           <button
             type="button"
-            class="press flex h-9 shrink-0 items-center gap-1.5 rounded-pill px-2.5 text-[13px] font-medium text-muted hover:bg-surface-2 hover:text-fg"
+            :class="['press flex h-9 shrink-0 items-center gap-1.5 rounded-pill px-2.5 text-[13px] font-medium text-muted hover:bg-surface-2 hover:text-fg', recording && 'max-sm:hidden']"
             aria-label="Talk"
             @click="openTalkingMode"
           >
@@ -312,7 +319,7 @@ defineExpose({ focus: () => area.value?.focus(), addFiles, dictate: () => voice.
           :busy="transcribing"
           @recorded="emit('voice', $event)"
           @level="emit('voiceLevel', $event)"
-          @state="emit('voiceState', $event)"
+          @state="onVoiceState"
           @dictation-start="onDictationStart"
           @dictation="onDictation"
         />

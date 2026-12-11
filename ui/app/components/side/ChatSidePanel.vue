@@ -486,7 +486,7 @@ watch(() => selected.value?.messages.length, () => {
                 <button type="button" class="press shrink-0 rounded-pill px-2 py-1 text-[10.5px] font-semibold text-accent hover:bg-surface-3" @click="openImage(row.shot.url)">Open</button>
               </div>
               <button type="button" class="block w-full" :aria-label="`Open screenshot ${row.shot.title || ''}`" @click="openImage(row.shot.url)">
-                <img :src="row.shot.url" :alt="row.shot.title || 'Screenshot'" class="block max-h-56 w-full bg-surface-3 object-cover" loading="lazy" decoding="async">
+                <img :src="row.shot.url" :alt="row.shot.title || 'Screenshot'" class="block max-h-72 w-full bg-surface-3 object-contain" loading="lazy" decoding="async">
               </button>
             </div>
 
