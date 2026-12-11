@@ -6,7 +6,7 @@ import { errMsg, whenConnected } from '~/api/shared'
 import { moltis } from '~/core/rpc'
 import { useChatStore } from '~/stores/chat'
 import { fetchVoiceProviders, probeVoiceCapabilities, serverSttProvider, serverTtsConfigured, serverTtsProvider, sttLocal, sttMode, ttsLocal, ttsMode } from '~/composables/useVoiceCapabilities'
-import { dictationSupported, deviceSpeechSupported, microphonePermission, plainSpeech, speakOnDevice, startDictation } from '~/utils/speech'
+import { dictationSupported, deviceSpeechSupported, microphonePermission, plainSpeech, speechTextFromMessage, speakOnDevice, startDictation } from '~/utils/speech'
 import { VoiceFailover, isVoiceRetryable, sttAttempts, ttsAttempts, type VoiceProvider } from '~/utils/voice-chain'
 import {
   fail, micFor, next, orbFor, phaseCopy, sendModeFor, thresholdForNoise, VAD_DEFAULT_THRESHOLD, VAD_INITIAL, VAD_PARAMS,
@@ -238,6 +238,7 @@ export function useTalkingMode(sessionKey: string) {
     pendingSpeechMsg = null
     unlockPending.value = false
     if (!speakerEnabled.value) return
+    const speech = speechTextFromMessage(msg.text)
     const seq = ++speechSeq
     vadState = { ...VAD_INITIAL }
     await probeVoiceCapabilities()
@@ -263,7 +264,7 @@ export function useTalkingMode(sessionKey: string) {
       if (seq !== speechSeq || !speakerEnabled.value) return
       if (provider.device) break
       try {
-        const params: Record<string, unknown> = { text: plainSpeech(msg.text) }
+        const params: Record<string, unknown> = { text: speech }
         if (provider.id) params.provider = provider.id
         const res = await moltis.rpc<ConvertResult>('tts.convert', params, 120_000)
         if (seq !== speechSeq || !speakerEnabled.value) return
@@ -292,7 +293,7 @@ export function useTalkingMode(sessionKey: string) {
     if (deviceSpeechSupported()) {
       phase.value = next(phase.value, 'reply')
       try {
-        await speakOnDevice(msg.text)
+        await speakOnDevice(speech)
         finishSpeaking()
       } catch {
         voiceUnavailable()

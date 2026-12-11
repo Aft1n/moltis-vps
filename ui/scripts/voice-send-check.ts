@@ -31,6 +31,9 @@ moltis.rpc = async (method: string, params: Record<string, unknown>) => {
   return { ok: true, runId: 'run-test', queued: false }
 }
 
+Object.defineProperty(globalThis.navigator, 'onLine', { value: true, configurable: true })
+moltis.state.status = 'connected'
+moltis.state.everConnected = true
 setActivePinia(createPinia())
 const chat = useChatStore()
 

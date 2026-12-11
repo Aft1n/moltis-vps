@@ -4,7 +4,7 @@ import { computed, ref } from 'vue'
 import { playAudio } from '~/api/settings'
 import { api } from '~/core/api'
 import { moltis } from '~/core/rpc'
-import { dictationSupported, deviceSpeechSupported, plainSpeech, speakOnDevice } from '~/utils/speech'
+import { dictationSupported, deviceSpeechSupported, speechTextFromMessage, speakOnDevice } from '~/utils/speech'
 import { setVoiceActiveId, type RawVoiceProvider } from '~/utils/voice-chain'
 import { isLocalVoiceEndpoint, tomlVoiceEndpoint, voiceConfigSections, voiceDisplayName } from '~/utils/voiceEndpoint'
 
@@ -123,7 +123,7 @@ export function probeVoiceCapabilities(force = false): Promise<void> {
 
 /** Speak text with the best available engine. Returns which one actually spoke. */
 export async function speak(text: string, opts: { rate?: number } = {}): Promise<'server' | 'device'> {
-  const clean = plainSpeech(text)
+  const clean = speechTextFromMessage(text)
   if (!clean) return 'device'
   await probeVoiceCapabilities()
   if (serverTtsConfigured.value) {
@@ -136,7 +136,7 @@ export async function speak(text: string, opts: { rate?: number } = {}): Promise
     } catch { /* server voice failed: use the device instead */ }
   }
   if (deviceSpeechSupported()) {
-    await speakOnDevice(text, opts)
+    await speakOnDevice(clean, opts)
     return 'device'
   }
   throw new Error('Text to speech is not available')

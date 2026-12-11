@@ -16,9 +16,8 @@ import { useMoltis } from '~/composables/useMoltis'
 import { moltis, RpcFailure } from '~/core/rpc'
 import { api, mediaUrl } from '~/core/api'
 import { autoRead, fetchVoiceProviders, probeVoiceCapabilities, serverSttConfigured, serverSttProvider, serverTtsConfigured, serverTtsProvider, sttLocal, ttsLocal, speak } from '~/composables/useVoiceCapabilities'
-import { deviceSpeechSupported, plainSpeech, speakOnDevice } from '~/utils/speech'
+import { deviceSpeechSupported, speechTextFromMessage, speakOnDevice } from '~/utils/speech'
 import { VoiceFailover, isVoiceRetryable, sttAttempts, ttsAttempts } from '~/utils/voice-chain'
-import { playAudio } from '~/api/settings'
 import { useConnection } from '~/stores/connection'
 import { compressImage } from '~/utils/images'
 import { ChainFailover, modelParts, orderChain, readChain, retryThroughChain, type ChainEntry, type FallbackTarget, type ModelRef } from '~/utils/provider-chain'
@@ -858,6 +857,75 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   // ── message actions ────────────────────────────────────────
+  // One shared, gesture-unlocked player for Read aloud. The click that starts this request is the gesture;
+  // the silent pre-roll keeps browsers from blocking the later play() after the TTS round trip.
+  const TTS_SILENCE = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA='
+  let ttsPlayer: HTMLAudioElement | null = null
+  let ttsObjectUrl: string | null = null
+
+  function chatTtsPlayer(): HTMLAudioElement {
+    if (!document.body) return new Audio()
+    if (!ttsPlayer) {
+      ttsPlayer = new Audio()
+      ttsPlayer.preload = 'auto'
+      ttsPlayer.style.display = 'none'
+      document.body.append(ttsPlayer)
+    }
+    return ttsPlayer
+  }
+
+  function stopChatAudio() {
+    if (!ttsPlayer) return
+    ttsPlayer.onended = null
+    ttsPlayer.onerror = null
+    ttsPlayer.pause()
+    ttsPlayer.removeAttribute('src')
+    ttsPlayer.load()
+    if (ttsObjectUrl) URL.revokeObjectURL(ttsObjectUrl)
+    ttsObjectUrl = null
+  }
+
+  /** Must be called synchronously from the click handler, before any await. */
+  function unlockChatAudio() {
+    stopChatAudio()
+    const el = chatTtsPlayer()
+    el.volume = 0
+    el.src = TTS_SILENCE
+    void el.play().catch(() => {})
+  }
+
+  async function playChatAudioUrl(url: string): Promise<void> {
+    const res = await fetch(url, { credentials: 'same-origin' })
+    if (!res.ok) throw new Error('Stored audio is unavailable')
+    await playChatAudioBlob(await res.blob())
+  }
+
+  async function playChatAudioBlob(blob: Blob): Promise<void> {
+    stopChatAudio()
+    const el = chatTtsPlayer()
+    ttsObjectUrl = URL.createObjectURL(blob)
+    el.volume = 1
+    el.src = ttsObjectUrl
+    el.onended = () => stopChatAudio()
+    el.onerror = () => stopChatAudio()
+    try {
+      await el.play()
+    } catch (e) {
+      stopChatAudio()
+      const name = (e as { name?: string } | null)?.name
+      if (name === 'NotAllowedError' || name === 'SecurityError') {
+        throw new Error('Audio playback was blocked — tap Read aloud again to allow sound.')
+      }
+      throw new Error('Could not play the generated voice.')
+    }
+  }
+
+  async function playChatAudio(b64: string, mime: string): Promise<void> {
+    const normalized = b64.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(b64.length / 4) * 4, '=')
+    const bytes = Uint8Array.from(atob(normalized), (c) => c.charCodeAt(0))
+    await playChatAudioBlob(new Blob([bytes], { type: mime }))
+  }
+
   async function resolveApproval(requestId: string, decision: 'approved' | 'denied') {
     const req = approvals.value.find((a) => a.requestId === requestId)
     const params: Record<string, unknown> = { requestId, decision }
@@ -879,14 +947,16 @@ export const useChatStore = defineStore('chat', () => {
     const failover = new VoiceFailover(chain)
     let provider = failover.start()
     let lastError: unknown
+    let triedServer = false
     while (provider) {
       if (provider.device) break
+      triedServer = true
       try {
         const params: Record<string, unknown> = { text: plainSpeech(msg.text) }
         if (provider.id) params.provider = provider.id
         const res = await rpc<{ audio?: string; mimeType?: string; content_type?: string }>('tts.convert', params, 120_000)
         if (!res?.audio) throw new Error('TTS returned no audio')
-        playAudio(res.audio, res.mimeType || res.content_type || 'audio/mpeg')
+        await playChatAudio(res.audio, res.mimeType || res.content_type || 'audio/mpeg')
         return
       } catch (e) {
         lastError = e

@@ -5,6 +5,30 @@ const props = withDefaults(defineProps<{ url: string; kind?: 'image' | 'audio' |
 const emit = defineEmits<{ open: [] }>()
 const loaded = ref(false)
 const failed = ref(false)
+// Range requests to the media store can come back as a full 200 (R2), which WebKit rejects for <audio>.
+// Fetch the clip once into a blob URL instead, so playback never depends on Range.
+const audioSrc = ref<string | null>(null)
+const audioFailed = ref(false)
+let audioObjectUrl: string | null = null
+function releaseAudio() {
+  if (audioObjectUrl) URL.revokeObjectURL(audioObjectUrl)
+  audioObjectUrl = null
+  audioSrc.value = null
+}
+watch(() => [props.url, props.kind] as const, async () => {
+  releaseAudio()
+  audioFailed.value = false
+  if (props.kind !== 'audio' || !props.url) return
+  try {
+    const res = await fetch(props.url, { credentials: 'same-origin' })
+    if (!res.ok) throw new Error(String(res.status))
+    audioObjectUrl = URL.createObjectURL(await res.blob())
+    audioSrc.value = audioObjectUrl
+  } catch {
+    audioFailed.value = true
+  }
+}, { immediate: true })
+onBeforeUnmount(releaseAudio)
 const sizeLabel = computed(() => {
   const s = props.size
   if (!s) return ''
@@ -52,7 +76,9 @@ const fileIcon = computed(() => {
   </button>
   <div v-else-if="kind === 'audio'" class="flex w-full max-w-sm items-center gap-3 rounded-2xl border border-line bg-surface-2 p-2.5 pr-3">
     <span class="grid size-10 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent"><Icon name="lucide:audio-lines" class="size-5" aria-hidden="true" /></span>
-    <audio :src="url" controls preload="metadata" class="h-10 min-w-0 flex-1" :aria-label="name || 'Audio'" />
+    <audio v-if="audioSrc" :src="audioSrc" controls preload="metadata" class="h-10 min-w-0 flex-1" :aria-label="name || 'Audio'" />
+    <span v-else-if="audioFailed" class="min-w-0 flex-1 text-[12px] text-danger">Audio unavailable</span>
+    <UiSkeleton v-else class="h-10 flex-1" />
   </div>
   <video v-else-if="kind === 'video'" :src="url" controls playsinline preload="metadata" class="max-h-[26rem] max-w-full rounded-2xl border border-line bg-surface-2" :aria-label="name || 'Video'" />
   <a v-else :href="url" target="_blank" rel="noopener" :download="name || true" class="press flex max-w-sm items-center gap-3 rounded-2xl border border-line bg-surface-2 p-3 pr-4 hover:border-line-strong">
