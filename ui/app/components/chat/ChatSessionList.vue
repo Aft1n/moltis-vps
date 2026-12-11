@@ -3,12 +3,15 @@ import { useSessions, groupByDate, canRename, canArchive, type SessionItem } fro
 // Explicit import: Nuxt auto-imports this file as ChatDefaultChatCard because of its directory.
 import ChatDefaultChatCard from '~/components/chat/DefaultChatCard.vue'
 import { errMsg } from '~/api/shared'
+import { useProjects } from '~/api/projects'
+// Explicit import: directory components otherwise auto-import as ChatChatMessageMenu.
+import ChatMessageMenu from '~/components/chat/ChatMessageMenu.vue'
 
 const emit = defineEmits<{ navigate: [] }>()
 const route = useRoute()
 const toast = useToast()
 const { confirm } = useConfirm()
-const { sessions, loading, error, stale, hasMore, refresh, loadMore, search, rename, archive, remove, share, generateTitle } = useSessions()
+const { sessions, loading, error, stale, hasMore, refresh, loadMore, search, rename, archive, remove, share, generateTitle, patch, exportMarkdown } = useSessions()
 
 const online = useOnline()
 const activeKey = computed(() => (route.path.startsWith('/c/') ? decodeURIComponent(String(route.params.key ?? '')) : ''))
@@ -118,6 +121,273 @@ function menuFor(s: SessionItem) {
     ...(s.key !== 'main' ? ['divider' as const, { label: 'Delete', icon: 'lucide:trash-2', danger: true, onSelect: () => del(s) }] : []),
   ]
 }
+
+// ── multi-select ────────────────────────────────────────────
+const mobile = useMediaQuery('(max-width: 639px)')
+const { projects, save: saveProject } = useProjects()
+const selecting = ref(false)
+const selected = ref<string[]>([])
+const selectedItems = computed(() => sessions.value.filter((s) => selected.value.includes(s.key)))
+const deletable = computed(() => selectedItems.value.filter((s) => s.kind === 'chat' && !s.channelBinding))
+const archivable = computed(() => selectedItems.value.filter((s) => canArchive(s)))
+const isSelected = (key: string) => selected.value.includes(key)
+const allVisibleSelected = computed(() => visible.value.length > 0 && visible.value.every((s) => isSelected(s.key)))
+const projectName = (id: string | null) => (id ? projects.value.find((p) => p.id === id)?.label || id : '')
+const selectMenu = shallowRef<{ x: number; y: number; key: string } | null>(null)
+let selectMenuKey = ''
+let pressTimer: ReturnType<typeof setTimeout> | null = null
+let pressAt = { x: 0, y: 0 }
+let suppressClick = false
+let historyPushed = false
+
+function nativeTick() {
+  try { navigator.vibrate?.(10) } catch { /* unsupported */ }
+}
+
+function enterSelection(key?: string) {
+  if (!selecting.value) {
+    selecting.value = true
+    if (!historyPushed) {
+      try { history.pushState({ ...(history.state || {}), moltisSelect: true }, ''); historyPushed = true } catch { /* no history */ }
+    }
+  }
+  if (key) toggleSelected(key, true)
+}
+
+function exitSelection(fromHistory = false) {
+  selecting.value = false
+  selected.value = []
+  selectMenu.value = null
+  if (historyPushed && !fromHistory) {
+    historyPushed = false
+    try { history.back() } catch { /* no history */ }
+  } else historyPushed = false
+}
+
+function toggleSelected(key: string, force?: boolean) {
+  const on = force ?? !isSelected(key)
+  selected.value = on ? [...selected.value, key] : selected.value.filter((k) => k !== key)
+}
+
+function cancelPress() {
+  if (pressTimer) { clearTimeout(pressTimer); pressTimer = null }
+}
+
+function onPointerDown(e: PointerEvent, s: SessionItem) {
+  if (e.pointerType === 'mouse' || selecting.value) return
+  cancelPress()
+  pressAt = { x: e.clientX, y: e.clientY }
+  suppressClick = false
+  pressTimer = setTimeout(() => {
+    pressTimer = null
+    suppressClick = true
+    nativeTick()
+    enterSelection(s.key)
+  }, 450)
+}
+
+function onPointerMove(e: PointerEvent) {
+  if (pressTimer && Math.hypot(e.clientX - pressAt.x, e.clientY - pressAt.y) > 10) cancelPress()
+}
+
+function onRowClick(e: MouseEvent, s: SessionItem) {
+  if ((e.target as HTMLElement).closest('[role="checkbox"]')) return
+  if (suppressClick) { suppressClick = false; e.preventDefault(); return }
+  if (selecting.value) { e.preventDefault(); toggleSelected(s.key); return }
+  if (e.metaKey || e.ctrlKey) { e.preventDefault(); enterSelection(s.key) }
+}
+
+function openSelectMenu(e: MouseEvent, s: SessionItem) {
+  selectMenuKey = s.key
+  selectMenu.value = { x: e.clientX, y: e.clientY, key: s.key }
+}
+
+const selectMenuActions = computed(() => [{
+  label: 'Select multiple',
+  icon: 'lucide:check-square',
+  onSelect: () => {
+    const key = selectMenuKey
+    selectMenu.value = null
+    if (key) enterSelection(key)
+  },
+}])
+
+function selectAll() {
+  selected.value = [...new Set([...selected.value, ...visible.value.map((s) => s.key)])]
+}
+
+function cancelSelection() { exitSelection() }
+
+function onKeys(e: KeyboardEvent) {
+  if (e.key === 'Escape' && selecting.value) { e.preventDefault(); exitSelection() }
+}
+function onBack() {
+  if (selecting.value) exitSelection(true)
+}
+onMounted(() => {
+  document.addEventListener('keydown', onKeys)
+  window.addEventListener('popstate', onBack)
+})
+onBeforeUnmount(() => {
+  cancelPress()
+  document.removeEventListener('keydown', onKeys)
+  window.removeEventListener('popstate', onBack)
+})
+
+// ── bulk actions ───────────────────────────────────────────
+const bulkBusy = ref(false)
+const projectOpen = ref(false)
+const projectNew = ref(false)
+const savingProject = ref(false)
+const projectDraft = reactive({ label: '', goal: '' })
+
+function openMove() {
+  if (!selected.value.length) return
+  projectNew.value = false
+  projectOpen.value = true
+}
+
+function reportBulk(title: string, ok: number, failed: string[], skipped = 0) {
+  toast.push({
+    title: `${title}: ${ok} chat${ok === 1 ? '' : 's'}`,
+    text: failed.length ? `${failed.length} failed — ${failed[0]}` : skipped ? `${skipped} protected skipped` : undefined,
+    tone: failed.length ? 'warning' : 'neutral',
+    duration: 5000,
+  })
+}
+
+async function bulkDelete() {
+  if (!deletable.value.length || bulkBusy.value) return
+  const skipped = selectedItems.value.length - deletable.value.length
+  if (!await confirm({
+    title: `Delete ${deletable.value.length} chat${deletable.value.length === 1 ? '' : 's'}?`,
+    text: skipped ? `${skipped} protected chat${skipped === 1 ? '' : 's'} will be skipped.` : 'Messages and their saved copies are removed. This can’t be undone.',
+    confirmLabel: 'Delete',
+    danger: true,
+  })) return
+  const doomed = deletable.value.map((s) => s.key)
+  bulkBusy.value = true
+  const failed: string[] = []
+  let ok = 0
+  try {
+    for (const s of deletable.value) {
+      try { await remove(s.key); ok++ } catch (e) { failed.push(`${s.title}: ${errMsg(e)}`) }
+    }
+  } finally {
+    bulkBusy.value = false
+    exitSelection()
+    await refresh({ silent: true }).catch(() => {})
+  }
+  if (doomed.includes(activeKey.value)) navigateTo('/')
+  reportBulk('Deleted', ok, failed, skipped)
+}
+
+async function bulkArchive() {
+  if (!archivable.value.length || bulkBusy.value) return
+  if (!await confirm({
+    title: `Archive ${archivable.value.length} chat${archivable.value.length === 1 ? '' : 's'}?`,
+    text: 'They leave the main list and can be unarchived later.',
+    confirmLabel: 'Archive',
+  })) return
+  bulkBusy.value = true
+  const failed: string[] = []
+  let ok = 0
+  try {
+    for (const s of archivable.value) {
+      try { await archive(s.key, true); ok++ } catch (e) { failed.push(`${s.title}: ${errMsg(e)}`) }
+    }
+  } finally {
+    bulkBusy.value = false
+    exitSelection()
+    await refresh({ silent: true }).catch(() => {})
+  }
+  reportBulk('Archived', ok, failed)
+}
+
+async function moveTo(projectId: string | null) {
+  if (!selected.value.length || bulkBusy.value) return
+  bulkBusy.value = true
+  const failed: string[] = []
+  let ok = 0
+  try {
+    for (const s of selectedItems.value) {
+      try { await patch(s.key, { projectId }); ok++ } catch (e) { failed.push(`${s.title}: ${errMsg(e)}`) }
+    }
+  } finally {
+    bulkBusy.value = false
+    projectOpen.value = false
+    exitSelection()
+    await refresh({ silent: true }).catch(() => {})
+  }
+  reportBulk(projectId ? 'Moved' : 'Removed from project', ok, failed)
+}
+
+async function createProjectAndMove() {
+  const label = projectDraft.label.trim()
+  if (!label || savingProject.value) return
+  savingProject.value = true
+  try {
+    const id = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `project-${Date.now()}`
+    await saveProject({ id, label, directory: `/data/projects/${id}`, system_prompt: projectDraft.goal.trim() || null })
+    projectDraft.label = ''
+    projectDraft.goal = ''
+    projectNew.value = false
+    await moveTo(id)
+  } catch (e) {
+    toast.error("Couldn't create the project", errMsg(e))
+  } finally { savingProject.value = false }
+}
+
+// The server has no session-merge API: combine is an honest client-side transcript export.
+async function combineTranscripts() {
+  if (selectedItems.value.length < 2 || bulkBusy.value) return
+  bulkBusy.value = true
+  try {
+    const parts: string[] = []
+    for (const s of selectedItems.value) parts.push(await exportMarkdown(s.key, s.title))
+    const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ')
+    const header = `# Combined transcript\n\n${selectedItems.value.length} chats · ${stamp}\n\n> Client-side export: Moltis has no server-side session merge API.\n`
+    const md = `${header}\n${parts.join('\n\n---\n\n')}\n`
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(new Blob([md], { type: 'text/markdown' }))
+    a.download = `moltis-combined-${new Date().toISOString().slice(0, 10)}.md`
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+    exitSelection()
+    toast.success('Transcript combined', `${selectedItems.value.length} chats in one Markdown file`)
+  } catch (e) {
+    toast.error("Couldn't combine transcripts", errMsg(e))
+  } finally { bulkBusy.value = false }
+}
+
+type BulkMenuItem = { label: string; icon: string; hint?: string; disabled?: boolean; danger?: boolean; onSelect: () => void }
+
+const moveMenuItem: BulkMenuItem = { label: 'Move to project', icon: 'lucide:folder-input', hint: 'Project', onSelect: openMove }
+const archiveMenuItem: BulkMenuItem = { label: 'Archive', icon: 'lucide:archive', hint: 'Hide', disabled: bulkBusy.value, onSelect: bulkArchive }
+const combineMenuItem: BulkMenuItem = { label: 'Combine transcript', icon: 'lucide:files', hint: 'Download', disabled: bulkBusy.value, onSelect: combineTranscripts }
+
+// Overflow menu: only real actions, never empty rows for protected selections.
+const bulkMenuItems = computed<(BulkMenuItem | 'divider')[]>(() => {
+  const items: (BulkMenuItem | 'divider')[] = [moveMenuItem]
+  if (archivable.value.length) items.push(archiveMenuItem)
+  if (selected.value.length >= 2) {
+    if (items.length > 1) items.push('divider')
+    items.push(combineMenuItem)
+  }
+  return items
+})
+
+const mobilePrimaryActions = computed(() => {
+  const actions: { key: string; label: string; icon: string; danger?: boolean; run: () => void }[] = [
+    { key: 'delete', label: 'Delete', icon: 'lucide:trash-2', danger: true, run: bulkDelete },
+    { key: 'move', label: 'Move', icon: 'lucide:folder-input', run: openMove },
+  ]
+  if (archivable.value.length) actions.push({ key: 'archive', label: 'Archive', icon: 'lucide:archive', run: bulkArchive })
+  return actions
+})
+
+const mobileOverflow = computed<BulkMenuItem[]>(() => (selected.value.length >= 2 ? [combineMenuItem] : []))
+
 function rel(ts: number) {
   const d = Date.now() - ts
   if (d < 60_000) return 'now'
@@ -129,6 +399,28 @@ function rel(ts: number) {
 
 <template>
   <div class="flex flex-col">
+    <div v-if="selecting && !mobile" class="shrink-0 border-b border-line bg-surface/40 px-2 py-1.5" role="toolbar" aria-label="Bulk chat actions">
+      <div class="flex items-center justify-between gap-1.5">
+        <div class="flex min-w-0 items-center gap-0.5">
+          <span class="truncate text-[14px] font-semibold text-fg" aria-live="polite">{{ selected.length }} selected</span>
+          <button type="button" class="press min-h-11 shrink-0 rounded-lg px-1.5 text-[11px] text-muted hover:bg-surface-2 hover:text-fg disabled:opacity-40" :disabled="allVisibleSelected" @click="selectAll">Select all</button>
+          <button type="button" class="press min-h-11 shrink-0 rounded-lg px-1.5 text-[11px] text-muted hover:bg-surface-2 hover:text-fg" @click="cancelSelection">Clear</button>
+        </div>
+        <div class="flex shrink-0 items-center gap-1">
+          <UiTooltip :text="deletable.length ? 'Delete selected chats' : 'Launchpad, channels and routines can’t be bulk-deleted.'" side="bottom">
+            <button type="button" class="press inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-danger/30 px-2 text-[11px] font-semibold text-danger transition-colors hover:bg-danger-soft disabled:opacity-40" :disabled="!deletable.length || bulkBusy" @click="bulkDelete">
+              <Icon name="lucide:trash-2" class="size-4" aria-hidden="true" /><span>Delete</span>
+            </button>
+          </UiTooltip>
+          <UiMenu :items="bulkMenuItems" label="More bulk actions">
+            <template #trigger>
+              <UiIconButton icon="lucide:ellipsis" label="Actions" />
+            </template>
+          </UiMenu>
+        </div>
+      </div>
+    </div>
+
     <div class="shrink-0 px-3 pb-2">
       <UiInput ref="searchInput" v-model="query" icon="lucide:search" placeholder="Search chats" clearable aria-label="Search chats" class="!h-10" />
     </div>
@@ -176,20 +468,38 @@ function rel(ts: number) {
         <section v-for="g in groups" :key="g.label" class="mb-2">
           <h3 class="sticky top-0 z-[1] bg-gradient-to-b from-[var(--c-surface)] to-transparent px-3 pt-2 pb-1 text-[11px] font-semibold tracking-[0.07em] text-faint uppercase">{{ g.label }}</h3>
           <TransitionGroup tag="ul" name="rise" class="flex flex-col gap-px">
-            <li v-for="s in g.items" :key="s.key" class="chat-row group relative">
+            <li v-for="s in g.items" :key="s.key" class="chat-row group relative" @contextmenu.prevent="openSelectMenu($event, s)">
               <NuxtLink
                 :to="`/c/${encodeURIComponent(s.key)}`"
-                :aria-current="activeKey === s.key ? 'page' : undefined"
-                :class="['chat-row-link press flex min-h-11 items-center gap-1.5 rounded-xl py-2 pl-2 transition-colors', activeKey === s.key ? 'bg-surface-3' : 'hover:bg-surface-2']"
-                @click="emit('navigate')"
+                :aria-current="!selecting && activeKey === s.key ? 'page' : undefined"
+                :class="['chat-row-link press flex min-h-11 items-center gap-1.5 rounded-xl py-2 pl-2 transition-colors', selecting && isSelected(s.key) ? 'bg-accent-soft' : activeKey === s.key && !selecting ? 'bg-surface-3' : 'hover:bg-surface-2']"
+                @pointerdown="onPointerDown($event, s)"
+                @pointermove="onPointerMove"
+                @pointerup="cancelPress"
+                @pointercancel="cancelPress"
+                @pointerleave="cancelPress"
+                @click="onRowClick($event, s)"
               >
+                <button
+                  v-if="selecting"
+                  type="button"
+                  role="checkbox"
+                  :aria-checked="isSelected(s.key)"
+                  :aria-label="`Select ${s.title}`"
+                  class="grid size-11 shrink-0 place-items-center rounded-full"
+                  @click.stop.prevent="toggleSelected(s.key)"
+                >
+                  <span :class="['grid size-5 place-items-center rounded-full border-2 transition-colors', isSelected(s.key) ? 'border-accent bg-accent text-bg' : 'border-line-strong bg-surface-2']">
+                    <Icon v-if="isSelected(s.key)" name="lucide:check" class="size-3" aria-hidden="true" />
+                  </span>
+                </button>
                 <span class="min-w-0 flex-1">
                   <span class="flex min-w-0 items-center gap-1.5">
                     <span v-if="s.unread && !s.replying" class="size-1.5 shrink-0 rounded-full bg-accent" aria-label="Unread" />
                     <span class="min-w-0 truncate text-sm font-semibold text-fg">{{ s.title }}</span>
                   </span>
                   <span v-if="s.replying" class="mt-0.5 flex items-center gap-1.5 text-[12px] text-accent"><UiDots :count="3" label="Replying" />replying</span>
-                  <span v-else-if="s.preview" class="mt-0.5 block truncate text-[12px] text-faint">{{ s.preview }}</span>
+                  <span v-else-if="s.preview || s.projectId" class="mt-0.5 block truncate text-[12px] text-faint"><span v-if="s.projectId" class="text-accent">{{ projectName(s.projectId) }}<template v-if="s.preview"> · </template></span>{{ s.preview }}</span>
                 </span>
                 <span class="chat-row-time ml-auto w-11 shrink-0 text-right text-[11px] leading-none whitespace-nowrap text-faint">{{ rel(s.updatedAt) }}</span>
               </NuxtLink>
@@ -222,6 +532,36 @@ function rel(ts: number) {
       </template>
     </div>
 
+    <div v-if="selecting && mobile" class="shrink-0 border-t border-line bg-surface px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]" role="toolbar" aria-label="Bulk chat actions">
+      <div class="flex items-center justify-between gap-1">
+        <span class="text-[15px] font-semibold text-fg" aria-live="polite">{{ selected.length }} selected</span>
+        <div class="flex items-center gap-0.5">
+          <button type="button" class="press min-h-11 rounded-xl px-2 text-[12px] text-muted hover:bg-surface-2 hover:text-fg disabled:opacity-40" :disabled="allVisibleSelected" @click="selectAll">Select all</button>
+          <button type="button" class="press min-h-11 rounded-xl px-2 text-[12px] font-medium text-fg hover:bg-surface-2" @click="cancelSelection">Clear</button>
+          <UiMenu v-if="mobileOverflow.length" :items="mobileOverflow" label="More bulk actions">
+            <template #trigger>
+              <button type="button" class="press inline-flex min-h-11 items-center gap-1 rounded-xl px-2 text-[12px] text-muted hover:bg-surface-2 hover:text-fg">
+                More<Icon name="lucide:chevron-down" class="size-3.5" aria-hidden="true" />
+              </button>
+            </template>
+          </UiMenu>
+        </div>
+      </div>
+      <div class="mt-1.5 grid grid-cols-3 gap-1.5">
+        <button
+          v-for="a in mobilePrimaryActions"
+          :key="a.key"
+          type="button"
+          :disabled="bulkBusy"
+          :class="['press flex min-h-11 flex-col items-center justify-center gap-0.5 rounded-xl border border-line bg-surface-2/60 px-1 text-[11px] font-medium text-muted transition-colors hover:border-line-strong hover:text-fg disabled:opacity-40', a.danger && '!border-danger/30 !text-danger hover:!bg-danger-soft']"
+          @click="a.run()"
+        >
+          <Icon :name="a.icon" class="size-[18px]" aria-hidden="true" />
+          <span class="whitespace-nowrap">{{ a.label }}</span>
+        </button>
+      </div>
+    </div>
+
     <UiDialog v-model:open="renameOpen" title="Rename chat">
       <form id="rename-form" @submit.prevent="saveRename">
         <UiInput v-model="newLabel" placeholder="Chat name" autofocus aria-label="Chat name">
@@ -235,5 +575,24 @@ function rel(ts: number) {
         <UiButton variant="solid" type="submit" form="rename-form" :loading="savingName">Save</UiButton>
       </template>
     </UiDialog>
+
+    <UiSheet v-model:open="projectOpen" side="right" title="Move to project" description="Group the selected chats so their context carries over.">
+      <div class="flex flex-col gap-2">
+        <UiListItem title="No project" subtitle="Keep them standalone" icon="lucide:unlink" interactive @click="moveTo(null)" />
+        <UiListItem v-for="p in projects" :key="p.id" :title="p.label" :subtitle="p.directory || 'Notes only'" icon="lucide:folder-kanban" interactive @click="moveTo(p.id)" />
+        <UiEmpty v-if="!projects.length && !projectNew" icon="lucide:folder-kanban" title="No projects yet" text="Create one to collect related chats and their context." />
+        <UiButton v-if="!projectNew" variant="soft" icon="lucide:plus" block @click="projectNew = true">New project</UiButton>
+        <div v-else class="flex flex-col gap-2 rounded-2xl border border-line bg-surface-2/60 p-3">
+          <UiField label="Name"><UiInput v-model="projectDraft.label" placeholder="Launch campaign" autofocus aria-label="Project name" /></UiField>
+          <UiField label="What should it know?" hint="Optional context every chat in this project gets"><UiTextarea v-model="projectDraft.goal" :rows="3" placeholder="Audience, goals, links, tone…" /></UiField>
+          <div class="flex justify-end gap-2">
+            <UiButton variant="ghost" size="sm" @click="projectNew = false">Cancel</UiButton>
+            <UiButton variant="solid" size="sm" :loading="savingProject" :disabled="!projectDraft.label.trim()" @click="createProjectAndMove">Create &amp; move</UiButton>
+          </div>
+        </div>
+      </div>
+    </UiSheet>
+
+    <ChatMessageMenu v-if="selectMenu" :x="selectMenu.x" :y="selectMenu.y" :actions="selectMenuActions" @close="selectMenu = null" />
   </div>
 </template>

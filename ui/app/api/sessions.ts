@@ -256,7 +256,8 @@ export const useSessions = createSharedComposable((): SessionsState => {
   async function refresh(opts: { includeArchived?: boolean; silent?: boolean; purge?: boolean } = {}) {
     if (!opts.silent) loading.value = true
     try {
-      const page = await api<SessionsPage>(`/api/sessions?limit=200${opts.includeArchived ? '&includeArchived=true' : ''}`)
+      // Always include archived: the cached merge needs the server's archived flags to hide rows correctly.
+      const page = await api<SessionsPage>('/api/sessions?limit=200&includeArchived=true')
       entries.value = mergeSessionEntries(entries.value, asArray<SessionEntry>(page, 'sessions'))
       hasMore.value = page.hasMore ?? false
       cursor.value = page.nextCursor ?? null
