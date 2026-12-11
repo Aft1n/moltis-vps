@@ -157,6 +157,37 @@ const toneChips: Record<string, string> = {
 function toneIcon(tone: string | undefined) { return toneIcons[tone || 'neutral'] || toneIcons.neutral! }
 function toneChip(tone: string | undefined) { return toneChips[tone || 'neutral'] || toneChips.neutral! }
 
+// Cards open a detail sheet (side on desktop, bottom on phones) built only from the payload.
+interface CardDetail {
+  title: string
+  text?: string
+  icon?: string
+  to?: string
+  hint?: string
+  points?: string[]
+  links?: { label?: string; href: string; hint?: string }[]
+  images?: { url: string; name?: string }[]
+}
+const cardSheet = reactive<{ open: boolean; key: string; item: CardDetail | null }>({ open: false, key: '', item: null })
+function openCard(card: CardDetail, key: string) {
+  cardSheet.key = key
+  cardSheet.item = card
+  cardSheet.open = true
+}
+const cardImages = computed(() => {
+  const list = cardSheet.item?.images || []
+  return list.filter((i) => /^https?:\/\//.test(i.url))
+})
+function openCardImage(url: string) {
+  emit('image', url, cardImages.value.map((i) => ({ url: i.url, name: i.name })))
+}
+function askMore() {
+  const title = (cardSheet.item?.title || '').trim()
+  if (!title) return
+  emit('action', `Tell me more about ${title}. Include details, practical tips and any trade-offs.`)
+  cardSheet.open = false
+}
+
 // One chart component draws line/bar/spark with inline SVG; no chart library, tokens only.
 function chartPath(values: (number | null)[], w: number, h: number, min: number, max: number, kind: GenBlock['kind']) {
   const n = values.length
@@ -666,14 +697,38 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
 
       <!-- cards -->
       <div v-else-if="b.type === 'cards'" class="grid gap-2 sm:grid-cols-2">
-        <component :is="c.to ? 'NuxtLink' : 'div'" v-for="(c, ci) in b.cards || []" :key="ci" :to="c.to"
-          class="press flex items-start gap-3 rounded-2xl border border-line bg-surface-2/60 p-3.5 transition-colors hover:border-accent/40">
-          <Icon v-if="c.icon" :name="c.icon" class="mt-0.5 size-4.5 shrink-0 text-accent" aria-hidden="true" />
-          <span class="min-w-0">
-            <span class="block text-[14px] font-medium text-fg">{{ c.title }}</span>
-            <span v-if="c.text" class="mt-0.5 block text-[12.5px] leading-relaxed text-muted">{{ c.text }}</span>
-          </span>
-        </component>
+        <div v-for="(c, ci) in b.cards || []" :key="ci" class="rounded-2xl border border-line bg-surface-2/60 p-3.5 transition-colors hover:border-accent/40">
+          <div class="flex items-start gap-3">
+            <Icon v-if="c.icon" :name="c.icon" class="mt-0.5 size-4.5 shrink-0 text-accent" aria-hidden="true" />
+            <div class="min-w-0 flex-1">
+              <NuxtLink v-if="c.to" :to="c.to" class="press block min-w-0">
+                <span class="block text-[14px] font-medium text-fg">{{ c.title }}</span>
+                <span v-if="c.text" class="mt-0.5 block text-[12.5px] leading-relaxed text-muted">{{ c.text }}</span>
+              </NuxtLink>
+              <button
+                v-else
+                type="button"
+                class="press block w-full min-w-0 rounded-lg text-left"
+                :aria-expanded="cardSheet.open && cardSheet.key === `${i}:${ci}`"
+                :aria-label="`Details for ${c.title}`"
+                @click="openCard(c as CardDetail, `${i}:${ci}`)"
+              >
+                <span class="block text-[14px] font-medium text-fg">{{ c.title }}</span>
+                <span v-if="c.text" class="mt-0.5 block text-[12.5px] leading-relaxed text-muted">{{ c.text }}</span>
+              </button>
+            </div>
+            <button
+              v-if="c.to"
+              type="button"
+              class="press grid size-7 shrink-0 place-items-center rounded-pill text-faint hover:bg-surface-3 hover:text-fg"
+              :aria-expanded="cardSheet.open && cardSheet.key === `${i}:${ci}`"
+              :aria-label="`Details for ${c.title}`"
+              @click="openCard(c as CardDetail, `${i}:${ci}`)"
+            >
+              <Icon name="lucide:info" class="size-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
       </div>
 
       <!-- progress -->
@@ -715,7 +770,9 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
       <!-- links -->
       <div v-else-if="b.type === 'links'" class="flex flex-col gap-1.5">
         <a v-for="(l, li) in b.links || []" :key="li" :href="l.href" target="_blank" rel="noopener noreferrer"
-          class="press flex items-center gap-2 rounded-xl border border-line bg-surface/60 px-3 py-2 text-[13px] hover:border-accent/50">
+          class="press flex items-center gap-2 rounded-xl border border-line bg-surface/60 px-3 py-2 text-[13px] hover:border-accent/50"
+          :title="l.hint ? `${l.label} — ${l.hint}` : l.label"
+          :aria-label="l.hint ? `${l.label} (${l.hint})` : l.label">
           <Icon name="lucide:arrow-up-right" class="size-3.5 shrink-0 text-accent" aria-hidden="true" />
           <span class="truncate text-fg">{{ l.label }}</span>
           <span v-if="l.hint" class="ml-auto shrink-0 text-[11px] text-faint">{{ l.hint }}</span>
@@ -726,6 +783,8 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
       <div v-else-if="b.type === 'actions'" class="flex flex-wrap gap-2">
         <button v-for="(a, ai) in b.actions || []" :key="ai" type="button"
           class="press flex items-center gap-1.5 rounded-pill border border-line bg-surface-2/70 px-3.5 py-2 text-[13px] font-medium text-fg transition-colors hover:border-accent hover:bg-accent-soft"
+          :title="a.label"
+          :aria-label="`Send: ${a.label}`"
           @click="emit('action', a.send || a.label)">
           <Icon :name="a.icon || 'lucide:arrow-right'" class="size-3.5 text-accent" aria-hidden="true" />{{ a.label }}
         </button>
@@ -735,6 +794,8 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
       <div v-else-if="b.type === 'choices'" class="grid gap-2 sm:grid-cols-2">
         <button v-for="(c, ci) in b.choices || []" :key="ci" type="button"
           class="press flex items-start gap-3 rounded-2xl border border-line bg-surface/70 p-3.5 text-left transition-colors hover:border-accent hover:bg-accent-soft/40"
+          :title="c.title"
+          :aria-label="c.text ? `${c.title} — ${c.text}` : c.title"
           @click="emit('action', c.send || c.title)">
           <Icon :name="c.icon || 'lucide:circle-dot'" class="mt-0.5 size-4.5 shrink-0 text-accent" aria-hidden="true" />
           <span class="min-w-0"><span class="block text-[14px] font-medium text-fg">{{ c.title }}</span>
@@ -1140,6 +1201,43 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
       <!-- raw HTML artifact: only when the user opted in (Settings → Appearance) -->
       <iframe v-else-if="b.type === 'html' && b.html && htmlOn" :srcdoc="b.html" sandbox="allow-scripts" class="h-72 w-full rounded-2xl border border-line bg-white" />
     </template>
+
+    <!-- Card detail: only payload fields, plus an explicit ask-for-more -->
+    <UiSheet v-model:open="cardSheet.open" :title="cardSheet.item?.title || 'Details'" description="From this card" side="right">
+      <div v-if="cardSheet.item" class="flex flex-col gap-3">
+        <div class="flex items-start gap-2.5">
+          <Icon v-if="cardSheet.item.icon" :name="cardSheet.item.icon" class="mt-0.5 size-5 shrink-0 text-accent" aria-hidden="true" />
+          <div class="min-w-0">
+            <p class="text-[15px] font-semibold text-fg">{{ cardSheet.item.title }}</p>
+            <p v-if="cardSheet.item.text" class="mt-1 text-[13px] leading-relaxed whitespace-pre-wrap text-muted">{{ cardSheet.item.text }}</p>
+          </div>
+        </div>
+        <p v-if="cardSheet.item.hint" class="rounded-xl bg-surface-2/60 px-3 py-2 text-[12.5px] text-faint">{{ cardSheet.item.hint }}</p>
+        <ul v-if="cardSheet.item.points?.length" class="flex flex-col gap-1.5">
+          <li v-for="(p, pi) in cardSheet.item.points" :key="pi" class="flex gap-2 text-[13px] leading-relaxed text-muted">
+            <span class="shrink-0 text-faint" aria-hidden="true">·</span><span class="min-w-0">{{ p }}</span>
+          </li>
+        </ul>
+        <div v-if="cardSheet.item.links?.length" class="flex flex-col gap-1.5">
+          <a v-for="(l, li) in cardSheet.item.links" :key="li" :href="l.href" target="_blank" rel="noopener noreferrer"
+            class="press flex items-center gap-2 rounded-xl border border-line bg-surface/60 px-3 py-2 text-[13px]"
+            :aria-label="l.hint ? `${l.label || l.href} (${l.hint})` : (l.label || l.href)">
+            <Icon name="lucide:arrow-up-right" class="size-3.5 shrink-0 text-accent" aria-hidden="true" />
+            <span class="truncate text-fg">{{ l.label || l.href }}</span>
+            <span v-if="l.hint" class="ml-auto shrink-0 text-[11px] text-faint">{{ l.hint }}</span>
+          </a>
+        </div>
+        <div v-if="cardImages.length" class="grid grid-cols-2 gap-2">
+          <button v-for="(img, ii) in cardImages" :key="ii" type="button" class="press overflow-hidden rounded-xl border border-line bg-surface-3" :aria-label="`Open image ${img.name || ii + 1}`" @click="openCardImage(img.url)">
+            <img :src="img.url" :alt="img.name || 'Card image'" class="aspect-[16/10] w-full object-cover" loading="lazy" decoding="async">
+          </button>
+        </div>
+      </div>
+      <template #footer>
+        <NuxtLink v-if="cardSheet.item?.to" :to="cardSheet.item.to" class="press inline-flex h-9 items-center gap-1.5 rounded-pill border border-line bg-surface-2 px-3 text-[13px] text-fg hover:text-accent">Open</NuxtLink>
+        <UiButton variant="solid" size="sm" icon="lucide:sparkles" @click="askMore">Ask for more</UiButton>
+      </template>
+    </UiSheet>
 
     <Teleport to="body">
       <Transition name="fade">
