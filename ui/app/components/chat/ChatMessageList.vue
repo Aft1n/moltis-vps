@@ -16,7 +16,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   loadOlder: []; retry: []; continue: []; share: []
-  fork: [msg: ChatMessage]; speak: [msg: ChatMessage]; rate: [msg: ChatMessage, signal: 'positive' | 'negative']
+  fork: [msg: ChatMessage]; speak: [msg: ChatMessage, text?: string]; rate: [msg: ChatMessage, signal: 'positive' | 'negative']
   edit: [text: string]; dismiss: [id: string]; image: [url: string, all?: Media[]]; action: [text: string]; quote: [text: string, kind: 'reply' | 'ask' | 'memory']
   cancelQueued: [msg: ChatMessage]
 }>()
@@ -165,7 +165,7 @@ defineExpose({ toBottom })
               @continue="emit('continue')"
               @share="emit('share')"
               @fork="emit('fork', b.msg)"
-              @speak="emit('speak', b.msg)"
+              @speak="(t) => emit('speak', b.msg, t)"
               @rate="(s) => emit('rate', b.msg, s)"
               @edit="(t) => emit('edit', t)"
               @dismiss="emit('dismiss', b.msg.id)"

@@ -4,7 +4,7 @@ import type { ChatMessage } from '~/api/chat'
 interface Media { url: string; name?: string }
 const props = defineProps<{ msg: ChatMessage; sessionKey: string; agentEmoji?: string; canRetry?: boolean; showAvatar?: boolean; feedback?: boolean }>()
 const emit = defineEmits<{
-  retry: []; fork: []; share: []; continue: []; speak: []; edit: [text: string]; dismiss: []
+  retry: []; fork: []; share: []; continue: []; speak: [text?: string]; edit: [text: string]; dismiss: []
   rate: [signal: 'positive' | 'negative']; image: [url: string, all?: Media[]]; action: [text: string]
   cancelQueued: []
   quote: [text: string, kind: 'reply' | 'ask' | 'memory']
@@ -88,6 +88,13 @@ function elaborateSelection() {
   emit('action', `Expand on this. Keep the same context:\n\n> ${text}`)
   closePopover()
 }
+/** Read the selection only (≤1200 chars) — never the prose that follows the block. */
+function speakSelection() {
+  const text = (popText.value || quoted.value).replace(/\s+/g, ' ').trim().slice(0, 1200)
+  if (!text) return
+  emit('speak', text)
+  closePopover()
+}
 function sidechatSelection() {
   const text = excerpt(popText.value || quoted.value)
   if (!text) return
@@ -135,6 +142,7 @@ const actions = computed(() => {
     a.push({ label: 'Explain', icon: 'lucide:sparkles', onSelect: explainSelection })
     a.push({ label: 'Elaborate', icon: 'lucide:text', onSelect: elaborateSelection })
     a.push({ label: 'Ask in sidechat', icon: 'lucide:messages-square', onSelect: sidechatSelection })
+    a.push({ label: 'Read selected text', icon: 'lucide:volume-2', onSelect: speakSelection })
     a.push({ label: props.msg.role === 'user' ? 'Quote in reply' : 'Reply with quote', icon: 'lucide:quote', onSelect: () => emit('quote', quoted.value, 'reply') })
     a.push({ label: 'Ask a follow-up', icon: 'lucide:message-circle-question', onSelect: () => emit('quote', quoted.value, 'ask') })
     a.push({ label: 'Save to memory', icon: 'lucide:brain', onSelect: () => emit('quote', quoted.value, 'memory') })
@@ -233,7 +241,7 @@ function openImage(url: string, all?: Media[]) {
       </div>
       <div v-if="!msg.streaming && msg.text" class="-ml-2 flex h-9 items-center gap-0.5 opacity-100 transition-opacity sm:opacity-0 sm:group-focus-within:opacity-100 sm:group-hover:opacity-100">
         <UiCopy :value="msg.text" label="Copy reply" />
-        <UiIconButton v-if="!msg.audio" icon="lucide:volume-2" label="Read aloud" size="sm" class="!size-8" @click="emit('speak')" />
+        <UiIconButton icon="lucide:volume-2" label="Read aloud" size="sm" class="!size-8" @click="emit('speak')" />
         <UiIconButton v-if="canRetry" icon="lucide:rotate-ccw" label="Try again" size="sm" class="!size-8" @click="emit('retry')" />
         <UiIconButton v-if="msg.historyIndex !== undefined" icon="lucide:git-branch" label="Fork from here" size="sm" class="!size-8" @click="emit('fork')" />
         <UiIconButton icon="lucide:share" label="Share chat" size="sm" class="!size-8" @click="emit('share')" />
@@ -273,6 +281,9 @@ function openImage(url: string, all?: Media[]) {
       </button>
       <button type="button" class="press rounded-pill px-2 py-1 text-[12px] text-fg hover:bg-surface-3" aria-label="Ask in sidechat about selected text" @click="sidechatSelection">
         <Icon name="lucide:messages-square" class="mr-1 inline size-3.5 align-[-2px]" aria-hidden="true" />Ask in sidechat
+      </button>
+      <button type="button" class="press rounded-pill px-2 py-1 text-[12px] text-fg hover:bg-surface-3" aria-label="Read selected text aloud" @click="speakSelection">
+        <Icon name="lucide:volume-2" class="mr-1 inline size-3.5 align-[-2px]" aria-hidden="true" />Read
       </button>
       <button type="button" class="press rounded-pill px-2 py-1 text-[12px] text-fg hover:bg-surface-3" aria-label="Save selected text to memory" @click="emit('quote', excerpt(popText), 'memory'); closePopover()">
         <Icon name="lucide:brain" class="mr-1 inline size-3.5 align-[-2px]" aria-hidden="true" />Memory

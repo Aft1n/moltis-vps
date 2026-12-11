@@ -454,7 +454,7 @@ function openImage(url: string, all?: { url: string; name?: string }[]) {
       @continue="run(`Couldn't continue`, () => chat.continueRun())"
       @share="shareChat()"
       @fork="forkFrom"
-      @speak="(m) => run(`Couldn't read it aloud`, () => chat.voiceIt(m))"
+      @speak="(m, t) => run(`Couldn't read it aloud`, () => chat.voiceIt(m, t))"
       @rate="(m, s) => run(`Couldn't save feedback`, () => chat.rate(m, s))"
       @edit="edit"
       @dismiss="chat.dismiss"
