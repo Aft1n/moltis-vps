@@ -1,0 +1,60 @@
+name: ui-assets
+
+on:
+  push:
+    branches: [main]
+    # Rebuild on UI changes and when this workflow itself changes.
+    paths:
+      - ui/**
+      - .github/workflows/ui-assets.yml
+  workflow_dispatch:
+
+# The release assets are the deploy artifact (site.tgz / skills.tgz), so publishing needs nothing
+# but the default token. The old GHCR image build is gone: the compose pulls the assets, not a
+# registry image, and a Docker Hub/GHCR hiccup must never fail the site publish.
+permissions:
+  contents: write
+
+# Latest push wins: superseding an in-flight build keeps an older SHA from uploading its tarballs
+# after a newer SHA already published. A cancelled run published nothing; the newer one always runs.
+concurrency:
+  group: ui-assets-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      # The workspace policy and the rich-replies skill ship as a release asset, not as inline
+      # file contents in the compose: Coolify writes a file mount's `content` once and never
+      # refreshes it on a compose update, so the copy in the data volume went stale.
+      # AGENTS.md is assembled here from the two committed files, so there is one source each.
+      - name: Package skills and policy
+        run: |
+          { cat ui/skills/AGENTS-browser.md; echo; cat ui/skills/AGENTS-visual.md; } > ui/skills/AGENTS.md
+          tar -czf skills.tgz -C ui/skills rich-replies/SKILL.md AGENTS.md
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      # The UI is deployed from a public GitHub release asset, not a private registry image, so
+      # any host can pull it without credentials (Coolify included).
+      - name: Package static site
+        working-directory: ui
+        run: |
+          npm ci --no-audit --no-fund
+          npx nuxt generate
+          tar -czf ../site.tgz -C .output/public .
+
+      # Both assets upload in one step: a failure can never leave the release half-updated.
+      - name: Publish assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view ui-assets >/dev/null 2>&1 || gh release create ui-assets --title "UI build" --notes "Static site, deployed by the ui-fetch service."
+          gh release upload ui-assets site.tgz skills.tgz --clobber

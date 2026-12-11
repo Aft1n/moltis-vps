@@ -1,6 +1,6 @@
 # moltis-vps
 
-[Moltis](https://github.com/moltis-org/moltis) on Coolify with Open Design Cloud as an OpenAI-compatible provider, plus a custom Nuxt web UI (`ui/`) served by its own image. Reachable over Tailscale, and on a public Coolify domain when one is assigned to the `ui` service.
+[Moltis](https://github.com/moltis-org/moltis) on Coolify with Open Design Cloud as an OpenAI-compatible provider, plus a custom Nuxt web UI (`ui/`) served by Caddy from a GitHub release asset. Reachable over Tailscale, and on a public Coolify domain when one is assigned to the `ui` service.
 
 ## Deploy
 
@@ -24,14 +24,13 @@
 3. Deploy. Then either open `https://<TS_HOSTNAME>.<tailnet>.ts.net` (Moltis' native UI, needs MagicDNS + HTTPS certificates in the Tailscale admin console) or assign a Coolify domain to the `ui` service (see below) and open that.
 4. Phone: open the HTTPS URL, then "Add to Home Screen" (Moltis is a PWA; push needs HTTPS).
 
-## Web UI image
+## Web UI
 
-`ui/` is a Nuxt SPA (`ssr: false`, `nuxt generate` → `.output/public`) served by Caddy, which proxies `/api`, `/ws`, `/share`, `/auth`, `/.well-known` and `/health` to `moltis:13131` and falls back to `index.html` for every other path. Non-root, listens on `:8080`.
+`ui/` is a Nuxt SPA (`ssr: false`, `nuxt generate` → `.output/public`) served by stock Caddy, which proxies `/api`, `/ws`, `/share`, `/auth`, `/.well-known` and `/health` to `moltis:13131` and falls back to `index.html` for every other path. Non-root, listens on `:8080`.
 
-- **Assets, not inline files:** the workflow also publishes `site.tgz` (the SPA, pulled by `ui-fetch`) and `skills.tgz` (the rich-replies skill + the workspace policy `AGENTS.md`, pulled by `skills-init`). Keep skill/policy text out of the compose: Coolify writes a file mount's `content` once and never refreshes it on a compose update, which is how `/data/skills/rich-replies/SKILL.md` drifted stale. `AGENTS.md` is assembled from `ui/skills/AGENTS-browser.md` + `ui/skills/AGENTS-visual.md`.
-- **Publish:** `.github/workflows/ui-image.yml` builds on every push to `main` that touches `ui/**` (or manually via *Run workflow*) and pushes `ghcr.io/aft1n/moltis-ui:latest` plus `:sha-<short>` for amd64 with GHA layer cache. (arm64 is off because rolldown segfaults under QEMU; re-enable with a native arm64 runner if needed.)
-- **Make it pullable:** the first push creates the GHCR package as *private*. In the package settings either switch visibility to public, or add a `ghcr.io` registry credential in Coolify (packages:read token) so the server can pull.
-- **Pinning:** change the compose image tag from `:latest` to a `:sha-<short>` to roll a deploy back or freeze a version; `pull_policy: always` re-pulls on every redeploy.
+- **Assets, not inline files:** `.github/workflows/ui-assets.yml` publishes `site.tgz` (the SPA, pulled by `ui-fetch`) and `skills.tgz` (the rich-replies skill + the workspace policy `AGENTS.md`, pulled by `skills-init`) to the `ui-assets` release on every push to `main` that touches `ui/**`, or manually via *Run workflow*. Keep skill/policy text out of the compose: Coolify writes a file mount's `content` once and never refreshes it on a compose update, which is how `/data/skills/rich-replies/SKILL.md` drifted stale. `AGENTS.md` is assembled from `ui/skills/AGENTS-browser.md` + `ui/skills/AGENTS-visual.md`.
+- **Both assets, one upload:** the release is public, needs no registry credentials, and only the newest push publishes — an older in-flight run is superseded, so it cannot clobber the release with stale files.
+- **No registry image:** the UI is not published as a container image; `docker build ui/` still builds a local image for debugging, but deployment fetches the release assets instead.
 
 ### Domain
 

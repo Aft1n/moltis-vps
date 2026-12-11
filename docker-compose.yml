@@ -11,7 +11,7 @@
 
 services:
   # Ships the rich-replies skill and the workspace policy into the Moltis data volume from the
-  # `ui-assets` release (packaged by .github/workflows/ui-image.yml). The contents must NOT live
+  # `ui-assets` release (packaged by .github/workflows/ui-assets.yml). The contents must NOT live
   # inline in this file: Coolify writes a file mount's `content` once and never refreshes it on a
   # compose update, so the copy in the volume silently stayed stale. One-shot and idempotent —
   # every deploy overwrites both files, cp only (curlimages/curl is alpine+busybox: no grep/sed
@@ -187,7 +187,7 @@ services:
     volumes:
       - moltis-tailscale:/var/lib/tailscale
 
-  # Static SPA shell + reverse proxy in front of Moltis (image built by .github/workflows/ui-image.yml).
+  # Static SPA shell + reverse proxy in front of Moltis (site fetched from the `ui-assets` release).
   # Only this service needs a domain: the UI forwards /api, /ws, /share, /auth, /.well-known and /health
   # to moltis:13131 over the compose network, so the API never has to be exposed separately.
   # Public-deploy UI without a private registry: fetch the latest static site from a GitHub release,
