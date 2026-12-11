@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // Consecutive tool steps folded into one card; click (or Enter) to expand each step.
 import type { ChatMessage } from '~/api/chat'
+import { isHiddenTool } from '~/utils/tool-filter'
 
 const props = defineProps<{
   msgs: ChatMessage[]
@@ -13,16 +14,18 @@ const emit = defineEmits<{
   dismiss: [id: string]
 }>()
 
+// Browser steps are filtered here too, so a group can never count or expand them.
+const visible = computed(() => props.msgs.filter((m) => !(m.role === 'tool' && isHiddenTool(m.tool?.name))))
 // A folded run that produced screenshots reads as "nothing happened": open it so they show.
 const open = ref(!!props.live || props.msgs.some((m) => !!m.images?.length))
-const running = computed(() => props.msgs.some((m) => m.tool?.status === 'running'))
-const lastLabel = computed(() => props.msgs.at(-1)?.tool?.summary || props.msgs.at(-1)?.tool?.name || 'step')
-const allImages = computed(() => props.msgs.flatMap((m) => (m.images ?? []).map((i) => ({ url: i.url, name: i.name }))))
+const running = computed(() => visible.value.some((m) => m.tool?.status === 'running'))
+const lastLabel = computed(() => visible.value.at(-1)?.tool?.summary || visible.value.at(-1)?.tool?.name || 'step')
+const allImages = computed(() => visible.value.flatMap((m) => (m.images ?? []).map((i) => ({ url: i.url, name: i.name }))))
 watch(running, (r) => { if (r) open.value = true })
 </script>
 
 <template>
-  <div class="sm:pl-11">
+  <div v-if="visible.length" class="sm:pl-11">
     <button
       type="button"
       :aria-expanded="open"
@@ -34,14 +37,14 @@ watch(running, (r) => { if (r) open.value = true })
         <span v-if="running" class="absolute -right-0.5 -bottom-0.5 size-2 animate-pulse rounded-full bg-accent" aria-hidden="true" />
       </span>
       <span class="min-w-0 flex-1 truncate text-[13.5px] font-medium text-fg">
-        {{ msgs.length }} steps
+        {{ visible.length }} steps
         <span class="font-normal text-muted">· {{ lastLabel }}</span>
       </span>
       <Icon :name="open ? 'lucide:chevron-up' : 'lucide:chevron-down'" class="size-4 shrink-0 text-faint" aria-hidden="true" />
     </button>
     <div v-if="open" class="flex flex-col gap-2 rounded-b-2xl border border-t-0 border-line bg-surface/30 p-2">
       <ChatMessage
-        v-for="m in msgs"
+        v-for="m in visible"
         :key="m.id"
         :msg="m"
         :session-key="sessionKey"

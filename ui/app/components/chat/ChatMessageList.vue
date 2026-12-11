@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { ChatMessage } from '~/api/chat'
+import { isHiddenTool } from '~/utils/tool-filter'
 
 interface Media { url: string; name?: string }
 interface Status { replying: boolean; thinking: boolean; thinkingText: string; voicePending: boolean; retry: { at: number; inMs: number; rateLimited: boolean } | null }
@@ -19,6 +20,9 @@ const emit = defineEmits<{
   edit: [text: string]; dismiss: [id: string]; image: [url: string, all?: Media[]]; action: [text: string]; quote: [text: string, kind: 'reply' | 'ask' | 'memory']
   cancelQueued: [msg: ChatMessage]
 }>()
+
+// Browser automation steps never enter the transcript; the rendered list only sees the rest.
+const visibleMessages = computed(() => props.messages.filter((m) => !(m.role === 'tool' && isHiddenTool(m.tool?.name))))
 
 const scroller = useTemplateRef<HTMLElement>('scroller')
 const atBottom = ref(true)
@@ -48,7 +52,7 @@ const lastRetryable = computed(() => {
 const showAvatarFor = computed(() => {
   const out = new Set<string>()
   let prev = ''
-  for (const m of props.messages) {
+  for (const m of visibleMessages.value) {
     if (m.role === 'assistant' && prev !== 'assistant' && prev !== 'tool') out.add(m.id)
     prev = m.role
   }
@@ -58,7 +62,7 @@ const showAvatarFor = computed(() => {
 type Block = { kind: 'one'; msg: ChatMessage } | { kind: 'tools'; id: string; msgs: ChatMessage[]; live: boolean }
 const blocks = computed<Block[]>(() => {
   const groups: Block[] = []
-  for (const m of props.messages) {
+  for (const m of visibleMessages.value) {
     const last = groups.at(-1)
     if (m.role === 'tool' && last?.kind === 'tools') last.msgs.push(m)
     else if (m.role === 'tool') groups.push({ kind: 'tools', id: m.id, msgs: [m], live: false })
@@ -100,7 +104,7 @@ function onScroll() {
 // Keep pinned to the bottom while content streams in; keep position when older history is prepended.
 let lastFirstId = ''
 let lastHeight = 0
-watch(() => [props.messages.length, props.messages.at(-1)?.text, props.status.thinking, props.status.thinkingText, props.queue?.length], () => {
+watch(() => [visibleMessages.value.length, visibleMessages.value.at(-1)?.text, props.status.thinking, props.status.thinkingText, props.queue?.length], () => {
   const el = scroller.value
   const firstId = props.messages[0]?.id ?? ''
   const prepended = !!lastFirstId && firstId !== lastFirstId && el
