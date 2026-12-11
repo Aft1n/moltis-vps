@@ -441,6 +441,97 @@ services:
       # First start pulls the model from Hugging Face before it can answer.
       start_period: 300s
 
+  # Keyless cloud voices: Microsoft Edge neural TTS behind an OpenAI speech API.
+  # The upstream image (travisvn/openai-edge-tts) pins an old edge-tts and Microsoft now
+  # rejects it (403 on the Sec-MS-GEC token), so this is a ~60-line stdlib shim installed
+  # from PyPI at start (edge-tts 7.x fixes that token). Needs outbound HTTPS to Microsoft,
+  # no API key. Same request contract as Kokoro, so switching Moltis is:
+  #   TTS_BASE_URL=http://tts-edge:5050/v1   TTS_VOICE=en-US-AriaNeural   TTS_MODEL=tts-1
+  # Leave those unset and Kokoro stays the backend (http://tts:8880/v1, af_heart).
+  tts-edge:
+    image: python:3.12-slim
+    restart: unless-stopped
+    environment:
+      EDGE_TTS_VOICE: 'en-US-AriaNeural'
+      PORT: '5050'
+    command:
+      - sh
+      - -c
+      - |
+        set -e
+        pip install --quiet --no-cache-dir edge-tts==7.4.2
+        cat > /tmp/edge_tts_server.py <<'PY'
+        import asyncio, json, os
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        VOICE = os.environ.get("EDGE_TTS_VOICE", "en-US-AriaNeural")
+        PORT = int(os.environ.get("PORT", "5050"))
+
+
+        async def synth(text, voice):
+            import edge_tts
+            audio = bytearray()
+            async for chunk in edge_tts.Communicate(text, voice).stream():
+                if chunk["type"] == "audio":
+                    audio.extend(chunk["data"])
+            return bytes(audio)
+
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def reply(self, code, body, ctype="application/json"):
+                self.send_response(code)
+                self.send_header("content-type", ctype)
+                self.send_header("content-length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def fail(self, code, message, etype="invalid_request_error"):
+                self.reply(code, json.dumps({"error": {"message": message, "type": etype}}).encode())
+
+            def do_GET(self):
+                if self.path.rstrip("/") in ("/health", ""):
+                    return self.reply(200, b'{"status":"ok"}')
+                self.fail(404, "not found", "not_found")
+
+            def do_POST(self):
+                if self.path.rstrip("/") != "/v1/audio/speech":
+                    return self.fail(404, "not found", "not_found")
+                try:
+                    body = json.loads(self.rfile.read(int(self.headers.get("content-length") or 0)) or b"{}")
+                except Exception:
+                    return self.fail(400, "invalid JSON body")
+                text = body.get("input", body.get("text"))
+                if not isinstance(text, str) or not text.strip():
+                    return self.fail(400, "'input' must be a non-empty string")
+                # An edge voice ("en-US-AriaNeural") wins; an OpenAI alias ("alloy") falls back.
+                asked = body.get("voice")
+                voice = asked if isinstance(asked, str) and "-" in asked else VOICE
+                try:
+                    audio = asyncio.run(synth(text, voice))
+                except Exception as e:
+                    return self.fail(502, f"edge-tts failed: {e}", "upstream_error")
+                print(f"edge speak voice={voice} chars={len(text)} audio={len(audio)}", flush=True)
+                self.reply(200, audio, "audio/mpeg")
+
+            def log_message(self, *a):
+                pass
+
+
+        ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
+        PY
+        exec python3 /tmp/edge_tts_server.py
+    healthcheck:
+      # Liveness via TCP: synthesis needs Microsoft to answer, so a failed upstream must
+      # not mark the container unhealthy and restart-loop it.
+      test: [CMD-SHELL, 'python3 -c "import socket;s=socket.create_connection((\"127.0.0.1\",5050),5);s.close()"']
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      # Room for `pip install edge-tts` before the listener exists.
+      start_period: 60s
+
   # Generated speech audio is disposable. `sessions.voice.generate` writes
   # /data/sessions/media/v1/<key>/files/voice-msg-<n>.<ext> (crates/gateway/src/session/voice.rs,
   # crates/sessions/src/storage_layout.rs:55-60), and Moltis re-synthesizes it on demand when a

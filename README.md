@@ -19,6 +19,7 @@
 | `BRAVE_API_KEY` | no | Brave Search API key — the only search provider Moltis has. Brave gives $5 free credits (~1,000 queries at $5/1k). **Without it `web_search` is unavailable** (the tool does not register); `web_fetch` is disabled either way. Paste it in Coolify and redeploy. |
 | `MEDIA_RETENTION_HOURS` | no | Default `24`. `media-prune` deletes generated TTS audio older than this (see *Media retention*). |
 | `MEDIA_PRUNE_INTERVAL_SECONDS` | no | Default `3600` (hourly). How often `media-prune` scans. |
+| `TTS_BASE_URL` / `TTS_VOICE` / `TTS_MODEL` | no | Defaults `http://tts:8880/v1` / `af_heart` / `kokoro` (Kokoro). Set all three to `http://tts-edge:5050/v1` / `en-US-AriaNeural` / `tts-1` to switch to keyless Edge voices (see *Edge TTS*). |
 
 3. Deploy. Then either open `https://<TS_HOSTNAME>.<tailnet>.ts.net` (Moltis' native UI, needs MagicDNS + HTTPS certificates in the Tailscale admin console) or assign a Coolify domain to the `ui` service (see below) and open that.
 4. Phone: open the HTTPS URL, then "Add to Home Screen" (Moltis is a PWA; push needs HTTPS).
@@ -60,6 +61,18 @@ Speech output runs on the server — no API key, no external provider.
 - **Why not Piper / whisper-cli / sherpa-onnx:** those need binaries plus an ONNX or ggml model inside the Moltis container, which the Moltis image does not carry (`/usr/local/bin` holds only `moltis`, there is no `ffmpeg`, and no faster-whisper Python module). Changing that would need a custom image.
 
 Both are picked in **Settings → Voice** (TTS and STT tabs).
+
+### Edge TTS (keyless cloud voices, optional)
+
+Microsoft Edge's neural voices are free and need no key. The `tts-edge` service exposes them behind the same OpenAI `/v1/audio/speech` contract on `http://tts-edge:5050/v1`:
+
+- **Why a shim instead of the upstream image:** `travisvn/openai-edge-tts:latest` (built 2026-02) pins an old `edge-tts`; Microsoft now rejects its `Sec-MS-GEC` token, and synthesis fails with `500 … 403 Invalid response status url='wss://speech.platform.bing.com/…edge/v1'`. The compose service is therefore a ~60-line stdlib shim that `pip install edge-tts==7.4.2` (which fixes that token) and serves the same endpoint. It needs outbound HTTPS to Microsoft; no key (`REQUIRE_API_KEY` does not exist here).
+- **Switch:** `TTS_BASE_URL=http://tts-edge:5050/v1`, `TTS_VOICE=en-US-AriaNeural`, `TTS_MODEL=tts-1` (the shim ignores `model`, and an OpenAI alias like `alloy` falls back to `EDGE_TTS_VOICE`). Leave these three unset and Kokoro (`http://tts:8880/v1`, `af_heart`, `kokoro`) is still the backend — the Kokoro service stays in the stack as the manual fallback. Only the OpenAI provider id is ever active, so the voice chain and its fallback logic are unchanged.
+- **Measured (30-word phrase, `/audio/speech` end to end)** — Kokoro on the server: **6,591 / 6,125 / 5,978 ms** (193,196 B). Edge shim locally with `edge-tts 7.4.2`: **1,701 ms** (74,448 B); a short phrase: 1,220 ms / 16,992 B. Server-side Edge latency was **not** measured — live probing was stopped on request mid-verification, so treat the VPS number as unverified.
+- **Test:** `EDGE_TTS_PYTHON=<venv python with edge-tts> python3 deploy/test_edge_tts_server.py` (extracts the inline shim, compiles it, then exercises `/health` and real synthesis). 5/5 pass locally.
+- **Revert:** set `TTS_BASE_URL=http://tts:8880/v1`, `TTS_VOICE=af_heart`, `TTS_MODEL=kokoro` (or delete those three env vars) and redeploy; the `tts-edge` service can stay idle or be deleted.
+
+The Settings → Voice card still says **OpenAI TTS**: the provider catalog comes from the server (`voice.providers.all`), so a distinct "Edge (local adapter)" label needs a Rust provider or a UI-side label map, not a fake provider entry.
 
 ## Deepgram Aura TTS (optional, adapter)
 
