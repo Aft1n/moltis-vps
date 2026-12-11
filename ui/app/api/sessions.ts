@@ -379,7 +379,7 @@ export const useSessions = createSharedComposable((): SessionsState => {
   async function fork(key: string, opts: { forkPoint?: number; label?: string } = {}): Promise<string> {
     const res = await rpc<{ sessionKey?: string; key?: string }>('sessions.fork', { key, forkPoint: opts.forkPoint, label: opts.label })
     const newKey = res?.sessionKey ?? res?.key ?? ''
-    if (!newKey) throw new Error('fork returned no session key')
+    if (!newKey) throw new Error('no session key returned')
     await refresh({ silent: true })
     return newKey
   }

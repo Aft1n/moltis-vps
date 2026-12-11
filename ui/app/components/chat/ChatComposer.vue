@@ -4,7 +4,7 @@ import { useChatStore } from '~/stores/chat'
 
 interface ModelInfo { id: string; displayName?: string; provider?: string; supportsVision?: boolean; supportsReasoning?: boolean }
 interface ComposerAttachment { id: string; file: File; url: string; kind: 'image' | 'file' }
-type CommandAction = 'new' | 'clear' | 'compact' | 'fork' | 'abort' | 'model' | 'text'
+type CommandAction = 'new' | 'clear' | 'compact' | 'abort' | 'model' | 'text'
 
 const props = withDefaults(defineProps<{
   transcribing?: boolean
@@ -26,7 +26,7 @@ const emit = defineEmits<{
   send: []
   steer: []
   abort: []
-  command: [action: CommandAction, arg: string]
+  command: [action: CommandAction]
   voice: [blob: Blob]
   voiceLevel: [level: number]
   voiceState: [state: 'idle' | 'recording' | 'transcribing']
@@ -162,18 +162,18 @@ function onKeydown(e: KeyboardEvent) {
 }
 function submit() {
   const t = text.value.trim()
-  const m = t.match(/^\/(new|clear|compact|fork|stop|model)(?:\s+(.*))?$/)
+  const m = t.match(/^\/(new|clear|compact|stop|model)(?:\s+(.*))?$/)
   if (m) {
     const action = m[1] === 'stop' ? 'abort' : (m[1] as CommandAction)
     text.value = ''
-    return runCommand(action, m[2] ?? '')
+    return runCommand(action)
   }
   mentionQuery.value = null
   if (canSend.value) emit('send')
 }
-function runCommand(action: CommandAction, arg: string) {
+function runCommand(action: CommandAction) {
   if (action === 'model') modelOpen.value = true
-  else emit('command', action, arg)
+  else emit('command', action)
 }
 function onSlash(c: { name: string; action: CommandAction; arg?: string }) {
   if (c.action === 'text') {
@@ -182,7 +182,7 @@ function onSlash(c: { name: string; action: CommandAction; arg?: string }) {
     return
   }
   text.value = ''
-  runCommand(c.action, '')
+  runCommand(c.action)
 }
 
 // drag & drop anywhere on the page while the composer is mounted

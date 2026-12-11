@@ -226,19 +226,6 @@ async function run(label: string, fn: () => Promise<unknown>) {
 async function clearChat() {
   if (await confirm({ title: 'Clear this chat?', text: 'All messages here will be erased.', confirmLabel: 'Clear', danger: true })) run("Couldn't clear", () => chat.clear())
 }
-async function forkSession(label?: string) {
-  run("Couldn't fork", async () => {
-    const k = await sessions.fork(key.value, label ? { label } : {})
-    await navigateTo(`/c/${encodeURIComponent(k)}`)
-  })
-}
-async function forkFrom(m: ChatMessage) {
-  run("Couldn't fork", async () => {
-    const k = await chat.forkFrom(m)
-    toast.success('Forked', 'You are now in a new branch of this chat.')
-    await navigateTo(`/c/${encodeURIComponent(k)}`)
-  })
-}
 async function rewindTo(m: ChatMessage) {
   const localTotal = chat.messages.reduce((n, x) => Math.max(n, (x.historyIndex ?? -1) + 1), 0)
   const plan = rewindPlan(m, chat.view.total ?? session.value?.messageCount ?? (localTotal || null))
@@ -307,11 +294,10 @@ async function exportChat() {
     setTimeout(() => URL.revokeObjectURL(a.href), 1000)
   })
 }
-function command(action: string, arg: string) {
+function command(action: string) {
   if (action === 'new') navigateTo('/')
   else if (action === 'clear') clearChat()
   else if (action === 'compact') run("Couldn't compact", () => chat.compact())
-  else if (action === 'fork') forkSession(arg || undefined)
   else if (action === 'abort') run("Couldn't stop", () => chat.abort())
 }
 function edit(t: string) {
@@ -349,7 +335,6 @@ const menu = computed(() => [
   { label: 'Make a routine', icon: 'lucide:alarm-clock', onSelect: openRoutine },
   { label: 'Share link', icon: 'lucide:share', onSelect: () => shareChat('public') },
   { label: 'Share privately', icon: 'lucide:lock', onSelect: () => shareChat('private') },
-  { label: 'Fork this chat', icon: 'lucide:git-branch', onSelect: () => forkSession() },
   { label: 'Summarise to save memory', icon: 'lucide:shrink', onSelect: () => run("Couldn't compact", () => chat.compact()) },
   { label: 'Export as Markdown', icon: 'lucide:download', onSelect: exportChat },
   'divider' as const,
@@ -495,7 +480,6 @@ function openImage(url: string, all?: { url: string; name?: string }[]) {
       @retry="run(`Couldn't retry`, () => chat.retry('again'))"
       @continue="run(`Couldn't continue`, () => chat.continueRun())"
       @share="shareChat()"
-      @fork="forkFrom"
       @rewind="rewindTo"
       @speak="(m, t) => run(`Couldn't read it aloud`, () => chat.voiceIt(m, t))"
       @rate="(m, s) => run(`Couldn't save feedback`, () => chat.rate(m, s))"

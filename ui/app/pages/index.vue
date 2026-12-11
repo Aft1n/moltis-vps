@@ -204,7 +204,7 @@ function command(action: string) {
         <template #extras>
           <div class="mt-5 flex max-w-xl flex-wrap justify-center gap-2">
             <button type="button" class="press inline-flex h-10 items-center gap-1.5 rounded-pill border border-line bg-surface/70 px-3.5 text-[13.5px] text-muted hover:border-line-strong hover:text-fg" @click="openThemed">
-              <Icon name="lucide:git-branch" class="size-4" aria-hidden="true" />New themed chat
+              <Icon name="lucide:sparkles" class="size-4" aria-hidden="true" />New themed chat
             </button>
             <button type="button" class="press inline-flex h-10 items-center gap-1.5 rounded-pill border border-line bg-surface/70 px-3.5 text-[13.5px] text-muted hover:border-line-strong hover:text-fg" @click="openRoutine">
               <Icon name="lucide:alarm-clock" class="size-4" aria-hidden="true" />Weekly routine
@@ -245,7 +245,7 @@ function command(action: string) {
       <div class="flex flex-col gap-3">
         <UiField label="Name"><UiInput v-model="themedName" placeholder="Plan a trip to Cyprus" autofocus aria-label="Chat name" /></UiField>
         <p class="text-[12.5px] leading-relaxed text-faint">Starts with a clean context; your Assistant’s memory still applies.</p>
-        <UiButton variant="solid" icon="lucide:git-branch" :loading="startingThemed" :disabled="!themedName.trim()" @click="startThemed">Start chat</UiButton>
+        <UiButton variant="solid" icon="lucide:sparkles" :loading="startingThemed" :disabled="!themedName.trim()" @click="startThemed">Start chat</UiButton>
       </div>
     </UiSheet>
 

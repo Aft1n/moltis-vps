@@ -999,14 +999,6 @@ export const useChatStore = defineStore('chat', () => {
     msg.feedback = next === 'clear' ? null : signal
   }
 
-  /** Branch the conversation right after `msg`; returns the new session key (not opened). */
-  async function forkFrom(msg: ChatMessage): Promise<string> {
-    const params: Record<string, unknown> = { key: activeKey.value }
-    if (msg.historyIndex !== undefined) params.forkPoint = msg.historyIndex + 1
-    const res = await rpc<{ sessionKey: string }>('sessions.fork', params)
-    return res.sessionKey
-  }
-
   /** Rewind to `msg` by forking there (this message kept); stops a running reply first, returns the replacement session key. */
   async function rewindTo(msg: ChatMessage, label?: string): Promise<string> {
     const key = activeKey.value
@@ -1051,11 +1043,6 @@ export const useChatStore = defineStore('chat', () => {
         case 'context': {
           const ctx = await refreshContext()
           notice(key, '', { title: 'Context', context: ctx })
-          return
-        }
-        case 'fork': {
-          const res = await rpc<{ sessionKey: string; label?: string | null }>('sessions.fork', { key, label: args || undefined })
-          notice(key, `Branched into **${res.label || res.sessionKey}**. Find it in your conversations.`)
           return
         }
         case 'btw': {
@@ -1432,7 +1419,7 @@ export const useChatStore = defineStore('chat', () => {
     activeKey, views, statuses, approvals, activeApprovals, context, contextUsage, feedbackEnabled,
     view, messages, queue, status, replying, anyReplying, model,
     statusOf, open, newSession, loadOlder, reload, send, steer, sendVoice, abort, cancelQueued, clear, compact, retry,
-    continueRun, resolveApproval, voiceIt, rate, forkFrom, rewindTo, setModel, runSlash, refreshContext, rawPrompt,
+    continueRun, resolveApproval, voiceIt, rate, rewindTo, setModel, runSlash, refreshContext, rawPrompt,
     fullContext, refreshPromptMemory, dismiss, dropCache, prefetch, chatCacheKeys,
     deliverOutbox, cancelOutbox,
   }

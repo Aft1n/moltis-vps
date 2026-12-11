@@ -288,7 +288,6 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   { name: 'compact', description: 'Summarize the conversation to save space' },
   { name: 'context', description: 'Show what the assistant is working with' },
   { name: 'fast', description: 'Toggle fast/priority mode', args: '[on|off]' },
-  { name: 'fork', description: 'Branch this conversation into a new one', args: '[label]' },
   { name: 'insights', description: 'Usage stats (tokens, providers)', args: '[days]' },
   { name: 'mode', description: 'Switch conversation mode', args: '[name|none]' },
   { name: 'new', description: 'Start a new conversation' },

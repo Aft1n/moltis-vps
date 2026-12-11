@@ -4,7 +4,7 @@ import type { ChatMessage } from '~/api/chat'
 interface Media { url: string; name?: string }
 const props = defineProps<{ msg: ChatMessage; sessionKey: string; agentEmoji?: string; canRetry?: boolean; showAvatar?: boolean; feedback?: boolean; busy?: boolean; recap?: string[] }>()
 const emit = defineEmits<{
-  retry: []; fork: []; rewind: []; share: []; continue: []; speak: [text?: string]; edit: [text: string]; dismiss: []
+  retry: []; rewind: []; share: []; continue: []; speak: [text?: string]; edit: [text: string]; dismiss: []
   rate: [signal: 'positive' | 'negative']; image: [url: string, all?: Media[]]; action: [text: string]
   cancelQueued: []
   quote: [text: string, kind: 'reply' | 'ask' | 'memory']
@@ -158,7 +158,6 @@ const actions = computed(() => {
   if (props.msg.role === 'assistant') {
     if (!props.msg.streaming) a.push({ label: 'Read aloud', icon: 'lucide:volume-2', onSelect: () => emit('speak') })
     if (props.canRetry) a.push({ label: 'Try again', icon: 'lucide:rotate-ccw', onSelect: () => emit('retry') })
-    if (props.msg.historyIndex !== undefined) a.push({ label: 'Fork from here', icon: 'lucide:git-branch', onSelect: () => emit('fork') })
   }
   return a
 })
@@ -252,7 +251,6 @@ function openImage(url: string, all?: Media[]) {
         <UiIconButton icon="lucide:volume-2" label="Read aloud" size="sm" class="!size-8" @click="emit('speak')" />
         <UiIconButton v-if="canRetry" icon="lucide:rotate-ccw" label="Try again" size="sm" class="!size-8" @click="emit('retry')" />
         <UiIconButton v-if="canRewind" icon="lucide:history" :label="rewindLabel" size="sm" class="!size-8" @click="emit('rewind')" />
-        <UiIconButton v-if="msg.historyIndex !== undefined" icon="lucide:git-branch" label="Fork from here" size="sm" class="!size-8" @click="emit('fork')" />
         <UiIconButton icon="lucide:share" label="Share chat" size="sm" class="!size-8" @click="emit('share')" />
         <template v-if="feedback && msg.runId">
           <UiIconButton icon="lucide:thumbs-up" label="Good reply" size="sm" class="!size-8" :active="msg.feedback === 'positive'" @click="emit('rate', 'positive')" />

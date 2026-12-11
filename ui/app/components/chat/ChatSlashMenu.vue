@@ -1,12 +1,11 @@
 <script setup lang="ts">
-interface SlashCommand { name: string; hint: string; icon: string; action: 'new' | 'clear' | 'compact' | 'fork' | 'abort' | 'model' | 'text'; arg?: string }
+interface SlashCommand { name: string; hint: string; icon: string; action: 'new' | 'clear' | 'compact' | 'abort' | 'model' | 'text'; arg?: string }
 const props = defineProps<{ query: string }>()
 const emit = defineEmits<{ select: [cmd: SlashCommand] }>()
 
 const COMMANDS: SlashCommand[] = [
   { name: 'new', hint: 'Start a fresh chat', icon: 'lucide:square-pen', action: 'new' },
   { name: 'model', hint: 'Switch the AI model', icon: 'lucide:cpu', action: 'model' },
-  { name: 'fork', hint: 'Branch this chat into a copy', icon: 'lucide:git-branch', action: 'fork', arg: '[label]' },
   { name: 'compact', hint: 'Summarise to free up memory', icon: 'lucide:shrink', action: 'compact' },
   { name: 'clear', hint: 'Wipe this chat’s history', icon: 'lucide:eraser', action: 'clear' },
   { name: 'stop', hint: 'Stop the current reply', icon: 'lucide:square', action: 'abort' },
