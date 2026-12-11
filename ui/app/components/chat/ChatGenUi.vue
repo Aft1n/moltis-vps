@@ -76,7 +76,20 @@ import { markBroken } from '~/utils/media'
 
 const props = withDefaults(defineProps<{ blocks: GenBlock[]; variant?: 'native' | 'a2ui' }>(), { variant: 'native' })
 const expandedTable = ref<GenBlock | null>(null)
-useEventListener(window, 'keydown', (e: KeyboardEvent) => { if (e.key === 'Escape' && expandedTable.value) expandedTable.value = null })
+const closeTableBtn = useTemplateRef<{ $el?: HTMLElement }>('closeTableBtn')
+// Window-level Escape (cleanup on unmount) plus focus on the Close button when the dialog opens.
+function onDialogKey(e: KeyboardEvent) {
+  if (e.key !== 'Escape' || !expandedTable.value) return
+  e.preventDefault()
+  expandedTable.value = null
+}
+watch(expandedTable, async (open) => {
+  if (!open) return
+  await nextTick()
+  closeTableBtn.value?.$el?.focus?.()
+})
+onMounted(() => window.addEventListener('keydown', onDialogKey))
+onBeforeUnmount(() => window.removeEventListener('keydown', onDialogKey))
 const emit = defineEmits<{ image: [url: string, all?: { url: string; name?: string }[]]; action: [text: string] }>()
 
 // A source the browser refused (CSP, 404, offline) still needs something tappable.
@@ -1113,7 +1126,7 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
         <div v-if="expandedTable" class="fixed inset-0 z-[80] flex flex-col gap-3 bg-bg p-3 sm:p-5" role="dialog" aria-modal="true" aria-label="Expanded table">
           <div class="flex shrink-0 items-center justify-between gap-3">
             <p class="min-w-0 truncate text-[15px] font-semibold text-fg">{{ expandedTable.title || 'Table' }}</p>
-            <UiButton size="sm" variant="soft" icon="lucide:x" @click="expandedTable = null">Close</UiButton>
+            <UiButton ref="closeTableBtn" size="sm" variant="soft" icon="lucide:x" @click="expandedTable = null">Close</UiButton>
           </div>
           <div class="min-h-0 flex-1">
             <GenTable :block="expandedTable" fill />
