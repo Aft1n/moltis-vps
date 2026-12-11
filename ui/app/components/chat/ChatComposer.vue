@@ -300,7 +300,8 @@ defineExpose({ focus: () => area.value?.focus(), addFiles, dictate: () => voice.
           <Icon v-if="reasoning" name="lucide:brain" class="size-3.5 shrink-0 text-accent" aria-label="Reasoning on" />
           <Icon name="lucide:chevron-down" class="size-3.5 shrink-0 opacity-60" aria-hidden="true" />
         </button>
-        <div :class="['min-w-0 flex-1', recording && 'max-sm:hidden']" />
+        <!-- while recording the pill owns the free space, so the spacer must not compete for it -->
+        <div :class="[recording ? 'hidden' : 'min-w-0 flex-1']" />
         <UiTooltip text="Talk without watching the chat" side="top">
           <button
             type="button"
