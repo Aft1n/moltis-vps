@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { ChatMessage } from '~/api/chat'
 import { isHiddenTool } from '~/utils/tool-filter'
+import { buildRecap } from '~/utils/ephemeral'
 
 interface Media { url: string; name?: string }
 interface Status { replying: boolean; thinking: boolean; thinkingText: string; voicePending: boolean; retry: { at: number; inMs: number; rateLimited: boolean } | null }
@@ -23,6 +24,10 @@ const emit = defineEmits<{
 
 // Browser automation steps never enter the transcript; the rendered list only sees the rest.
 const visibleMessages = computed(() => props.messages.filter((m) => !(m.role === 'tool' && isHiddenTool(m.tool?.name))))
+function recapFor(msg: ChatMessage): string[] {
+  const index = visibleMessages.value.findIndex((m) => m.id === msg.id)
+  return index > 0 ? buildRecap(visibleMessages.value, index).lines : []
+}
 
 const scroller = useTemplateRef<HTMLElement>('scroller')
 const atBottom = ref(true)
@@ -162,6 +167,7 @@ defineExpose({ toBottom })
               :can-retry="b.msg.id === lastRetryable && !status.replying"
               :feedback="feedback"
               :busy="status.replying"
+              :recap="recapFor(b.msg)"
               @retry="emit('retry')"
               @continue="emit('continue')"
               @share="emit('share')"

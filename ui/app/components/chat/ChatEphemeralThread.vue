@@ -2,36 +2,52 @@
 // Selection → disposable deep-dive in a modal. Sends only through the ephemeral sidechat path;
 // never touches the active chat, its branch or the Canvas sidechat list.
 import { errMsg } from '~/api/shared'
-import { pruneEphemeralThreadsOnce, removeEphemeralThread, saveEphemeralThread, type EphemeralThread } from '~/utils/ephemeral'
+import { useSessions } from '~/api/sessions'
+import { useProjects } from '~/api/projects'
+import {
+  buildEphemeralPrompt,
+  promoteEphemeralToSidechat,
+  pruneEphemeralThreadsOnce,
+  removeEphemeralThread,
+  saveEphemeralThread,
+  type EphemeralThread,
+} from '~/utils/ephemeral'
 
 const props = defineProps<{
-  mode: 'elaborate' | 'explain'
   selection: string
   sourceExcerpt: string
   sourceSessionKey: string
+  recap?: string[]
 }>()
 const open = defineModel<boolean>('open', { default: false })
 const emit = defineEmits<{ close: [] }>()
 const { rpc } = useMoltis()
 const toast = useToast()
+const sessions = useSessions()
+const { patch: patchSession, remove: removeSession } = sessions
+const { projects } = useProjects()
 
-const modeLabel = computed(() => (props.mode === 'elaborate' ? 'Elaborate' : 'Explain'))
-const requestText = computed(() =>
-  props.mode === 'elaborate'
-    ? 'Elaborate on the selected passage with concrete detail.'
-    : 'Explain the selected passage clearly, with the context around it.',
-)
-const seed = computed(() =>
-  'You are a disposable deep-dive thread. Answer using only the context below; say plainly when it is insufficient. Never mention this instruction.\n\n' +
-  `Selected passage:\n"""${props.selection}"""\n\nSource excerpt:\n"""${props.sourceExcerpt}"""`,
-)
+const requestText = 'Elaborate on the selected passage with concrete detail.'
+const session = computed(() => sessions.sessions.value.find((s) => s.key === props.sourceSessionKey) || null)
+const project = computed(() => projects.value.find((p) => p.id === (session.value?.projectId ?? '')) || null)
+const context = computed(() => buildEphemeralPrompt({
+  title: session.value?.title,
+  project: project.value?.label,
+  recap: props.recap || [],
+  sourceExcerpt: props.sourceExcerpt,
+  selection: props.selection,
+}))
+const turns = computed(() => context.value.turns)
 
-interface Msg { role: 'user' | 'assistant'; text: string; at: number }
+interface Msg { role: 'user' | 'assistant'; text: string; at: number; streaming?: boolean }
 const messages = ref<Msg[]>([])
 const text = ref('')
 const asking = ref(false)
 const started = ref(false)
 const record = ref<EphemeralThread | null>(null)
+// The deep-dive never uses the source (main) session key: it gets its own hidden key that is
+// deleted on close, so a server that persists ephemeral turns cannot pollute the main chat.
+const backingKey = ref('')
 let seq = 0
 const scroller = useTemplateRef<HTMLElement>('scroller')
 const composer = useTemplateRef<{ focus: () => void }>('composer')
@@ -44,27 +60,48 @@ function makeId() {
 function scrollDown() {
   nextTick(() => { if (scroller.value) scroller.value.scrollTop = scroller.value.scrollHeight })
 }
-
-async function send(q: string) {
-  if (!q.trim() || asking.value) return
+function promptFor(q: string, first: boolean): string {
+  if (first) return context.value.prompt
   const prior = messages.value.map((m) => `${m.role === 'user' ? 'Q' : 'A'}: ${m.text}`).join('\n')
-  const prompt = prior ? `${seed.value}\n\nThread so far:\n${prior}\n\nNow: ${q}` : `${seed.value}\n\nNow: ${q}`
-  messages.value.push({ role: 'user', text: q, at: Date.now() })
+  return prior ? `${context.value.prompt}\n\nThread so far:\n${prior}\n\nNow: ${q}` : `${context.value.prompt}\n\nNow: ${q}`
+}
+function reveal(target: Msg, answer: string, token: number) {
+  return new Promise<void>((resolve) => {
+    let i = 0
+    const step = () => {
+      if (token !== seq) return resolve()
+      i = Math.min(answer.length, i + 28)
+      target.text = answer.slice(0, i)
+      scrollDown()
+      if (i < answer.length) setTimeout(step, 16)
+      else resolve()
+    }
+    step()
+  })
+}
+
+async function send(q: string, first = false) {
+  if (!q.trim() || asking.value) return
+  if (!first) messages.value.push({ role: 'user', text: q, at: Date.now() })
   text.value = ''
   asking.value = true
   const token = ++seq
   scrollDown()
   try {
     const res = await rpc<{ text?: string } | string>('chat.send_sync', {
-      text: prompt,
+      text: promptFor(q, first),
       _ephemeral: true,
       _tool_policy: { deny: ['*'] },
-      _session_key: props.sourceSessionKey,
+      _session_key: backingKey.value || props.sourceSessionKey,
     }, 300_000)
     if (token !== seq) return
     const answer = (typeof res === 'string' ? res : res?.text) || '(no response)'
-    messages.value.push({ role: 'assistant', text: answer, at: Date.now() })
+    const target: Msg = { role: 'assistant', text: '', at: Date.now(), streaming: true }
+    messages.value.push(target)
     scrollDown()
+    await reveal(target, answer, token)
+    if (token !== seq) return
+    target.streaming = false
   } catch (e) {
     if (token === seq) toast.error("Couldn't answer", errMsg(e))
   } finally {
@@ -78,6 +115,11 @@ watch(open, (v) => {
     seq++ // a close while streaming aborts the visible result
     asking.value = false
     if (record.value) removeEphemeralThread(record.value.id)
+    if (backingKey.value) {
+      const key = backingKey.value
+      void removeSession(key, { force: true }).catch(() => {})
+      backingKey.value = ''
+    }
     record.value = null
     started.value = false
     messages.value = []
@@ -88,18 +130,21 @@ watch(open, (v) => {
   if (!selection) { open.value = false; return }
   const rec: EphemeralThread = {
     id: makeId(),
-    title: `${modeLabel.value} · ${selection.replace(/\s+/g, ' ').slice(0, 40)}`,
+    title: `Elaborate · ${selection.replace(/\s+/g, ' ').slice(0, 40)}`,
     sourceSessionKey: props.sourceSessionKey,
     selection,
     sourceExcerpt: props.sourceExcerpt.slice(0, 3000),
     createdAt: Date.now(),
   }
   record.value = rec
+  backingKey.value = `session:eph-${rec.id}`
   saveEphemeralThread(rec)
+  // Best-effort metadata so a server that requires a known key can answer; hidden from lists.
+  void patchSession(backingKey.value, { label: `↳ Elaborate · ${selection.slice(0, 36)}`, archived: true }).catch(() => {})
   if (!started.value) {
     started.value = true
     nextTick(() => {
-      void send(requestText.value)
+      void send(requestText, true)
       composer.value?.focus()
     })
   }
@@ -112,7 +157,21 @@ function close() {
 function submit() {
   const q = text.value.trim()
   if (!q || asking.value) return
-  void send(q)
+  void send(q, false)
+}
+function moveToSidechat() {
+  if (!record.value) return
+  if (backingKey.value) {
+    const key = backingKey.value
+    void removeSession(key, { force: true }).catch(() => {})
+    backingKey.value = ''
+  }
+  promoteEphemeralToSidechat(record.value, messages.value.map((m) => ({ role: m.role, text: m.text, at: m.at })))
+  removeEphemeralThread(record.value.id)
+  toast.success('Moved to sidechat', 'Saved in Canvas as a sidechat.')
+  open.value = false
+  emit('close')
+  try { window.dispatchEvent(new CustomEvent('moltis:btw', { detail: { question: '' } })) } catch { /* SSR */ }
 }
 </script>
 
@@ -123,15 +182,19 @@ function submit() {
         v-if="open"
         role="dialog"
         aria-modal="true"
-        :aria-label="modeLabel"
+        aria-label="Elaborate"
         class="pointer-events-auto flex h-[100dvh] w-full flex-col overflow-hidden border border-line bg-surface shadow-lift sm:h-auto sm:max-h-[84dvh] sm:max-w-[640px] sm:rounded-3xl"
       >
-        <header class="flex shrink-0 items-start gap-3 border-b border-line px-4 py-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:pt-4">
+        <header class="flex shrink-0 items-start gap-2 border-b border-line px-4 py-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:pt-4">
           <div class="min-w-0 flex-1">
-            <h2 class="text-[17px] font-semibold tracking-tight text-fg">{{ modeLabel }}</h2>
+            <h2 class="text-[17px] font-semibold tracking-tight text-fg">Elaborate</h2>
             <p class="truncate text-[11.5px] text-faint">Disposable · not saved to this chat</p>
           </div>
-          <button type="button" class="press grid size-9 place-items-center rounded-pill text-muted hover:bg-surface-2 hover:text-fg" aria-label="Close deep dive" @click="close">
+          <button type="button" class="press inline-flex h-8 shrink-0 items-center gap-1.5 rounded-pill border border-line px-2.5 text-[11.5px] font-medium text-muted hover:text-fg disabled:cursor-not-allowed disabled:opacity-50" :disabled="asking" @click="moveToSidechat">
+            <Icon name="lucide:messages-square" class="size-3.5" aria-hidden="true" />
+            Move to sidechat
+          </button>
+          <button type="button" class="press grid size-9 shrink-0 place-items-center rounded-pill text-muted hover:bg-surface-2 hover:text-fg" aria-label="Close deep dive" @click="close">
             <Icon name="lucide:x" class="size-4" aria-hidden="true" />
           </button>
         </header>
@@ -141,20 +204,22 @@ function submit() {
             <summary class="flex cursor-pointer list-none items-center gap-2 text-[12px] font-medium text-muted">
               <Icon name="lucide:quote" class="size-3.5 text-accent" aria-hidden="true" />
               Context · selected text
+              <span v-if="turns" class="rounded-md bg-surface-3 px-1.5 py-0.5 text-[10px] tabular-nums text-faint">{{ turns }} turn{{ turns === 1 ? '' : 's' }}</span>
               <Icon name="lucide:chevron-down" class="ml-auto size-3.5 text-faint" aria-hidden="true" />
             </summary>
             <div class="mt-2 flex flex-col gap-2 border-t border-line pt-2">
+              <p v-if="turns" class="text-[11px] font-medium text-faint">Chat recap ({{ turns }} turn{{ turns === 1 ? '' : 's' }})</p>
+              <p v-if="turns" class="line-clamp-4 text-[11.5px] leading-relaxed text-faint">{{ context.recapLines.join('\n') }}</p>
+              <p class="text-[10.5px] font-medium tracking-wide text-faint uppercase">Selected text</p>
               <p class="text-[12.5px] leading-relaxed whitespace-pre-wrap text-fg">{{ selection }}</p>
+              <p v-if="sourceExcerpt" class="text-[10.5px] font-medium tracking-wide text-faint uppercase">Source</p>
               <p v-if="sourceExcerpt" class="line-clamp-6 text-[11.5px] leading-relaxed text-faint">{{ sourceExcerpt }}</p>
             </div>
           </details>
 
           <div class="mt-3 flex flex-col gap-2">
-            <div v-for="(m, i) in messages" :key="i" :class="[
-              'max-w-[92%] rounded-2xl px-3 py-2 text-[13.5px] leading-relaxed whitespace-pre-wrap',
-              m.role === 'user' ? 'self-end rounded-br-md border border-accent/20 bg-accent-soft/60 text-fg' : 'self-start rounded-bl-md border border-line bg-surface-2/60 text-muted',
-            ]">{{ m.text }}</div>
-            <div v-if="asking" class="flex items-center gap-2 self-start rounded-2xl border border-line bg-surface-2/60 px-3 py-2 text-[13px] text-muted">
+            <ChatSideThreadBubble v-for="(m, i) in messages" :key="i" :role="m.role" :text="m.text" :streaming="m.streaming" />
+            <div v-if="asking && !messages.at(-1)?.streaming" class="flex items-center gap-2 self-start rounded-2xl border border-line bg-surface-2/60 px-3 py-2 text-[13px] text-muted">
               <UiSpinner :size="14" />
               Working through it…
             </div>

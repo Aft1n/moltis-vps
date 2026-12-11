@@ -2,7 +2,7 @@
 import type { ChatMessage } from '~/api/chat'
 
 interface Media { url: string; name?: string }
-const props = defineProps<{ msg: ChatMessage; sessionKey: string; agentEmoji?: string; canRetry?: boolean; showAvatar?: boolean; feedback?: boolean; busy?: boolean }>()
+const props = defineProps<{ msg: ChatMessage; sessionKey: string; agentEmoji?: string; canRetry?: boolean; showAvatar?: boolean; feedback?: boolean; busy?: boolean; recap?: string[] }>()
 const emit = defineEmits<{
   retry: []; fork: []; rewind: []; share: []; continue: []; speak: [text?: string]; edit: [text: string]; dismiss: []
   rate: [signal: 'positive' | 'negative']; image: [url: string, all?: Media[]]; action: [text: string]
@@ -32,9 +32,7 @@ const quoted = ref('')
 const popover = ref<{ top: number; left?: number; right?: number; below: boolean } | null>(null)
 const popText = ref('')
 // Explain/Elaborate open a disposable deep-dive modal; they never post to the active chat.
-const ephemeral = reactive<{ open: boolean; mode: 'elaborate' | 'explain'; selection: string; excerpt: string }>({
-  open: false, mode: 'elaborate', selection: '', excerpt: '',
-})
+const ephemeral = reactive<{ open: boolean; selection: string; excerpt: string }>({ open: false, selection: '', excerpt: '' })
 let selectionTimer: ReturnType<typeof setTimeout> | null = null
 const excerpt = (text: string) => text.replace(/\s+/g, ' ').trim().slice(0, 400)
 
@@ -62,7 +60,7 @@ function onSelectionChange() {
 }
 function hideOnPointerDown(e: PointerEvent) {
   const t = e.target as HTMLElement | null
-  if (t?.closest('[role="toolbar"][aria-label="Selected text actions"]')) return
+  if (t?.closest('[role="toolbar"][aria-label="Selected text actions"], [role="menu"], [role="menuitem"]')) return
   closePopover()
 }
 function hideOnScroll() { closePopover() }
@@ -88,17 +86,15 @@ function sourceText(): string {
   t = t.replace(/\r/g, '')
   return t.replace(/\s+/g, ' ').trim().slice(0, 3000)
 }
-function openEphemeral(mode: 'elaborate' | 'explain') {
+function openEphemeral() {
   const text = (popText.value || quoted.value).replace(/\s+/g, ' ').trim().slice(0, 1200)
   if (!text) return
-  ephemeral.mode = mode
   ephemeral.selection = text
   ephemeral.excerpt = sourceText()
   ephemeral.open = true
   closePopover()
 }
-function explainSelection() { openEphemeral('explain') }
-function elaborateSelection() { openEphemeral('elaborate') }
+function elaborateSelection() { openEphemeral() }
 /** Read the selection only (≤1200 chars) — never the prose that follows the block. */
 function speakSelection() {
   const text = (popText.value || quoted.value).replace(/\s+/g, ' ').trim().slice(0, 1200)
@@ -147,16 +143,15 @@ function onPressMove(e: PointerEvent) {
 function cancelPress() { if (pressTimer) clearTimeout(pressTimer); pressTimer = null; pressedAt = null }
 onBeforeUnmount(cancelPress)
 const actions = computed(() => {
-  const a: { label: string; icon: string; danger?: boolean; hint?: string; onSelect: () => void }[] = []
+  const a: { label: string; icon: string; danger?: boolean; primary?: boolean; hint?: string; onSelect: () => void }[] = []
   const hasQuote = quoted.value.length > 0
   if (hasQuote) {
-    a.push({ label: 'Explain', icon: 'lucide:sparkles', onSelect: explainSelection })
-    a.push({ label: 'Elaborate', icon: 'lucide:text', onSelect: elaborateSelection })
+    a.push({ label: 'Elaborate', icon: 'lucide:text', primary: true, onSelect: elaborateSelection })
+    a.push({ label: 'Ask a follow-up in main chat', hint: 'main chat', icon: 'lucide:message-circle-question', onSelect: () => emit('quote', quoted.value, 'ask') })
+    a.push({ label: props.msg.role === 'user' ? 'Quote in reply' : 'Reply with quote', hint: 'main chat', icon: 'lucide:quote', onSelect: () => emit('quote', quoted.value, 'reply') })
+    a.push({ label: 'Save to memory', icon: 'lucide:brain', onSelect: () => emit('quote', quoted.value, 'memory') })
     a.push({ label: 'Ask in sidechat', icon: 'lucide:messages-square', onSelect: sidechatSelection })
     a.push({ label: 'Read selected text', icon: 'lucide:volume-2', onSelect: speakSelection })
-    a.push({ label: props.msg.role === 'user' ? 'Quote in reply' : 'Reply with quote', icon: 'lucide:quote', onSelect: () => emit('quote', quoted.value, 'reply') })
-    a.push({ label: 'Ask a follow-up in chat', hint: 'main chat', icon: 'lucide:message-circle-question', onSelect: () => emit('quote', quoted.value, 'ask') })
-    a.push({ label: 'Save to memory', icon: 'lucide:brain', onSelect: () => emit('quote', quoted.value, 'memory') })
     a.push({ label: 'Copy', icon: 'lucide:copy', onSelect: () => void navigator.clipboard?.writeText(quoted.value) })
   }
   if (canRewind.value) a.push({ label: props.busy ? 'Stop & rewind (new branch)' : 'Rewind (new branch)', icon: 'lucide:history', hint: props.busy ? 'stops reply' : undefined, onSelect: () => emit('rewind') })
@@ -284,24 +279,30 @@ function openImage(url: string, all?: Media[]) {
         transform: popover.below ? 'none' : 'translateY(-100%)',
       }"
     >
-      <button type="button" class="press rounded-pill px-2 py-1 text-[12px] text-fg hover:bg-surface-3" aria-label="Copy selected text" @click="copySelection">
-        <Icon name="lucide:copy" class="mr-1 inline size-3.5 align-[-2px]" aria-hidden="true" />Copy
-      </button>
-      <button type="button" class="press rounded-pill px-2 py-1 text-[12px] text-fg hover:bg-surface-3" aria-label="Explain selected text" @click="explainSelection">
-        <Icon name="lucide:sparkles" class="mr-1 inline size-3.5 align-[-2px]" aria-hidden="true" />Explain
-      </button>
-      <button type="button" class="press rounded-pill px-2 py-1 text-[12px] text-fg hover:bg-surface-3" aria-label="Elaborate on selected text" @click="elaborateSelection">
+      <button type="button" class="press rounded-pill px-2 py-1 text-[12px] font-medium text-accent hover:bg-surface-3" aria-label="Elaborate on selected text" @click="elaborateSelection">
         <Icon name="lucide:text" class="mr-1 inline size-3.5 align-[-2px]" aria-hidden="true" />Elaborate
-      </button>
-      <button type="button" class="press rounded-pill px-2 py-1 text-[12px] text-fg hover:bg-surface-3" aria-label="Ask in sidechat about selected text" @click="sidechatSelection">
-        <Icon name="lucide:messages-square" class="mr-1 inline size-3.5 align-[-2px]" aria-hidden="true" />Ask in sidechat
       </button>
       <button type="button" class="press rounded-pill px-2 py-1 text-[12px] text-fg hover:bg-surface-3" aria-label="Read selected text aloud" @click="speakSelection">
         <Icon name="lucide:volume-2" class="mr-1 inline size-3.5 align-[-2px]" aria-hidden="true" />Read
       </button>
-      <button type="button" class="press rounded-pill px-2 py-1 text-[12px] text-fg hover:bg-surface-3" aria-label="Save selected text to memory" @click="emit('quote', excerpt(popText), 'memory'); closePopover()">
-        <Icon name="lucide:brain" class="mr-1 inline size-3.5 align-[-2px]" aria-hidden="true" />Memory
+      <button type="button" class="press rounded-pill px-2 py-1 text-[12px] text-fg hover:bg-surface-3" aria-label="Copy selected text" @click="copySelection">
+        <Icon name="lucide:copy" class="mr-1 inline size-3.5 align-[-2px]" aria-hidden="true" />Copy
       </button>
+      <UiMenu
+        :items="[
+          { label: 'Ask a follow-up in main chat', hint: 'main chat', icon: 'lucide:message-circle-question', onSelect: () => emit('quote', popText, 'ask') },
+          { label: 'Reply with quote', hint: 'main chat', icon: 'lucide:quote', onSelect: () => emit('quote', popText, 'reply') },
+          { label: 'Save to memory', icon: 'lucide:brain', onSelect: () => emit('quote', popText, 'memory') },
+          { label: 'Ask in sidechat', icon: 'lucide:messages-square', onSelect: sidechatSelection },
+        ]"
+        label="More selected text actions"
+      >
+        <template #trigger>
+          <button type="button" class="press rounded-pill px-2 py-1 text-[12px] text-muted hover:bg-surface-3" aria-label="More selected text actions">
+            <Icon name="lucide:ellipsis" class="mr-1 inline size-3.5 align-[-2px]" aria-hidden="true" />More
+          </button>
+        </template>
+      </UiMenu>
     </div>
   </Teleport>
 
@@ -309,8 +310,8 @@ function openImage(url: string, all?: Media[]) {
 
   <ChatEphemeralThread
     v-model:open="ephemeral.open"
-    :mode="ephemeral.mode"
     :selection="ephemeral.selection"
+    :recap="recap"
     :source-excerpt="ephemeral.excerpt"
     :source-session-key="sessionKey"
   />

@@ -75,8 +75,8 @@ onMounted(() => {
 })
 
 // ── device-local sidechats ──
-interface BtwMsg { role: 'user' | 'assistant'; text: string; at: number }
-interface BtwThread { id: string; title: string; createdAt: number; updatedAt: number; readAt: number; messages: BtwMsg[] }
+interface BtwMsg { role: 'user' | 'assistant'; text: string; at: number; streaming?: boolean }
+interface BtwThread { id: string; title: string; createdAt: number; updatedAt: number; readAt: number; messages: BtwMsg[]; context?: { selection: string; excerpt?: string } }
 
 const KEY = 'moltis:btw-threads'
 const MAX = 6
@@ -96,6 +96,7 @@ function load(): BtwThread[] {
         updatedAt: Number(t.updatedAt) || Date.now(),
         readAt: Number(t.readAt) || 0,
         messages: (t.messages as BtwMsg[]).filter((m) => (m?.role === 'user' || m?.role === 'assistant') && typeof m.text === 'string'),
+        ...(t.context && typeof t.context.selection === 'string' ? { context: { selection: t.context.selection, excerpt: typeof t.context.excerpt === 'string' ? t.context.excerpt : undefined } } : {}),
       }))
   } catch {
     return []
@@ -126,13 +127,30 @@ function save() {
   catch { /* private mode / quota */ }
 }
 watch(threads, save, { deep: true })
+function reloadSaved() {
+  threads.value = load()
+  if (selectedId.value && !threads.value.some((t) => t.id === selectedId.value)) selectedId.value = ''
+}
+function onSidechatSaved(e: Event) {
+  reloadSaved()
+  const id = (e as CustomEvent<{ id?: string }>).detail?.id
+  if (id && threads.value.some((t) => t.id === id)) {
+    selectedId.value = id
+    const t = threads.value.find((x) => x.id === id)
+    if (t) markRead(t)
+  }
+}
+onMounted(() => window.addEventListener('moltis:sidechat-saved', onSidechatSaved))
+onUnmounted(() => window.removeEventListener('moltis:sidechat-saved', onSidechatSaved))
 
 function titleOf(t: BtwThread) {
   return t.title || (t.messages[0]?.text.slice(0, 30) ?? '') || 'New sidechat'
 }
 function snippetOf(t: BtwThread) {
   const m = t.messages.at(-1)
-  return m ? m.text.replace(/\s+/g, ' ').slice(0, 90) : 'No messages yet'
+  if (!m) return 'No messages yet'
+  const plain = m.text.replace(/```[\s\S]*?```/g, ' ').replace(/\s+/g, ' ').trim()
+  return plain.slice(0, 90) || 'Visual content'
 }
 function unread(t: BtwThread) {
   const last = t.messages.at(-1)
@@ -183,8 +201,17 @@ async function send(thread: BtwThread, q: string) {
     }, 300_000)
     if (pending.get(thread.id) !== token) return
     const answer = (typeof res === 'string' ? res : res?.text) || '(no response)'
-    thread.messages.push({ role: 'assistant', text: answer, at: Date.now() })
+    const target: BtwMsg = { role: 'assistant', text: '', at: Date.now(), streaming: true }
+    thread.messages.push(target)
     thread.updatedAt = Date.now()
+    // Same renderer rules as chat: partial ```ui fences stay hidden while this reveal runs.
+    for (let i = 0; i < answer.length; i += 28) {
+      if (pending.get(thread.id) !== token) return
+      target.text = answer.slice(0, i + 28)
+      await new Promise((r) => setTimeout(r, 16))
+    }
+    if (pending.get(thread.id) !== token) return
+    target.streaming = false
     if (selectedId.value === thread.id) thread.readAt = Date.now()
   } catch (e) {
     if (pending.get(thread.id) === token) toast.error("Couldn't ask", errMsg(e))
@@ -333,6 +360,9 @@ const allShots = computed(() => {
 })
 function openImage(url: string) {
   emit('image', url, allShots.value)
+}
+function onBubbleImage(url: string, all?: { url: string; name?: string }[]) {
+  emit('image', url, all?.length ? all : allShots.value)
 }
 function openMedia(item: MediaItem) {
   artifactDetail.value = item
@@ -679,19 +709,19 @@ watch(() => selected.value?.messages.length, () => {
     <div v-if="selected" class="flex min-h-0 flex-1 flex-col">
       <div ref="threadScroll" class="scroll-y min-h-0 flex-1">
         <div class="flex flex-col gap-2 px-3 py-3">
-          <template v-if="selected.messages.length">
-            <div
-              v-for="(m, i) in selected.messages"
-              :key="i"
-              :class="[
-                'max-w-[92%] rounded-2xl px-3 py-2 text-[13.5px] leading-relaxed whitespace-pre-wrap',
-                m.role === 'user'
-                  ? 'self-end rounded-br-md border border-accent/20 bg-accent-soft/60 text-fg'
-                  : 'self-start rounded-bl-md border border-line bg-surface-2/60 text-muted',
-              ]"
-            >
-              {{ m.text }}
+          <details v-if="selected.context" class="rounded-xl border border-line bg-surface-2/40 px-3 py-2">
+            <summary class="flex cursor-pointer list-none items-center gap-2 text-[12px] font-medium text-muted">
+              <Icon name="lucide:quote" class="size-3.5 text-accent" aria-hidden="true" />
+              Context · selected text
+              <Icon name="lucide:chevron-down" class="ml-auto size-3.5 text-faint" aria-hidden="true" />
+            </summary>
+            <div class="mt-2 flex flex-col gap-1.5 border-t border-line pt-2">
+              <p class="text-[12.5px] leading-relaxed whitespace-pre-wrap text-fg">{{ selected.context.selection }}</p>
+              <p v-if="selected.context.excerpt" class="line-clamp-6 text-[11.5px] leading-relaxed text-faint">{{ selected.context.excerpt }}</p>
             </div>
+          </details>
+          <template v-if="selected.messages.length">
+            <ChatSideThreadBubble v-for="(m, i) in selected.messages" :key="i" :role="m.role" :text="m.text" @image="onBubbleImage" />
             <div v-if="asking" class="flex items-center gap-2 self-start rounded-2xl border border-line bg-surface-2/60 px-3 py-2 text-[13px] text-muted">
               <UiSpinner :size="14" />
               Thinking about it…
