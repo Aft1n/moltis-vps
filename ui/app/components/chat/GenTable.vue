@@ -45,7 +45,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', measure))
         class="max-w-full min-w-0 overflow-auto overscroll-contain [scrollbar-width:thin]"
         :class="fill ? 'h-full' : 'max-h-80'"
       >
-        <table class="min-w-max border-collapse text-[13px] tabular-nums">
+        <table class="w-full min-w-max border-collapse text-[13px] tabular-nums">
           <thead class="sticky top-0 z-[3] bg-surface-2">
             <tr>
               <th

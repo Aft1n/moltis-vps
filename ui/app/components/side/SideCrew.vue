@@ -13,8 +13,17 @@ const busy = computed(() => {
   const last = props.messages.at(-1)
   return !!last && (!!last.streaming || last.tool?.status === 'running')
 })
+// Plain-text excerpt of the soul: headings and markdown marks are dropped so it reads as a sentence, not source.
 const brief = computed(() => {
-  const s = (current.value?.soul ?? '').replace(/\s+/g, ' ').trim()
+  const strip = (l: string) => l
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/(\*\*|__|`)/g, '')
+    .replace(/(^|\s)[*_]([^*_\n]+)[*_](?=\s|[.,;:!?]|$)/g, '$1$2')
+    .replace(/^\s*(?:[-*+>]|\d+\.)\s+/, '')
+  const lines = (current.value?.soul ?? '').split('\n').map((l) => l.trim()).filter(Boolean)
+  const body = lines.filter((l) => !/^#{1,6}\s/.test(l))
+  const s = (body.length ? body : lines.map((l) => l.replace(/^#{1,6}\s+/, ''))).map(strip).join(' ').replace(/\s+/g, ' ').trim()
   return s.length > 140 ? `${s.slice(0, 140).trimEnd()}…` : s
 })
 
