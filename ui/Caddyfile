@@ -37,7 +37,7 @@
 	# Moltis behind the UI: API, WebSocket, shared links, auth callbacks, well-known, health.
 	@backend path /api/* /ws/* /share/* /auth/* /.well-known/* /health
 	handle @backend {
-		reverse_proxy {$MOLTIS_UPSTREAM:moltis:13131} {
+		reverse_proxy moltis:13131 {
 			# Keep the client's Host so passkeys and absolute links match the public origin,
 			# and pass the standard forwarding headers Caddy fills in from the request.
 			header_up Host {host}
