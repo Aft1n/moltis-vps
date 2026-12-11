@@ -7,7 +7,7 @@ import { useRoutines, cronExpr, SCHEDULE_PRESETS, TIMED_PRESETS } from '~/api/ro
 import { useModels, parseModelId, withReasoning } from '~/api/models'
 import { useSessions } from '~/api/sessions'
 import { errMsg } from '~/api/shared'
-import { deriveActivity } from '~/utils/activity'
+import { deriveActivity, deriveArtifacts } from '~/utils/activity'
 import { chatMedia, mediaList } from '~/utils/media'
 
 const route = useRoute()
@@ -60,12 +60,7 @@ const effort = computed<string>({
   set: (e) => applyModel(modelBase.value, e),
 })
 const { agents: crew, setSession } = useAgents()
-const currentAgentName = computed(() => crew.value.find((a) => a.id === session.value?.agentId)?.name || 'Default')
-const crewMenu = computed(() => crew.value.map((a) => ({ label: a.name, icon: 'lucide:user-round', onSelect: () => switchAgent(a.id) })))
-async function switchAgent(id: string) {
-  try { await setSession(key.value, id); toast.success('Crew switched', 'This chat is now answered by ' + (crew.value.find((a) => a.id === id)?.name || id)) }
-  catch (e) { toast.error("Couldn't switch crew member", errMsg(e)) }
-}
+
 const mentionAgent = ref('')
 const { projects, save: saveProject } = useProjects()
 const routines = useRoutines()
@@ -73,16 +68,11 @@ const projectOf = computed(() => projects.value.find((p) => p.id === session.val
 
 // Assign this chat to a workspace project (or create one on the spot).
 const canvasOpen = ref(false)
+const canvasWidth = ref(384)
 const dock = useTemplateRef<{ show: (question?: string) => void }>('dock')
 const canvasActivity = computed(() => deriveActivity(chat.messages))
-// Header status: only while the agent is working; tappable to open the dock.
-const canvasPill = computed<{ label: string } | null>(() => {
-  const a = canvasActivity.value
-  const n = a.steps.length
-  if (!chat.status.thinking && !chat.status.replying) return null
-  const browsing = /browser/.test(a.current?.name || '') || /browser/.test(a.steps.at(-1)?.toolName || '')
-  return { label: browsing ? 'browsing' : n ? `${n} step${n === 1 ? '' : 's'}` : 'thinking' }
-})
+const sideArtifacts = computed(() => deriveArtifacts(chat.messages))
+const sideCount = computed(() => canvasActivity.value.screenshots.length + sideArtifacts.value.length)
 function onBtw(e: Event) {
   dock.value?.show((e as CustomEvent<{ question?: string }>).detail?.question ?? '')
 }
@@ -338,7 +328,7 @@ function openImage(url: string, all?: { url: string; name?: string }[]) {
 </script>
 
 <template>
-  <div class="relative flex h-full flex-col transition-[padding] duration-300 ease-out" :class="canvasOpen ? 'md:pr-[384px]' : ''">
+  <div class="relative flex h-full flex-col transition-[padding] duration-300 ease-out" :class="canvasOpen ? 'md:pr-[var(--canvas-w)]' : ''" :style="{ '--canvas-w': `${canvasWidth}px` }">
     <header class="flex h-12 shrink-0 items-center gap-2 border-b border-line px-3 sm:px-5">
       <div class="flex min-w-0 flex-1 items-center gap-2">
         <h1 class="truncate text-[15px] font-semibold text-fg">{{ title }}</h1>
@@ -365,26 +355,17 @@ function openImage(url: string, all?: { url: string; name?: string }[]) {
           {{ chat.contextUsage.percent }}%
         </span>
       </UiTooltip>
-      <UiMenu :items="crewMenu" label="Who answers">
-        <template #trigger>
-          <UiButton size="sm" variant="soft" icon="lucide:users-round">{{ currentAgentName }}</UiButton>
-        </template>
-      </UiMenu>
       <button
-        v-if="canvasPill"
         type="button"
-        class="press flex h-8 shrink-0 items-center gap-1.5 rounded-pill border border-line bg-surface-2/60 pr-2.5 pl-1.5 text-[12px] font-medium text-muted transition-colors hover:border-line-strong hover:text-fg"
+        class="press relative flex h-8 shrink-0 items-center gap-1.5 rounded-pill border border-line bg-surface-2/60 px-2.5 text-[12px] font-medium text-muted transition-colors hover:border-line-strong hover:text-fg"
         aria-controls="canvas-dock"
         :aria-expanded="canvasOpen"
-        :aria-label="`Canvas: ${canvasPill.label}`"
-        @click="canvasOpen = true"
+        :aria-label="sideCount ? `Open side panel (${sideCount} artifacts)` : 'Open side panel'"
+        @click="canvasOpen = !canvasOpen"
       >
-        <UiOrb state="thinking" :size="18" />
-        <span class="tabular-nums max-sm:hidden">{{ canvasPill.label }}</span>
+        <Icon name="lucide:panel-right" class="size-4" aria-hidden="true" />
+        <span class="tabular-nums max-sm:hidden">{{ sideCount }}</span>
       </button>
-      <UiTooltip v-else text="Canvas: watch the agent work" side="bottom">
-        <UiIconButton icon="lucide:radar" label="Canvas" size="sm" :active="canvasOpen" @click="canvasOpen = !canvasOpen" />
-      </UiTooltip>
       <UiMenu :items="menu" label="Chat options" />
     </header>
 
@@ -435,6 +416,7 @@ function openImage(url: string, all?: { url: string; name?: string }[]) {
     <SideDock
       ref="dock"
       v-model:open="canvasOpen"
+      v-model:width="canvasWidth"
       :messages="chat.messages"
       :session-key="key"
       :status="{ replying: chat.status.replying, thinking: chat.status.thinking }"

@@ -6,7 +6,7 @@ import { useSessions } from '~/api/sessions'
 import { useProjects } from '~/api/projects'
 import { useRoutines, cronExpr, type CronJob, type CronSchedule } from '~/api/routines'
 
-const props = defineProps<{ sessionKey: string; lastPrompt: string }>()
+const props = withDefaults(defineProps<{ sessionKey: string; lastPrompt?: string; section?: 'project' | 'tasks' }>(), { lastPrompt: '', section: 'tasks' })
 
 const toast = useToast()
 const { confirm } = useConfirm()
@@ -92,7 +92,7 @@ function prefill() {
   if (prefilled.value) return
   prefilled.value = true
   draft.title = chatTitle.value.slice(0, 60)
-  draft.prompt = props.lastPrompt.slice(0, 1000)
+  draft.prompt = (props.lastPrompt || '').slice(0, 1000)
 }
 onMounted(prefill)
 watch(chatTitle, () => { if (!draft.title) draft.title = chatTitle.value.slice(0, 60) })
@@ -257,7 +257,7 @@ async function removeJob(j: CronJob) {
 <template>
   <div class="scroll-y h-full px-3 py-3">
     <div class="flex flex-col gap-4">
-      <section class="flex flex-col gap-2">
+      <section v-if="section === 'project'" class="flex flex-col gap-2">
         <div class="flex items-center gap-2 px-1">
           <h3 class="text-[10.5px] font-semibold tracking-wider text-faint uppercase">Project</h3>
         </div>
@@ -284,7 +284,7 @@ async function removeJob(j: CronJob) {
         </UiCard>
       </section>
 
-      <section class="flex flex-col gap-2">
+      <section v-if="section === 'tasks'" class="flex flex-col gap-2">
         <div class="flex items-center gap-2 px-1">
           <h3 class="text-[10.5px] font-semibold tracking-wider text-faint uppercase">Recurring task / reminder</h3>
         </div>

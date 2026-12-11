@@ -14,6 +14,7 @@ const emit = defineEmits<{
   image: [url: string, all: { url: string; name?: string }[]]
 }>()
 const open = defineModel<boolean>('open', { default: false })
+const width = defineModel<number>('width', { default: 384 })
 
 const desktop = useMediaQuery('(min-width: 768px)')
 const browserRequest = ref<BrowserHandoffRequest | null>(null)
@@ -44,6 +45,35 @@ function onBrowserOpen() {
   browserRequest.value = handoff.state.request
   open.value = true
 }
+const savedWidth = () => {
+  try {
+    const n = Number(localStorage.getItem('moltis:canvas-width'))
+    return n >= 360 && n <= 640 ? n : null
+  } catch { return null }
+}
+onMounted(() => {
+  const saved = savedWidth()
+  if (saved) width.value = saved
+})
+watch(width, (v) => {
+  try { localStorage.setItem('moltis:canvas-width', String(Math.round(v))) } catch { /* private mode */ }
+})
+// Desktop resize: drag the drawer's left edge; width persists.
+const resizing = ref(false)
+function startResize(e: PointerEvent) {
+  if (!desktop.value) return
+  resizing.value = true
+  ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+  e.preventDefault()
+}
+function moveResize(e: PointerEvent) {
+  if (!resizing.value) return
+  width.value = Math.min(640, Math.max(360, Math.round(window.innerWidth - e.clientX)))
+}
+function endResize() {
+  resizing.value = false
+}
+
 watch(open, (v) => {
   if (desktop.value) localStorage.setItem(STORAGE, v ? '1' : '0')
 })
@@ -154,8 +184,17 @@ defineExpose({ show })
       role="dialog"
       aria-label="Canvas"
       tabindex="-1"
-      class="absolute top-12 right-0 bottom-0 z-40 flex w-[384px] max-w-[92vw] flex-col overflow-hidden rounded-l-3xl border border-r-0 border-line glass shadow-lift outline-none"
+      class="absolute top-12 right-0 bottom-0 z-40 flex max-w-[92vw] flex-col overflow-hidden rounded-l-3xl border border-r-0 border-line glass shadow-lift outline-none"
+      :style="{ width: `${width}px` }"
     >
+      <div
+        class="absolute inset-y-0 left-0 z-10 w-1.5 cursor-col-resize touch-none hover:bg-accent/30"
+        aria-hidden="true"
+        @pointerdown="startResize"
+        @pointermove="moveResize"
+        @pointerup="endResize"
+        @pointercancel="endResize"
+      />
       <SideChatSidePanel
         :messages="messages"
         :session-key="sessionKey"
