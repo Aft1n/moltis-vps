@@ -13,6 +13,8 @@
 //   lone short Text -> callout, Button with a URL -> links, Image -> gallery, CheckBox -> checklist item,
 //   numeric data arrays under a chart-ish title -> chart. Depth ≤ 6, blocks ≤ 24, unknown components are
 //   skipped and the parser never throws.
+import { jsonrepair } from 'jsonrepair'
+
 export interface GenBlock {
   type: 'stat' | 'chart' | 'table' | 'checklist' | 'timeline' | 'cards' | 'progress' | 'kv' | 'callout' | 'gallery' | 'links' | 'html'
     | 'actions' | 'choices' | 'gauge' | 'donut' | 'heatmap' | 'kanban' | 'quote' | 'audio' | 'diff' | 'map' | 'embed'
@@ -144,7 +146,13 @@ const str = (v: unknown): string => (typeof v === 'string' ? v : typeof v === 'n
 /** Parse a ui block body. Native `{blocks:[...]}` / `[...]`, or A2UI-ish `{components:[...]}`. */
 export function parseGenUi(raw: string): GenBlock[] {
   let data: unknown
-  try { data = JSON.parse(raw) } catch { return [] }
+  try {
+    data = JSON.parse(raw)
+  } catch {
+    // Models emit valid-looking JSON with a stray `] }`, trailing comma or smart quotes.
+    // Repair the text, then re-validate; the allowlist below still decides what can render.
+    try { data = JSON.parse(jsonrepair(raw)) } catch { return [] }
+  }
   try {
     if (Array.isArray(data)) {
       // A2UI streams arrive as a list of envelope messages; anything else is a native block list.

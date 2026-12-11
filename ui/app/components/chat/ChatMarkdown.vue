@@ -43,7 +43,7 @@ const props = defineProps<{ text: string; streaming?: boolean }>()
 const genEnabled = ref(true)
 const genVariant = ref<'native' | 'a2ui'>('native')
 const tick = ref(0)
-interface Segment { kind: 'md' | 'ui'; html?: string; blocks?: GenBlock[]; raw?: string }
+interface Segment { kind: 'md' | 'ui' | 'ui-error'; html?: string; blocks?: GenBlock[]; raw?: string }
 const segments = computed<Segment[]>(() => {
   if (!genEnabled.value) return [{ kind: 'md', html: renderMarkdown(props.text || '') }]
   const out: Segment[] = []
@@ -51,7 +51,8 @@ const segments = computed<Segment[]>(() => {
     if (seg.kind === 'md') out.push({ kind: 'md', html: renderMarkdown(seg.text) })
     else {
       const blocks = parseGenUi(seg.text)
-      out.push(blocks.length ? { kind: 'ui', blocks } : { kind: 'md', html: renderMarkdown('```' + (seg.lang || 'ui') + '\n' + seg.text + '```') })
+      // Never let a malformed fence leak into the prose: show a compact card instead.
+      out.push(blocks.length ? { kind: 'ui', blocks } : { kind: 'ui-error', raw: seg.text })
     }
   }
   return out
@@ -96,6 +97,13 @@ watch([segments, tick, () => props.streaming], () => nextTick(highlight), { flus
 onMounted(highlight)
 
 const toast = useToast()
+function copyRaw(raw?: string) {
+  if (!raw) return
+  navigator.clipboard?.writeText(raw).then(
+    () => toast.success('Raw UI data copied'),
+    () => toast.error('Could not copy'),
+  )
+}
 function onClick(e: MouseEvent) {
   const el = e.target as HTMLElement
   const copy = el.closest<HTMLElement>('[data-copy]')
@@ -137,7 +145,15 @@ function onError(e: Event) {
     <template v-for="(seg, si) in segments" :key="si">
       <!-- eslint-disable-next-line vue/no-v-html -- sanitized by DOMPurify -->
       <div v-if="seg.kind === 'md'" v-html="seg.html" />
-      <ChatGenUi v-else-if="seg.blocks?.length" :blocks="seg.blocks" :variant="genVariant" class="my-2" @image="(u) => emit('image', u)" @action="(t) => emit('action', t)" />
+      <ChatGenUi v-else-if="seg.kind === 'ui' && seg.blocks?.length" :blocks="seg.blocks" :variant="genVariant" class="my-2" @image="(u) => emit('image', u)" @action="(t) => emit('action', t)" />
+      <div v-else-if="seg.kind === 'ui-error'" class="my-2 flex flex-wrap items-center gap-3 rounded-2xl border border-line bg-surface-2/60 px-3.5 py-3">
+        <Icon name="lucide:triangle-alert" class="size-4 shrink-0 text-warning" aria-hidden="true" />
+        <span class="min-w-0 flex-1">
+          <span class="block text-[13px] font-medium text-fg">Visual content failed to render</span>
+          <span class="block text-[12px] text-muted">The reply's UI data was malformed, so it was not shown on the page.</span>
+        </span>
+        <UiButton size="sm" variant="soft" icon="lucide:copy" @click="copyRaw(seg.raw)">Copy raw JSON</UiButton>
+      </div>
     </template>
   </div>
 </template>

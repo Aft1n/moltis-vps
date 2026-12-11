@@ -7,6 +7,7 @@
     "build": "nuxt generate",
     "preview": "nuxt preview",
     "typecheck": "nuxt typecheck",
+    "test:genui": "node scripts/genui-check.ts",
     "postinstall": "nuxt prepare"
   },
   "dependencies": {
@@ -22,6 +23,7 @@
     "@vueuse/core": "^15.1.0",
     "@vueuse/nuxt": "^15.1.0",
     "dompurify": "^3.5.1",
+    "jsonrepair": "^3.15.0",
     "markdown-it": "^15.0.3",
     "motion-v": "^2.14.0",
     "nuxt": "^4.7.1",
