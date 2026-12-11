@@ -48,7 +48,7 @@ watch(running, (r) => { if (r) open.value = true })
         :agent-emoji="agentEmoji"
         :show-avatar="false"
         :can-retry="false"
-        @image="(u, all) => emit('image', u, all)"
+        @image="(u, all) => emit('image', u, all ?? allImages)"
         @dismiss="emit('dismiss', m.id)"
       />
       <button

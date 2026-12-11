@@ -38,6 +38,7 @@ function getHighlighter() {
 
 <script setup lang="ts">
 import { parseGenUi, splitGenUi, type GenBlock } from '~/utils/genui'
+import { blocksMedia, markBroken, type Media } from '~/utils/media'
 
 const props = defineProps<{ text: string; streaming?: boolean }>()
 const genEnabled = ref(true)
@@ -61,7 +62,7 @@ onMounted(() => { try {
     genEnabled.value = localStorage.getItem('moltis-genui-enabled') !== '0'
     genVariant.value = localStorage.getItem('moltis-genui') === 'a2ui' ? 'a2ui' : 'native'
   } catch { /* private mode */ } })
-const emit = defineEmits<{ image: [src: string]; action: [text: string] }>()
+const emit = defineEmits<{ image: [src: string, all?: Media[]]; action: [text: string] }>()
 const root = useTemplateRef<HTMLElement>('root')
 const html = ref('')
 let raf = 0
@@ -104,6 +105,18 @@ function copyRaw(raw?: string) {
     () => toast.error('Could not copy'),
   )
 }
+// Every image this reply can show, so the viewer opens with the whole set and swiping works.
+function replyImages(): Media[] {
+  const out: Media[] = []
+  for (const seg of segments.value) {
+    if (seg.kind === 'ui') out.push(...blocksMedia(seg.blocks ?? []))
+    else if (seg.html) {
+      for (const m of seg.html.matchAll(/<img[^>]+src="([^"]+)"/g)) out.push({ url: m[1]!.replace(/&amp;/g, '&') })
+    }
+  }
+  return out
+}
+
 function onClick(e: MouseEvent) {
   const el = e.target as HTMLElement
   const copy = el.closest<HTMLElement>('[data-copy]')
@@ -117,7 +130,8 @@ function onClick(e: MouseEvent) {
   }
   if (el.tagName === 'IMG') {
     e.preventDefault()
-    emit('image', (el as HTMLImageElement).src)
+    const src = (el as HTMLImageElement).src
+    emit('image', src, replyImages())
   }
 }
 
@@ -127,6 +141,7 @@ const BROKEN_ICON = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none"
 function onError(e: Event) {
   const img = e.target as HTMLImageElement | null
   if (!img || img.tagName !== 'IMG' || img.classList.contains('md-img-broken')) return
+  markBroken(img.currentSrc || img.src)
   const link = document.createElement('a')
   link.href = img.currentSrc || img.src
   link.target = '_blank'

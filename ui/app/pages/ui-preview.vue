@@ -1,8 +1,19 @@
 <script setup lang="ts">
 import { SAMPLES, SAMPLE_HTML } from '~/utils/genui-samples'
+import { blocksMedia, mediaList, type Media } from '~/utils/media'
 import type { GenBlock } from '~/utils/genui'
 const variant = useLocalStorage<'native' | 'a2ui'>('moltis-genui-preview', 'native')
 const blocks = computed(() => SAMPLES)
+
+// The gallery here is a real image surface: it opens the same viewer as chat, with every
+// gallery image in the sample set so swiping can be tried without asking a model.
+const lightbox = reactive({ open: false, index: 0, images: [] as Media[] })
+function openImage(url: string, all?: Media[]) {
+  const list = mediaList(url, blocksMedia(SAMPLES), all)
+  lightbox.images = list
+  lightbox.index = Math.max(0, list.findIndex((i) => i.url === url))
+  lightbox.open = true
+}
 
 // Harness: bot-wall handoff card, the Canvas dock it opens, and XSS-safety checks.
 const browserSample: GenBlock[] = [{ type: 'browser', url: 'https://example.com/checkout', title: 'Example checkout', reason: 'Cloudflare asks for a human check', site: 'example.com' }]
@@ -31,7 +42,7 @@ function apply(v: 'native' | 'a2ui') {
         <UiButton size="sm" variant="solid" @click="apply(variant)">Use {{ variant }} for chat</UiButton>
       </UiCard>
       <div class="flex flex-col gap-3 rounded-3xl border border-line bg-surface/50 p-4">
-        <ChatGenUi :blocks="blocks" :variant="variant" @action="(t) => toast.info('Action chip', t)" />
+        <ChatGenUi :blocks="blocks" :variant="variant" @image="openImage" @action="(t) => toast.info('Action chip', t)" />
       </div>
       <div class="rounded-3xl border border-dashed border-line p-4">
         <p class="mb-2 text-[12.5px] text-faint">Sandboxed HTML artifact (only renders when the HTML renderer is enabled):</p>
@@ -56,8 +67,9 @@ function apply(v: 'native' | 'a2ui') {
         session-key="main"
         :status="{ replying: false, thinking: false }"
         @action="onAction"
-        @image="() => {}"
+        @image="openImage"
       />
+      <ChatLightbox v-model:open="lightbox.open" v-model:index="lightbox.index" :images="lightbox.images" />
     </div>
   </UiPage>
 </template>

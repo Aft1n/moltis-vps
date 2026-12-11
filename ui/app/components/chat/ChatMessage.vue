@@ -5,7 +5,7 @@ interface Media { url: string; name?: string }
 const props = defineProps<{ msg: ChatMessage; sessionKey: string; agentEmoji?: string; canRetry?: boolean; showAvatar?: boolean; feedback?: boolean }>()
 const emit = defineEmits<{
   retry: []; fork: []; share: []; continue: []; speak: []; edit: [text: string]; dismiss: []
-  rate: [signal: 'positive' | 'negative']; image: [url: string, all: Media[]]; action: [text: string]
+  rate: [signal: 'positive' | 'negative']; image: [url: string, all?: Media[]]; action: [text: string]
   cancelQueued: []
   quote: [text: string, kind: 'reply' | 'ask' | 'memory']
 }>()
@@ -69,8 +69,9 @@ const actions = computed(() => {
   }
   return a
 })
-function openImage(url: string) {
-  emit('image', url, images.value)
+function openImage(url: string, all?: Media[]) {
+  // What this bubble knows: its own attachments plus whatever the markdown reply collected.
+  emit('image', url, all?.length ? all : images.value)
 }
 </script>
 

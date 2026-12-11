@@ -8,6 +8,7 @@ import { useModels, parseModelId, withReasoning } from '~/api/models'
 import { useSessions } from '~/api/sessions'
 import { errMsg } from '~/api/shared'
 import { deriveActivity } from '~/utils/activity'
+import { chatMedia, mediaList } from '~/utils/media'
 
 const route = useRoute()
 const chat = useChatStore()
@@ -326,9 +327,12 @@ const menu = computed(() => [
 
 // ── lightbox ──
 const lightbox = reactive({ open: false, index: 0, images: [] as { url: string; name?: string }[] })
-function openImage(url: string, all: { url: string; name?: string }[]) {
-  lightbox.images = all.length ? all : [{ url }]
-  lightbox.index = Math.max(0, lightbox.images.findIndex((i) => i.url === url))
+// Every surface in the chat (frames, markdown, galleries, Canvas, Chat info) opens the one viewer
+// with the chat's whole media list, so swiping crosses the conversation instead of one bubble.
+function openImage(url: string, all?: { url: string; name?: string }[]) {
+  const list = mediaList(url, chatMedia(chat.messages), all)
+  lightbox.images = list
+  lightbox.index = Math.max(0, list.findIndex((i) => i.url === url))
   lightbox.open = true
 }
 </script>

@@ -72,11 +72,12 @@ function sessionTime(ts: number): string {
 }
 
 import GenTable from '~/components/chat/GenTable.vue'
+import { markBroken } from '~/utils/media'
 
 const props = withDefaults(defineProps<{ blocks: GenBlock[]; variant?: 'native' | 'a2ui' }>(), { variant: 'native' })
 const expandedTable = ref<GenBlock | null>(null)
 useEventListener(window, 'keydown', (e: KeyboardEvent) => { if (e.key === 'Escape' && expandedTable.value) expandedTable.value = null })
-const emit = defineEmits<{ image: [url: string]; action: [text: string] }>()
+const emit = defineEmits<{ image: [url: string, all?: { url: string; name?: string }[]]; action: [text: string] }>()
 
 // A source the browser refused (CSP, 404, offline) still needs something tappable.
 const broken = ref<Record<string, true>>({})
@@ -678,8 +679,8 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
             <Icon name="lucide:external-link" class="size-3.5" aria-hidden="true" />
           </a>
           <button v-else type="button" class="press block min-w-0 overflow-hidden rounded-xl border border-line bg-surface-2"
-            :aria-label="`Open ${img.name || 'image'}`" @click="emit('image', img.url)">
-            <img :src="img.url" :alt="img.name || 'Image'" class="block h-auto max-h-60 w-full object-contain" loading="lazy" decoding="async" @error="broken[img.url] = true">
+            :aria-label="`Open ${img.name || 'image'}`" @click="emit('image', img.url, (b.images || []).slice(0, 9))">
+            <img :src="img.url" :alt="img.name || 'Image'" class="block h-auto max-h-60 w-full object-contain" loading="lazy" decoding="async" @error="broken[img.url] = true; markBroken(img.url)">
           </button>
         </template>
       </div>

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { markBroken } from '~/utils/media'
+
 const props = withDefaults(defineProps<{ url: string; kind?: 'image' | 'audio' | 'video' | 'file'; name?: string; size?: number; mime?: string; compact?: boolean }>(), { kind: 'image' })
 const emit = defineEmits<{ open: [] }>()
 const loaded = ref(false)
@@ -45,7 +47,7 @@ const fileIcon = computed(() => {
       decoding="async"
       :class="['block transition-[opacity,scale] duration-500 group-hover:scale-[1.02]', compact ? 'size-full object-cover' : 'h-auto w-full max-h-[min(70vh,26rem)] object-contain', loaded ? 'opacity-100' : 'min-h-40 w-full opacity-0']"
       @load="loaded = true"
-      @error="failed = true"
+      @error="failed = true; markBroken(url)"
     >
   </button>
   <div v-else-if="kind === 'audio'" class="flex w-full max-w-sm items-center gap-3 rounded-2xl border border-line bg-surface-2 p-2.5 pr-3">

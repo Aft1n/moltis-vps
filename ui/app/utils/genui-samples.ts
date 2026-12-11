@@ -44,10 +44,14 @@ export const SAMPLES: GenBlock[] = [
   { type: 'summary', headline: 'Ship it: typecheck and generate passed', points: ['All 14 block types render on mobile', 'Charts stay SVG-only, no chart lib', 'Release asset updated after CI'], tone: 'success' },
   { type: 'gantt', title: 'Migration', tasks: [{ label: 'Schema', start: '2026-10-05', end: '2026-10-09' }, { label: 'Backfill', start: '2026-10-08', end: '2026-10-16' }, { label: 'Cutover', start: '2026-10-17', end: '2026-10-20' }] },
   { type: 'matrix', title: 'Risk vs impact', xAxis: 'impact →', yAxis: 'risk →', items: [{ label: 'Auth rewrite', x: 0.9, y: 0.8 }, { label: 'Copy pass', x: 0.3, y: 0.2 }, { label: 'Cache', x: 0.7, y: 0.45 }, { label: 'Docs', x: 0.35, y: 0.6 }] },
-  // Remote images prove the CSP allows them; the last URL exercises the broken-image fallback.
+  // Five photos with different shapes (panorama, 4:3, 3:4) prove the viewer contains any image;
+  // the last URL exercises the broken-image fallback and stays out of the swipe list.
   { type: 'gallery', images: [
-    { url: 'https://upload.wikimedia.org/wikipedia/commons/b/b1/Fort_pafos.jpg', name: 'Paphos fort' },
     { url: 'https://upload.wikimedia.org/wikipedia/commons/thumb/7/72/Paphos_panorama_-_Cyprus_-_3_May_2015.jpg/960px-Paphos_panorama_-_Cyprus_-_3_May_2015.jpg', name: 'Paphos panorama' },
+    { url: 'https://upload.wikimedia.org/wikipedia/commons/thumb/f/fb/Tombs_of_the_Kings_%28Paphos%29.jpg/960px-Tombs_of_the_Kings_%28Paphos%29.jpg', name: 'Tombs of the Kings' },
+    { url: 'https://upload.wikimedia.org/wikipedia/commons/thumb/3/32/Chypre_Agios_Neofytos_Monastere_Troglodyte_-_panoramio.jpg/960px-Chypre_Agios_Neofytos_Monastere_Troglodyte_-_panoramio.jpg', name: 'Agios Neofytos (portrait)' },
+    { url: 'https://upload.wikimedia.org/wikipedia/commons/thumb/d/d8/Coral_Bay%2C_Cyprus.jpg/960px-Coral_Bay%2C_Cyprus.jpg', name: 'Coral Bay' },
+    { url: 'https://upload.wikimedia.org/wikipedia/commons/thumb/f/f5/Avakas_Gorge_kz11.jpg/960px-Avakas_Gorge_kz11.jpg', name: 'Avakas Gorge (portrait)' },
     { url: 'https://images.example.invalid/missing.jpg', name: 'Missing image (fallback)' },
   ] },
   { type: 'browser', url: 'https://example.com/checkout', title: 'Example checkout', reason: 'Cloudflare asks for a human check', site: 'example.com' },
