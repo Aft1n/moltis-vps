@@ -104,7 +104,7 @@ const hasDetails = computed(() => !!(props.reasoning || argsJson.value || result
     <div :class="['grid transition-[grid-template-rows] duration-400 ease-[var(--ease-out)]', open ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]']">
       <div class="min-h-0 overflow-hidden">
         <div class="flex flex-col gap-2 border-t border-line p-3">
-          <p v-if="reasoning" class="border-l-2 border-accent/40 pl-3 text-[13px] leading-relaxed whitespace-pre-wrap text-muted">{{ reasoning }}</p>
+          <p v-if="reasoning" class="rounded-xl bg-surface-2/40 px-3 py-2 text-[13px] leading-relaxed whitespace-pre-wrap text-muted">{{ reasoning }}</p>
           <p v-if="errorText" class="rounded-xl bg-danger-soft px-3 py-2 text-[13px] text-danger">{{ errorText }}</p>
           <UiCode v-if="argsJson" :code="argsJson" lang="input" max-height="14rem" />
           <UiCode v-if="result?.stdout" :code="result.stdout.replace(/\n+$/, '')" lang="output" max-height="18rem" />

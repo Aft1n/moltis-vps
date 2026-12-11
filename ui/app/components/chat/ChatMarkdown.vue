@@ -191,7 +191,8 @@ function onError(e: Event) {
 .md a:hover { text-decoration-thickness: 2px; }
 .md strong { font-weight: 650; }
 .md hr { border: 0; height: 1px; background: var(--c-line); margin: 1.4em 0; }
-.md blockquote { border-left: 3px solid var(--c-accent); padding: 0.1em 0 0.1em 0.9em; color: var(--c-muted); }
+.md blockquote { position: relative; padding: 0.45em 0.9em 0.45em 2.2em; color: var(--c-muted); background: var(--c-surface-2); border-radius: 0.7em; }
+.md blockquote::before { content: '“'; position: absolute; left: 0.55em; top: 0.1em; font-size: 1.6em; line-height: 1; color: var(--c-accent); }
 .md :not(pre) > code { font-family: var(--font-mono); font-size: 0.86em; background: var(--c-surface-3); padding: 0.12em 0.4em; border-radius: 0.4em; }
 .md img { max-width: 100%; height: auto; object-fit: contain; border-radius: 1rem; cursor: zoom-in; border: 1px solid var(--c-line); }
 .md .md-img-broken { display: inline-flex; max-width: 100%; align-items: center; gap: 0.4em; padding: 0.35em 0.7em; border: 1px dashed var(--c-line); border-radius: 0.7em; color: var(--c-muted); font-size: 0.92em; text-decoration: none; vertical-align: middle; }

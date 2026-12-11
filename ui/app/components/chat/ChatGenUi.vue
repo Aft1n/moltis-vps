@@ -142,6 +142,20 @@ const toneClass: Record<string, string> = {
   danger: 'border-danger/40 bg-danger-soft text-danger',
   neutral: 'border-line bg-surface-2 text-muted',
 }
+const toneIcons: Record<string, string> = {
+  success: 'lucide:check-circle-2',
+  warning: 'lucide:alert-triangle',
+  danger: 'lucide:x-circle',
+  neutral: 'lucide:info',
+}
+const toneChips: Record<string, string> = {
+  success: 'bg-success-soft text-success',
+  warning: 'bg-warning-soft text-warning',
+  danger: 'bg-danger-soft text-danger',
+  neutral: 'bg-surface-3 text-muted',
+}
+function toneIcon(tone: string | undefined) { return toneIcons[tone || 'neutral'] || toneIcons.neutral! }
+function toneChip(tone: string | undefined) { return toneChips[tone || 'neutral'] || toneChips.neutral! }
 
 // One chart component draws line/bar/spark with inline SVG; no chart library, tokens only.
 function chartPath(values: (number | null)[], w: number, h: number, min: number, max: number, kind: GenBlock['kind']) {
@@ -654,7 +668,7 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
       <div v-else-if="b.type === 'cards'" class="grid gap-2 sm:grid-cols-2">
         <component :is="c.to ? 'NuxtLink' : 'div'" v-for="(c, ci) in b.cards || []" :key="ci" :to="c.to"
           class="press flex items-start gap-3 rounded-2xl border border-line bg-surface-2/60 p-3.5 transition-colors hover:border-accent/40">
-          <Icon :name="c.icon || 'lucide:sparkles'" class="mt-0.5 size-4.5 shrink-0 text-accent" aria-hidden="true" />
+          <Icon v-if="c.icon" :name="c.icon" class="mt-0.5 size-4.5 shrink-0 text-accent" aria-hidden="true" />
           <span class="min-w-0">
             <span class="block text-[14px] font-medium text-fg">{{ c.title }}</span>
             <span v-if="c.text" class="mt-0.5 block text-[12.5px] leading-relaxed text-muted">{{ c.text }}</span>
@@ -678,7 +692,7 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
 
       <!-- callout -->
       <div v-else-if="b.type === 'callout'" :class="['flex items-start gap-2.5 rounded-2xl border px-3.5 py-3 text-[13.5px]', toneClass[b.tone || 'neutral']]">
-        <Icon name="lucide:info" class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+        <Icon :name="toneIcon(b.tone)" class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
         <div class="min-w-0"><p v-if="b.title" class="font-semibold">{{ b.title }}</p><p class="leading-relaxed">{{ b.text }}</p></div>
       </div>
 
@@ -928,16 +942,21 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
         <p v-if="b.verdict" class="mt-2 rounded-xl border border-accent/40 bg-accent-soft px-3 py-2 text-[12.5px] text-fg"><span class="font-semibold">Verdict:</span> {{ b.verdict }}</p>
       </UiCard>
 
-      <!-- summary: TL;DR card -->
-      <div v-else-if="b.type === 'summary'" :class="['rounded-2xl border-l-4 px-4 py-3',
-        b.tone === 'warning' ? 'border-warning bg-warning-soft' : b.tone === 'danger' ? 'border-danger bg-danger-soft' : b.tone === 'success' ? 'border-success bg-success-soft' : 'border-accent bg-accent-soft/40']">
-        <p class="text-[10.5px] font-semibold tracking-wide text-faint uppercase">TL;DR</p>
-        <p class="mt-0.5 text-[15px] font-medium text-fg">{{ b.headline || b.title }}</p>
-        <ul class="mt-1.5 flex flex-col gap-1">
-          <li v-for="(p, pi) in b.points || []" :key="pi" class="flex gap-2 text-[13px] leading-relaxed text-muted">
-            <span class="shrink-0 text-accent" aria-hidden="true">•</span><span class="min-w-0">{{ p }}</span>
-          </li>
-        </ul>
+      <!-- summary: quiet surface card, tone icon, headline -->
+      <div v-else-if="b.type === 'summary'" class="rounded-2xl border border-line bg-surface-2/50 px-3.5 py-3">
+        <div class="flex items-start gap-2.5">
+          <span :class="['grid size-7 shrink-0 place-items-center rounded-lg', toneChip(b.tone)]">
+            <Icon :name="toneIcon(b.tone)" class="size-4" aria-hidden="true" />
+          </span>
+          <div class="min-w-0 flex-1">
+            <p class="text-[15px] font-medium text-fg">{{ b.headline || b.title }}</p>
+            <ul class="mt-1.5 flex flex-col gap-1">
+              <li v-for="(p, pi) in b.points || []" :key="pi" class="flex gap-2 text-[13px] leading-relaxed text-muted">
+                <span class="shrink-0 text-faint" aria-hidden="true">·</span><span class="min-w-0">{{ p }}</span>
+              </li>
+            </ul>
+          </div>
+        </div>
       </div>
 
       <!-- gantt: bars on a relative timeline -->
@@ -974,9 +993,10 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
         </svg>
       </UiCard>
 
-      <!-- quote -->
-      <blockquote v-else-if="b.type === 'quote'" class="rounded-2xl border-l-4 border-accent bg-accent-soft/40 py-3 pr-4 pl-4">
-        <p class="text-[15px] leading-relaxed text-fg italic">“{{ b.text }}”</p>
+      <!-- quote: typographic mark and attribution, no stripe -->
+      <blockquote v-else-if="b.type === 'quote'" class="relative rounded-2xl border border-line bg-surface-2/40 py-3 pr-4 pl-10">
+        <span class="absolute top-1.5 left-3 text-[26px] leading-none text-accent" aria-hidden="true">“</span>
+        <p class="text-[15px] leading-relaxed text-fg">{{ b.text }}</p>
         <p v-if="b.by" class="mt-1.5 text-[12px] text-faint">— {{ b.by }}</p>
       </blockquote>
 
