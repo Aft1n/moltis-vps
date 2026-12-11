@@ -218,276 +218,79 @@ services:
     environment:
       MOLTIS_UPSTREAM: moltis:13131
       SERVICE_FQDN_UI_8080: '${SERVICE_FQDN_UI_8080:-}'
-    volumes:
-      - ui-site:/srv
-      - type: bind
-        source: ./ui/Caddyfile
-        target: /etc/caddy/Caddyfile
-        read_only: true
-        content: |
-            {
-            	# TLS is terminated in front of this container (Coolify ingress / Tailscale Serve),
-            	# so never try ACME or the HTTP->HTTPS redirect here.
-            	auto_https off
-            	# The container runs as a non-root user with no need for the admin API.
-            	admin off
-            }
-
-            :8080 {
-            	# Compress text responses. zstd first (all modern browsers), gzip as the fallback.
-            	encode zstd gzip
-
-            	header {
-            		# Ignored over plain HTTP, correct once the ingress serves HTTPS.
-            		Strict-Transport-Security "max-age=31536000; includeSubDomains"
-            		X-Content-Type-Options "nosniff"
-            		X-Frame-Options "DENY"
-            		Referrer-Policy "strict-origin-when-cross-origin"
-            		Permissions-Policy "camera=(), geolocation=(), microphone=(self), payment=()"
-            		# `unsafe-inline` is required: Nuxt injects the pre-paint theme script and Vue
-            		# writes inline styles. Asset, media and API origins are the same host only.
-            		Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'self' ws: wss:; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
-            		# Don't advertise the proxy.
-            		-Server
-            	}
-
-            	# Content-addressed build assets: safe to cache for a year.
-            	@immutable path /_nuxt/* /icons/*
-            	header @immutable Cache-Control "public, max-age=31536000, immutable"
-
-            	# Entry points that must revalidate so a new deploy lands: SPA shell, service worker,
-            	# web app manifest ("/" serves index.html through try_files below).
-            	@volatile path / /index.html /*.html /service-worker.js /sw.js /sw/* /manifest.webmanifest /registerSW.js
-            	header @volatile Cache-Control "no-cache"
-
-            	# Moltis behind the UI: API, WebSocket, shared links, auth callbacks, well-known, health.
-            	@backend path /api/* /ws/* /share/* /auth/* /.well-known/* /health
-            	handle @backend {
-            		reverse_proxy {$MOLTIS_UPSTREAM:moltis:13131} {
-            			# Keep the client's Host so passkeys and absolute links match the public origin,
-            			# and pass the standard forwarding headers Caddy fills in from the request.
-            			header_up Host {host}
-            			header_up X-Forwarded-For {client_ip}
-            			header_up X-Forwarded-Proto {scheme}
-            			header_up X-Forwarded-Host {host}
-
-            			# Long-lived streams (agent turns, SSE, WebSocket): never buffer.
-            			flush_interval -1
-            			transport http {
-            				dial_timeout 5s
-            				# No read/write deadline: a turn or socket may stay open for hours.
-            				read_timeout 0
-            				write_timeout 0
-            			}
-            		}
-            	}
-
-            	# Everything else is the SPA: files from /srv, unknown paths fall back to index.html.
-            	handle {
-            		root * /srv
-            		try_files {path} /index.html
-            		file_server
-            	}
-            }
-    healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
-      interval: 30s
-      timeout: 5s
-      retries: 5
-      start_period: 20s
-
-  # Local speech output. Kokoro served behind an OpenAI-compatible
-  # /v1/audio/speech endpoint, so Moltis needs no key and no external TTS.
-  # CPU only; the voice models are baked into the image, no volume. Moltis
-  # reaches it as http://tts:8880/v1 on the compose network; no ports published.
-  tts:
-    image: ghcr.io/remsky/kokoro-fastapi-cpu:latest
-    pull_policy: always
-    restart: unless-stopped
-    environment:
-      DEVICE_TYPE: cpu
-    healthcheck:
-      test: [CMD-SHELL, 'curl -Ssf http://localhost:8880/health || exit 1']
-      interval: 30s
-      timeout: 10s
-      retries: 5
-      # Cold start on a small CPU box loads the voice pack; don't restart-loop it.
-      start_period: 240s
-
-  # OPTIONAL: Deepgram Aura behind the same OpenAI speech API, for when a DEEPGRAM_API_KEY
-  # exists. Moltis has no native Deepgram TTS provider (its TTS enum is elevenlabs/openai/
-  # google/piper/coqui; Deepgram only appears for STT), so this ~60-line stdlib adapter
-  # translates OpenAI /v1/audio/speech -> Deepgram /v1/speak. Not started by default:
-  # `profiles` keeps it out of a plain `up`. Enable with COMPOSE_PROFILES=tts-deepgram and
-  # point Moltis at it (TTS_BASE_URL=http://tts-deepgram:8090/v1, TTS_MODEL=aura-2-thalia-en).
-  # No published ports; keyless mode returns 503 instead of crashing.
-  tts-deepgram:
-    profiles: ['tts-deepgram']
-    image: python:3.12-alpine
-    restart: unless-stopped
-    environment:
-      DEEPGRAM_API_KEY: '${DEEPGRAM_API_KEY:-}'
-      # Voice used when the request carries no aura-* model/voice. Deepgram's own default
-      # (aura-asteria-en) applies if this is unset too.
-      DEEPGRAM_TTS_MODEL: '${DEEPGRAM_TTS_MODEL:-aura-asteria-en}'
-      # Aura-1/Aura-2 cap a single request at 2000 characters (Deepgram docs).
-      MAX_CHARS: '2000'
+    # Coolify's compose store drops inline `content:` bind payloads on update (the file keeps
+    # reverting to a stale copy), so the Caddyfile is written by our own startup script instead.
+    entrypoint: ['/bin/sh', '-c']
     command:
-      - sh
-      - -c
       - |
-        set -e
-        cat > /tmp/proxy.py <<'PY'
-        import json, os
-        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-        from urllib.parse import quote
-        from urllib.request import Request, urlopen
-        from urllib.error import HTTPError
-
-        KEY = os.environ.get("DEEPGRAM_API_KEY", "").strip()
-        BASE = os.environ.get("DEEPGRAM_BASE_URL", "https://api.deepgram.com").rstrip("/")
-        DEFAULT_MODEL = os.environ.get("DEEPGRAM_TTS_MODEL", "aura-asteria-en")
-        MAX_CHARS = int(os.environ.get("MAX_CHARS", "2000"))
-        PORT = int(os.environ.get("PORT", "8090"))
-        # OpenAI response_format -> Deepgram encoding (docs: mp3 default, linear16 = WAV)
-        ENCODING = {"mp3": "mp3", "wav": "linear16", "opus": "opus", "flac": "flac", "aac": "aac"}
-        CTYPE = {"mp3": "audio/mpeg", "wav": "audio/wav", "opus": "audio/ogg", "flac": "audio/flac", "aac": "audio/aac"}
-
-
-        class Handler(BaseHTTPRequestHandler):
-            protocol_version = "HTTP/1.1"
-
-            def reply(self, code, body, ctype="application/json"):
-                self.send_response(code)
-                self.send_header("content-type", ctype)
-                self.send_header("content-length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-
-            def fail(self, code, message, etype="invalid_request_error"):
-                self.reply(code, json.dumps({"error": {"message": message, "type": etype}}).encode())
-
-            def do_GET(self):
-                if self.path.rstrip("/") == "/health":
-                    ok = bool(KEY)
-                    return self.reply(200 if ok else 503, json.dumps({"status": "ok" if ok else "no_key"}).encode())
-                self.fail(404, "not found", "not_found")
-
-            def do_POST(self):
-                if self.path.rstrip("/") != "/v1/audio/speech":
-                    return self.fail(404, "not found", "not_found")
-                try:
-                    body = json.loads(self.rfile.read(int(self.headers.get("content-length") or 0)) or b"{}")
-                except Exception:
-                    return self.fail(400, "invalid JSON body")
-                text = body.get("input", body.get("text"))
-                if not isinstance(text, str) or not text.strip():
-                    return self.fail(400, "'input' must be a non-empty string")
-                if len(text) > MAX_CHARS:
-                    return self.fail(400, f"text is {len(text)} characters, Deepgram Aura accepts at most {MAX_CHARS}", "context_length_exceeded")
-                if not KEY:
-                    return self.fail(503, "DEEPGRAM_API_KEY is not set on the tts-deepgram service", "configuration_error")
-                fmt = body.get("response_format") or body.get("format") or "mp3"
-                if fmt not in ENCODING:
-                    return self.fail(400, f"unsupported response_format '{fmt}' (mp3, wav, opus, flac, aac)")
-                model = next((m for m in (body.get("model"), body.get("voice")) if isinstance(m, str) and m.startswith("aura")), DEFAULT_MODEL)
-                req = Request(f"{BASE}/v1/speak?model={quote(model)}&encoding={ENCODING[fmt]}", method="POST",
-                              data=json.dumps({"text": text}).encode(),
-                              headers={"Authorization": f"Token {KEY}", "Content-Type": "application/json"})
-                try:
-                    with urlopen(req, timeout=60) as resp:
-                        audio, ctype = resp.read(), CTYPE[fmt]
-                except HTTPError as e:
-                    detail = e.read() or b"{}"
-                    print(f"deepgram {e.code}: {detail[:200]!r}", flush=True)
-                    return self.reply(e.code, detail, e.headers.get("content-type", "application/json"))
-                except Exception as e:
-                    return self.fail(502, f"deepgram unreachable: {e}", "upstream_error")
-                print(f"speak model={model} enc={ENCODING[fmt]} chars={len(text)} audio={len(audio)}", flush=True)
-                self.reply(200, audio, ctype)
-
-            def log_message(self, *a):
-                pass
-
-
-        ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
-        PY
-        exec python3 /tmp/proxy.py
-    healthcheck:
-      # Liveness only: a TCP check passes with or without a key, so a missing key shows as
-      # a 503 on /health rather than an unhealthy container restart-looping.
-      test: [CMD-SHELL, 'python3 -c "import socket;s=socket.create_connection((\"127.0.0.1\",8090),5);s.close()"']
-      interval: 30s
-      timeout: 10s
-      retries: 5
-      start_period: 10s
-
-  # Local speech input. faster-whisper-server answers the OpenAI
-  # /v1/audio/transcriptions API, which is what Moltis' whisper-local provider
-  # calls. CPU only, ~0.7 GB RAM, no ports published. The image carries no shell
-  # HTTP tool, so the healthcheck uses the venv python (httpx is installed there).
-  stt:
-    image: ghcr.io/fedirz/faster-whisper-server:0.6.0-rc.4-cpu
-    pull_policy: always
-    restart: unless-stopped
-    environment:
-      WHISPER__MODEL: Systran/faster-whisper-base
-      WHISPER__INFERENCE_DEVICE: cpu
-    volumes:
-      # The model (~150 MB) downloads here on first start; the volume keeps it.
-      - stt-cache:/home/ubuntu/.cache/huggingface
-    healthcheck:
-      test:
-        - CMD-SHELL
-        - >-
-          python3 -c "import httpx;httpx.get('http://localhost:8000/health',timeout=5).raise_for_status()"
-      interval: 30s
-      timeout: 10s
-      retries: 5
-      # First start pulls the model from Hugging Face before it can answer.
-      start_period: 300s
-
-  # Generated speech audio is disposable. `sessions.voice.generate` writes
-  # /data/sessions/media/v1/<key>/files/voice-msg-<n>.<ext> (crates/gateway/src/session/voice.rs,
-  # crates/sessions/src/storage_layout.rs:55-60), and Moltis re-synthesizes it on demand when a
-  # message has no audio on disk. User uploads and microphone notes sit in the SAME directory
-  # under other names (voice-<ms>.webm, <uuid>.ogg, screenshots), so only the generated
-  # `voice-msg-*` prefix with an audio extension is ever matched.
-  # One pass at start, then every MEDIA_PRUNE_INTERVAL_SECONDS (default 1h).
-  media-prune:
-    image: alpine:3.20
-    restart: unless-stopped
-    # Root: /data is written by the moltis container (user 0:0).
-    user: '0:0'
-    environment:
-      MEDIA_RETENTION_HOURS: '${MEDIA_RETENTION_HOURS:-24}'
-      MEDIA_PRUNE_INTERVAL_SECONDS: '${MEDIA_PRUNE_INTERVAL_SECONDS:-3600}'
-    volumes:
-      - moltis-data:/data
-    command:
-      - sh
-      - -c
-      - |
-        set -eu
-        root=$${MEDIA_PRUNE_ROOT:-/data/sessions/media}
-        hours=$${MEDIA_RETENTION_HOURS:-24}
-        interval=$${MEDIA_PRUNE_INTERVAL_SECONDS:-3600}
-        mins=$$((hours * 60))
-        run() {
-          list=/tmp/prune.list
-          find "$$root" -type f -name 'voice-msg-*' \( -name '*.mp3' -o -name '*.mp4' -o -name '*.m4a' -o -name '*.wav' -o -name '*.ogg' -o -name '*.webm' \) -mmin +"$$mins" -print > "$$list" 2>/dev/null || true
-          count=0; freed=0
-          while IFS= read -r f; do
-            [ -n "$$f" ] || continue
-            size=$$(wc -c < "$$f" 2>/dev/null || echo 0)
-            if rm -f -- "$$f"; then count=$$((count + 1)); freed=$$((freed + size)); fi
-          done < "$$list"
-          rm -f "$$list"
-          echo "media-prune: removed $$count generated audio file(s), freed $$freed bytes (retention $${hours}h, root $$root)"
+        cat > /tmp/Caddyfile <<'CADDY'
+        {
+        	# TLS is terminated in front of this container (Coolify ingress / Tailscale Serve),
+        	# so never try ACME or the HTTP->HTTPS redirect here.
+        	auto_https off
+        	# The container runs as a non-root user with no need for the admin API.
+        	admin off
         }
-        run
-        [ "$${MEDIA_PRUNE_ONCE:-0}" = "1" ] && exit 0
-        while :; do sleep "$$interval"; run; done
+        
+        :8080 {
+        	# Compress text responses. zstd first (all modern browsers), gzip as the fallback.
+        	encode zstd gzip
+        
+        	header {
+        		# Ignored over plain HTTP, correct once the ingress serves HTTPS.
+        		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        		X-Content-Type-Options "nosniff"
+        		X-Frame-Options "DENY"
+        		Referrer-Policy "strict-origin-when-cross-origin"
+        		Permissions-Policy "camera=(), geolocation=(), microphone=(self), payment=()"
+        		# `unsafe-inline` is required: Nuxt injects the pre-paint theme script and Vue
+        		# writes inline styles. Scripts, media and API stay same-host; images may be
+        		# remote because agents and gallery blocks show pictures from the web.
+        		Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'self' ws: wss:; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+        		# Don't advertise the proxy.
+        		-Server
+        	}
+        
+        	# Content-addressed build assets: safe to cache for a year.
+        	@immutable path /_nuxt/* /icons/*
+        	header @immutable Cache-Control "public, max-age=31536000, immutable"
+        
+        	# Entry points that must revalidate so a new deploy lands: SPA shell, service worker,
+        	# web app manifest ("/" serves index.html through try_files below).
+        	@volatile path / /index.html /*.html /service-worker.js /sw.js /sw/* /manifest.webmanifest /registerSW.js
+        	header @volatile Cache-Control "no-cache"
+        
+        	# Moltis behind the UI: API, WebSocket, shared links, auth callbacks, well-known, health.
+        	@backend path /api/* /ws/* /share/* /auth/* /.well-known/* /health
+        	handle @backend {
+        		reverse_proxy {$MOLTIS_UPSTREAM:moltis:13131} {
+        			# Keep the client's Host so passkeys and absolute links match the public origin,
+        			# and pass the standard forwarding headers Caddy fills in from the request.
+        			header_up Host {host}
+        			header_up X-Forwarded-For {client_ip}
+        			header_up X-Forwarded-Proto {scheme}
+        			header_up X-Forwarded-Host {host}
+        
+        			# Long-lived streams (agent turns, SSE, WebSocket): never buffer.
+        			flush_interval -1
+        			transport http {
+        				dial_timeout 5s
+        				# No read/write deadline: a turn or socket may stay open for hours.
+        				read_timeout 0
+        				write_timeout 0
+        			}
+        		}
+        	}
+        
+        	# Everything else is the SPA: files from /srv, unknown paths fall back to index.html.
+        	handle {
+        		root * /srv
+        		try_files {path} /index.html
+        		file_server
+        	}
+        }
+        CADDY
+        exec caddy run --config /tmp/Caddyfile --adapter caddyfile
 
 volumes:
   ui-site:
