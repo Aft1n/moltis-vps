@@ -13,7 +13,7 @@ import type {
 import { baseName, errMsg, uuid, whenConnected } from '~/api/shared'
 import { del as cacheDel, get as cacheGet, set as cacheSet, loadSync, saveSync } from '~/core/persist'
 import { useMoltis } from '~/composables/useMoltis'
-import { moltis } from '~/core/rpc'
+import { moltis, RpcFailure } from '~/core/rpc'
 import { api, mediaUrl } from '~/core/api'
 import { autoRead, fetchVoiceProviders, probeVoiceCapabilities, serverSttConfigured, serverSttProvider, serverTtsConfigured, serverTtsProvider, sttLocal, ttsLocal, speak } from '~/composables/useVoiceCapabilities'
 import { deviceSpeechSupported, plainSpeech, speakOnDevice } from '~/utils/speech'
@@ -22,6 +22,8 @@ import { playAudio } from '~/api/settings'
 import { useConnection } from '~/stores/connection'
 import { compressImage } from '~/utils/images'
 import { ChainFailover, modelParts, orderChain, readChain, retryThroughChain, type ChainEntry, type FallbackTarget, type ModelRef } from '~/utils/provider-chain'
+import { useOutbox } from '~/stores/outbox'
+import type { OutboxFile, OutboxItem, OutboxOutcome } from '~/utils/outbox'
 
 const MODEL_KEY = 'molt-ui:model'
 const MAX_UPLOAD = 25 * 1024 * 1024
@@ -63,6 +65,9 @@ interface SwitchPayload {
 }
 interface PeekPayload { active?: boolean; thinkingText?: string | null; toolCalls?: { id: string; name: string; arguments?: Record<string, unknown>; startedAt?: number }[] }
 interface SendResponse { ok?: boolean; runId?: string; queued?: boolean; rejected?: boolean; reason?: string }
+
+/** How a send ended: 'queued' is a fresh offline prompt, 'retry' left it in the outbox. */
+type SendOutcome = 'sent' | 'queued' | 'retry' | 'failed'
 
 interface FailoverRun { key: string; params: Record<string, unknown>; chain: ChainFailover; models: ModelRef[] }
 
@@ -449,6 +454,7 @@ export const useChatStore = defineStore('chat', () => {
     const my = ++openSeq
     cancelPrefetch()
     const v = viewOf(key)
+    for (const item of useOutbox().items) if (item.sessionKey === key) ensureOutboxMessage(item)
     const st = statusFor(key)
     st.unread = false
     const cached = await hydrateCache(key)
@@ -533,21 +539,42 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   /** Send a message (text, images, files, voice) to the active (or given) session. */
-  async function send(input: SendInput): Promise<void> {
+  async function send(input: SendInput & { resume?: ChatMessage; newSession?: boolean; agentId?: string }): Promise<SendOutcome> {
     const key = input.sessionKey || activeKey.value
     const v = viewOf(key)
     const st = statusFor(key)
     const typed = (input.text ?? '').trim()
     const files = input.files ?? []
     const hasAttachments = files.length > 0 || (input.images?.length ?? 0) > 0
-    if (!typed && !hasAttachments) return
+    if (!typed && !hasAttachments) return 'failed'
 
     const slash = !hasAttachments && !input.voice ? parseSlash(typed) : null
-    if (slash && isLocalSlash(slash.name, slash.args)) return runSlash(slash.name, slash.args)
+    if (slash && isLocalSlash(slash.name, slash.args)) { runSlash(slash.name, slash.args); return 'sent' }
     const outgoing = v.commandMode && typed && !hasAttachments && slash?.name !== 'sh' ? `/sh ${typed}` : typed
+    const resume = input.resume
+    const connected = moltis.state.status === 'connected' && (typeof navigator === 'undefined' || navigator.onLine)
 
-    const seq = ++v.lastSeq
-    const msg = pushMsg(v.messages, { id: localId(), role: 'user', text: typed, createdAt: Date.now(), seq, pending: true })
+    // Offline prompt: keep it in the outbox and show it as a queued bubble. Auth errors still go
+    // to the wire so the session banner, not the queue, owns them.
+    if (!connected && !resume && moltis.state.status !== 'unauthorized') {
+      const seq = ++v.lastSeq
+      const { item, files: encoded } = await useOutbox().enqueue({
+        sessionKey: key, text: outgoing, model: input.model, agentId: input.agentId, seq, newSession: input.newSession, files,
+      })
+      const msg = pushMsg(v.messages, { id: item.clientId, role: 'user', text: outgoing, createdAt: item.createdAt, seq, queued: true, outboxId: item.clientId })
+      const images = encoded.filter((f) => f.type.startsWith('image/'))
+      if (images.length) msg.images = images.map((f) => ({ url: f.dataUrl, name: f.name }))
+      const docs = encoded.filter((f) => !f.type.startsWith('image/'))
+      if (docs.length) msg.documents = docs.map((f) => ({ url: f.dataUrl, name: f.name, mime: f.type, size: f.size }))
+      return 'queued'
+    }
+
+    const seq = resume?.seq ?? ++v.lastSeq
+    const msg = resume ?? pushMsg(v.messages, { id: localId(), role: 'user', text: typed, createdAt: Date.now(), seq, pending: true })
+    if (resume) {
+      msg.pending = true
+      msg.failed = false
+    }
     if (input.voice?.audioFilename) msg.audio = mediaUrl(key, input.voice.audioFilename)
     try {
       const imageSources: (File | string)[] = [...(input.images ?? [])]
@@ -599,6 +626,7 @@ export const useChatStore = defineStore('chat', () => {
         msg.failed = true
         if (!st.runId) settle(st)
         errorItem(key, { title: 'Message not delivered', detail: res.reason || 'The message was rejected' })
+        return 'failed'
       } else if (res?.queued) {
         msg.queued = true
         const i = v.messages.indexOf(msg)
@@ -608,11 +636,60 @@ export const useChatStore = defineStore('chat', () => {
         st.runId = res.runId
         watchFailover(res.runId, key, params)
       }
+      return 'sent'
     } catch (e) {
       msg.pending = false
-      msg.failed = true
-      if (!st.runId) settle(st)
-      errorItem(key, { detail: errMsg(e, 'Message failed to send') })
+      const offline = typeof navigator !== 'undefined' && !navigator.onLine
+      const retryable = e instanceof RpcFailure ? e.code === 'DISCONNECTED' || e.code === 'TIMEOUT' : offline
+      if (!(resume && retryable)) {
+        msg.failed = true
+        if (!st.runId) settle(st)
+        errorItem(key, { detail: errMsg(e, 'Message failed to send') })
+      } else if (!st.runId) settle(st)
+      return retryable ? 'retry' : 'failed'
+    }
+  }
+
+  /** The queued bubble for an outbox prompt, created once per clientId in its session. */
+  function ensureOutboxMessage(item: OutboxItem): ChatMessage {
+    const v = viewOf(item.sessionKey)
+    const existing = v.messages.find((m) => m.outboxId === item.clientId)
+    if (existing) return existing
+    return pushMsg(v.messages, {
+      id: item.clientId, role: 'user', text: item.text, createdAt: item.createdAt,
+      seq: item.seq ?? ++v.lastSeq, queued: true, outboxId: item.clientId,
+    })
+  }
+
+  /** Deliver one queued prompt exactly once; the outbox removes it only after 'sent'. */
+  async function deliverOutbox(item: OutboxItem, loadFiles: () => Promise<OutboxFile[]>): Promise<OutboxOutcome> {
+    const msg = ensureOutboxMessage(item)
+    if (item.agentId) {
+      // Best effort: the chat should switch to the chosen persona, but the prompt must still send.
+      await moltis.rpc('agents.set_session', { session_key: item.sessionKey, agent_id: item.agentId }).catch(() => {})
+    }
+    const files: File[] = []
+    for (const f of await loadFiles()) {
+      if (!f.dataUrl) continue
+      try {
+        const blob = await (await fetch(f.dataUrl)).blob()
+        files.push(new File([blob], f.name, { type: f.type }))
+      } catch { /* unreadable attachment: send the text alone */ }
+    }
+    const outcome = await send({ text: item.text, model: item.model, files, sessionKey: item.sessionKey, resume: msg })
+    if (outcome === 'sent') {
+      msg.outboxId = undefined
+      msg.queued = false
+    }
+    return outcome === 'queued' ? 'retry' : outcome
+  }
+
+  /** Drop a queued prompt and its bubble. */
+  function cancelOutbox(clientId: string) {
+    useOutbox().cancel(clientId)
+    for (const v of Object.values(views)) {
+      const i = v.messages.findIndex((m) => m.outboxId === clientId)
+      if (i >= 0) v.messages.splice(i, 1)
     }
   }
 
@@ -1247,5 +1324,6 @@ export const useChatStore = defineStore('chat', () => {
     statusOf, open, newSession, loadOlder, reload, send, steer, sendVoice, abort, cancelQueued, clear, compact, retry,
     continueRun, resolveApproval, voiceIt, rate, forkFrom, setModel, runSlash, refreshContext, rawPrompt,
     fullContext, refreshPromptMemory, dismiss, dropCache, prefetch,
+    deliverOutbox, cancelOutbox,
   }
 })

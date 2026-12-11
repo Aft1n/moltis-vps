@@ -151,6 +151,16 @@ function send() {
   files.value.forEach((f) => URL.revokeObjectURL(f.url))
   text.value = ''
   files.value = []
+  if (!online.value || conn.status !== 'connected') {
+    // Offline first prompt: queue it as a fresh session, open that chat, and let the outbox
+    // create the session and send it once the assistant is back.
+    const key = `session:${crypto.randomUUID()}`
+    sending.value = true
+    void chat.send({ ...payload, sessionKey: key, newSession: true, agentId: mentionAgent.value })
+      .then(() => navigateTo(`/c/${encodeURIComponent(key)}`))
+      .finally(() => { sending.value = false })
+    return
+  }
   start(async () => { await useAgentOnce(); await chat.send(payload) })
 }
 function steer() {
@@ -216,10 +226,10 @@ function command(action: string) {
         v-model:agentId="mentionAgent"
         :agents="crew"
         :models="choices"
-        :disabled="!online || conn.status !== 'connected' || sending"
+        :disabled="conn.status === 'unauthorized' || sending"
         :transcribing="voiceState === 'transcribing'"
         :placeholder="`Message ${agentName}`"
-        :disabled-hint="!online ? 'Offline — saved chats' : 'Waiting for connection…'"
+        :disabled-hint="'Sign in to send'"
         autofocus
         @send="send"
         @steer="steer"

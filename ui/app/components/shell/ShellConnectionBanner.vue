@@ -1,7 +1,7 @@
 <script setup lang="ts">
 const conn = useConnection()
-const online = useOnline()
-const show = computed(() => !online.value || conn.status === 'reconnecting' || conn.status === 'unauthorized')
+const view = useConnectionView()
+const show = computed(() => view.value !== 'hidden')
 async function signIn() {
   await conn.refreshAuth().catch(() => {})
   await navigateTo('/login')
@@ -14,14 +14,14 @@ async function signIn() {
       <div
         :class="[
           'flex items-center justify-center gap-2.5 px-4 py-2 text-[13px] font-medium',
-          conn.status === 'unauthorized' ? 'bg-danger-soft text-danger' : 'bg-warning-soft text-warning',
+          view === 'unauthorized' ? 'bg-danger-soft text-danger' : 'bg-warning-soft text-warning',
         ]"
       >
-        <template v-if="!online">
+        <template v-if="view === 'offline'">
           <Icon name="lucide:wifi-off" class="size-4" aria-hidden="true" />
           Offline — saved chats.
         </template>
-        <template v-else-if="conn.status === 'unauthorized'">
+        <template v-else-if="view === 'unauthorized'">
           <Icon name="lucide:lock-keyhole" class="size-4" aria-hidden="true" />
           Your session ended.
           <button type="button" class="press rounded-pill bg-danger px-3 py-1 text-xs font-semibold text-bg" @click="signIn">Sign in</button>

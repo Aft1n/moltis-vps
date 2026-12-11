@@ -17,6 +17,7 @@ const emit = defineEmits<{
   loadOlder: []; retry: []; continue: []; share: []
   fork: [msg: ChatMessage]; speak: [msg: ChatMessage]; rate: [msg: ChatMessage, signal: 'positive' | 'negative']
   edit: [text: string]; dismiss: [id: string]; image: [url: string, all: Media[]]; action: [text: string]; quote: [text: string, kind: 'reply' | 'ask' | 'memory']
+  cancelQueued: [msg: ChatMessage]
 }>()
 
 const scroller = useTemplateRef<HTMLElement>('scroller')
@@ -167,6 +168,7 @@ defineExpose({ toBottom })
               @image="(u, all) => emit('image', u, all)"
               @action="(t) => emit('action', t)"
               @quote="(t, k) => emit('quote', t, k)"
+              @cancel-queued="emit('cancelQueued', b.msg)"
             />
           </Motion>
         </template>

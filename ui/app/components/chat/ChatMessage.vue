@@ -6,6 +6,7 @@ const props = defineProps<{ msg: ChatMessage; sessionKey: string; agentEmoji?: s
 const emit = defineEmits<{
   retry: []; fork: []; share: []; continue: []; speak: []; edit: [text: string]; dismiss: []
   rate: [signal: 'positive' | 'negative']; image: [url: string, all: Media[]]; action: [text: string]
+  cancelQueued: []
   quote: [text: string, kind: 'reply' | 'ask' | 'memory']
 }>()
 
@@ -75,7 +76,7 @@ function openImage(url: string) {
 
 <template>
   <!-- user -->
-  <div v-if="msg.role === 'user'" ref="root" @contextmenu.prevent="openMenu" @pointerdown="onPressStart" @pointermove="onPressMove" @pointerup="cancelPress" @pointercancel="cancelPress" :class="['group flex flex-col items-end gap-1.5 pl-10 sm:pl-24', (msg.pending || msg.queued) && 'opacity-70']">
+  <div v-if="msg.role === 'user'" ref="root" @contextmenu.prevent="openMenu" @pointerdown="onPressStart" @pointermove="onPressMove" @pointerup="cancelPress" @pointercancel="cancelPress" :class="['group flex flex-col items-end gap-1.5 pl-10 sm:pl-24', (msg.pending || msg.queued || msg.outboxId) && 'opacity-70']">
     <span v-if="channelLabel" class="flex items-center gap-1 text-[11px] text-faint"><Icon name="lucide:messages-square" class="size-3" aria-hidden="true" />{{ channelLabel }}</span>
     <div v-if="images.length" class="flex flex-wrap justify-end gap-2">
       <ChatMediaFrame v-for="m in images" :key="m.url" :url="m.url" :name="m.name" compact @open="openImage(m.url)" />
@@ -84,9 +85,11 @@ function openImage(url: string) {
     <ChatMediaFrame v-if="msg.audio" :url="msg.audio" kind="audio" name="Voice message" />
     <div v-if="msg.text" :class="['max-w-full rounded-[22px] rounded-br-md px-4 py-2.5 text-[16px] leading-relaxed break-words whitespace-pre-wrap text-fg', msg.failed ? 'bg-danger-soft' : 'bg-surface-3']">{{ msg.text }}</div>
     <div class="flex h-8 items-center gap-0.5 opacity-100 transition-opacity sm:opacity-0 sm:group-focus-within:opacity-100 sm:group-hover:opacity-100">
-      <span v-if="msg.queued" class="flex items-center gap-1 px-1.5 text-[11px] text-accent"><Icon name="lucide:clock" class="size-3" />Up next</span>
+      <span v-if="msg.outboxId" class="flex items-center gap-1 px-1.5 text-[11px] text-muted"><Icon name="lucide:clock" class="size-3" aria-hidden="true" />Queued</span>
+      <span v-else-if="msg.queued" class="flex items-center gap-1 px-1.5 text-[11px] text-accent"><Icon name="lucide:clock" class="size-3" />Up next</span>
       <span v-else-if="msg.pending" class="px-1.5 text-[11px] text-faint">Sending…</span>
       <span v-else-if="time" class="px-1.5 text-[11px] text-faint">{{ time }}</span>
+      <UiIconButton v-if="msg.outboxId" icon="lucide:x" label="Cancel queued message" size="sm" class="!size-8" @click="emit('cancelQueued')" />
       <UiCopy v-if="msg.text" :value="msg.text" label="Copy message" />
       <UiIconButton v-if="msg.text && !msg.pending" icon="lucide:pencil" label="Edit and resend" size="sm" class="!size-8" @click="emit('edit', msg.text)" />
     </div>

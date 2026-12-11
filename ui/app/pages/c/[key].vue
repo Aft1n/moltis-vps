@@ -473,11 +473,13 @@ function openImage(url: string, all: { url: string; name?: string }[]) {
       @edit="edit"
       @dismiss="chat.dismiss"
       @image="openImage"
+      @cancel-queued="(m) => chat.cancelOutbox(m.outboxId!)"
           @action="quickSend"
           @quote="quoteInto"
     />
 
     <div class="mx-auto w-full max-w-3xl shrink-0 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-5">
+      <ChatOutboxLine :session-key="key" />
       <Transition name="rise">
         <div v-if="chat.queue.length" class="mb-2 flex items-center justify-between gap-2 rounded-2xl bg-accent-soft px-3.5 py-2 text-[13px] text-accent">
           <span class="flex items-center gap-1.5"><Icon name="lucide:clock" class="size-4" />{{ chat.queue.length }} message{{ chat.queue.length === 1 ? '' : 's' }} waiting for this reply</span>
@@ -494,10 +496,10 @@ function openImage(url: string, all: { url: string; name?: string }[]) {
         :agents="crew"
         :models="choices"
         :busy="status.replying"
-        :disabled="!online || conn.status !== 'connected'"
+        :disabled="conn.status === 'unauthorized'"
         :transcribing="voiceState === 'transcribing'"
         :placeholder="view?.commandMode ? 'Shell command…' : `Message ${agentName}`"
-        :disabled-hint="!online ? 'Offline — saved chats' : 'Waiting for connection…'"
+        :disabled-hint="'Sign in to send'"
         autofocus
         @send="send"
         @steer="steer"

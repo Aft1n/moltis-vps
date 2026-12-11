@@ -96,6 +96,8 @@ export interface ChatMessage {
   pending?: boolean
   failed?: boolean
   queued?: boolean
+  /** Local outbox id: the prompt is persisted and will be sent when the socket is ready. */
+  outboxId?: string
   aborted?: boolean
   channel?: ChannelInfo
   title?: string
