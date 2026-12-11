@@ -65,7 +65,16 @@ self.addEventListener('push', (event) => {
 self.addEventListener('notificationclick', (event) => {
   event.notification.close()
   if (event.action === 'dismiss') return
-  const url = (event.notification.data && event.notification.data.url) || '/'
+  // Only allow same-origin in-app paths from notification payloads.
+  let url = '/'
+  try {
+    const target = new URL((event.notification.data && event.notification.data.url) || '/', self.location.origin)
+    if (target.origin === self.location.origin && (target.pathname.startsWith('/c/') || target.pathname === '/')) {
+      url = target.pathname + target.search + target.hash
+    }
+  } catch {
+    url = '/'
+  }
   event.waitUntil((async () => {
     const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
     const client = clients.find((c) => new URL(c.url).origin === self.location.origin)
