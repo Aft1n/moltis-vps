@@ -8,7 +8,7 @@ import { useModels, parseModelId, withReasoning } from '~/api/models'
 import { useSessions } from '~/api/sessions'
 import { errMsg } from '~/api/shared'
 import { deriveActivity, deriveArtifacts } from '~/utils/activity'
-import { rewindPlan } from '~/utils/rewind'
+import { retainedHasMedia, rewindConfirmText, rewindPatch, rewindPlan } from '~/utils/rewind'
 import { chatMedia, mediaList } from '~/utils/media'
 
 const route = useRoute()
@@ -240,21 +240,44 @@ async function forkFrom(m: ChatMessage) {
   })
 }
 async function rewindTo(m: ChatMessage) {
-  const plan = rewindPlan(m, chat.view.total ?? session.value?.messageCount ?? null)
+  const localTotal = chat.messages.reduce((n, x) => Math.max(n, (x.historyIndex ?? -1) + 1), 0)
+  const plan = rewindPlan(m, chat.view.total ?? session.value?.messageCount ?? (localTotal || null))
   if (!plan) return
   const busy = status.value.replying
-  const later = `${plan.dropped} later message${plan.dropped === 1 ? '' : 's'}`
+  const media = m.historyIndex === undefined ? false : retainedHasMedia(chat.messages, m.historyIndex)
   if (!await confirm({
     title: 'Rewind to here?',
-    text: `Opens a new branch that ends at this message. ${later} won't be carried over; this chat and its messages stay as they are.${busy ? ' The running reply stops first.' : ''}`,
-    confirmLabel: busy ? 'Stop & rewind' : 'Rewind to branch',
+    text: rewindConfirmText(plan.dropped, { busy, media }),
+    confirmLabel: busy ? 'Stop & rewind' : 'Rewind',
     danger: true,
   })) return
   run("Couldn't rewind", async () => {
-    const k = await chat.rewindTo(m, `${title.value.slice(0, 50)} (rewind)`)
-    toast.success('Rewound', 'New branch opened at this message. The original chat is unchanged.')
-    await navigateTo(`/c/${encodeURIComponent(k)}`)
+    const oldKey = key.value
+    const old = session.value
+    const label = old?.label?.trim() || title.value
+    const newKey = await chat.rewindTo(m, label)
+    let patched = false
+    try {
+      await sessions.patch(newKey, rewindPatch(old, label))
+      patched = true
+    } catch (e) {
+      toast.error("Rewound, but settings didn't carry over", `The old chat was kept. ${errMsg(e)}`)
+    }
+    let deleted = false
+    let deleteError = ''
+    if (patched) {
+      try {
+        await sessions.remove(oldKey)
+        deleted = true
+      } catch (e) {
+        deleteError = errMsg(e)
+      }
+    }
+    await sessions.refresh({ silent: true })
+    await navigateTo(`/c/${encodeURIComponent(newKey)}`, { replace: true })
     nextTick(() => window.dispatchEvent(new CustomEvent('moltis:focus-composer')))
+    if (deleted) toast.success('Rewound', `${plan.dropped} later message${plan.dropped === 1 ? '' : 's'} deleted.`)
+    else if (patched) toast.error("The old chat couldn't be deleted", `${deleteError}. Both chats are still available; your rewound copy is open.`)
   })
 }
 async function shareChat(visibility: 'public' | 'private' = 'public') {

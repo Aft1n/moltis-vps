@@ -11,7 +11,7 @@ const emit = defineEmits<{
 }>()
 
 const canRewind = computed(() => (props.msg.role === 'user' || props.msg.role === 'assistant') && props.msg.historyIndex !== undefined && !props.msg.streaming)
-const rewindLabel = computed(() => props.busy ? 'Stop and rewind (creates a branch)' : 'Rewind (creates a branch)')
+const rewindLabel = computed(() => props.busy ? 'Stop and rewind' : 'Rewind')
 const images = computed<Media[]>(() => props.msg.images ?? [])
 const time = computed(() => (props.msg.createdAt ? new Date(props.msg.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : ''))
 const modelShort = computed(() => props.msg.model?.split('::').pop()?.replace(/@reasoning-\w+$/, ''))
@@ -154,7 +154,7 @@ const actions = computed(() => {
     a.push({ label: 'Read selected text', icon: 'lucide:volume-2', onSelect: speakSelection })
     a.push({ label: 'Copy', icon: 'lucide:copy', onSelect: () => void navigator.clipboard?.writeText(quoted.value) })
   }
-  if (canRewind.value) a.push({ label: props.busy ? 'Stop & rewind (new branch)' : 'Rewind (new branch)', icon: 'lucide:history', hint: props.busy ? 'stops reply' : undefined, onSelect: () => emit('rewind') })
+  if (canRewind.value) a.push({ label: props.busy ? 'Stop & rewind' : 'Rewind', icon: 'lucide:history', hint: props.busy ? 'stops reply' : undefined, onSelect: () => emit('rewind') })
   if (props.msg.role === 'assistant') {
     if (!props.msg.streaming) a.push({ label: 'Read aloud', icon: 'lucide:volume-2', onSelect: () => emit('speak') })
     if (props.canRetry) a.push({ label: 'Try again', icon: 'lucide:rotate-ccw', onSelect: () => emit('retry') })

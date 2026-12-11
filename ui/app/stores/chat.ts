@@ -1007,7 +1007,7 @@ export const useChatStore = defineStore('chat', () => {
     return res.sessionKey
   }
 
-  /** Rewind to `msg` by forking there (this message kept); stops a running reply first, returns the branch key. */
+  /** Rewind to `msg` by forking there (this message kept); stops a running reply first, returns the replacement session key. */
   async function rewindTo(msg: ChatMessage, label?: string): Promise<string> {
     const key = activeKey.value
     const forkPoint = rewindPoint(msg)
