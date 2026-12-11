@@ -375,14 +375,14 @@ watch(() => selected.value?.messages.length, () => {
 </script>
 
 <template>
-  <div class="flex h-full min-h-0 flex-col bg-surface/40">
+  <div class="flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden bg-surface/40">
     <!-- Sticky context header + section tabs -->
     <header v-if="!selected && !browserPane && !artifactDetail" class="shrink-0 border-b border-line">
       <div class="flex items-center gap-2 px-3 py-2.5">
         <h2 class="min-w-0 flex-1 truncate text-[15px] font-semibold tracking-tight text-fg">{{ chatTitle }}</h2>
         <UiIconButton icon="lucide:x" label="Close side panel" size="sm" @click="emit('close')" />
       </div>
-      <div ref="tabBar" role="tablist" aria-label="Side panel sections" class="no-scrollbar flex gap-1 overflow-x-auto px-2 pb-2" @keydown="onTabKey">
+      <div ref="tabBar" role="tablist" aria-label="Side panel sections" class="flex w-full min-w-0 gap-1 px-2 pb-2" @keydown="onTabKey">
         <button
           v-for="t in TABS"
           :key="t.value"
@@ -392,16 +392,18 @@ watch(() => selected.value?.messages.length, () => {
           :aria-selected="tab === t.value"
           :aria-controls="`panel-${t.value}`"
           :tabindex="tab === t.value ? 0 : -1"
+          :aria-label="t.value === 'canvas' && mediaCount ? `${t.label} (${mediaCount})` : t.label"
+          :title="t.label"
           :class="[
-            'press flex shrink-0 items-center gap-1.5 rounded-pill px-2.5 py-1 text-[11.5px] font-medium transition-colors',
+            'press flex min-h-11 min-w-0 flex-1 basis-0 items-center justify-center gap-1.5 rounded-pill px-1.5 py-1 text-[11.5px] font-medium transition-colors min-[430px]:flex-none min-[430px]:basis-auto min-[430px]:justify-start min-[430px]:px-2.5',
             tab === t.value ? 'bg-accent-soft text-accent' : 'text-muted hover:bg-surface-2 hover:text-fg',
           ]"
           @click="tab = t.value"
         >
-          <Icon :name="t.icon" class="size-3.5" aria-hidden="true" />
-          {{ t.label }}
-          <span v-if="t.value === 'canvas' && mediaCount" class="rounded-md bg-surface-3 px-1 text-[10px] tabular-nums text-faint">{{ mediaCount }}</span>
-          <span v-else-if="t.value === 'canvas' && unreadCount" class="size-1.5 rounded-pill bg-accent"><span class="sr-only">Unread sidechats</span></span>
+          <Icon :name="t.icon" class="size-4 shrink-0" aria-hidden="true" />
+          <span class="hidden truncate min-[430px]:inline">{{ t.label }}</span>
+          <span v-if="t.value === 'canvas' && mediaCount" class="shrink-0 rounded-md bg-surface-3 px-1 text-[10px] tabular-nums text-faint">{{ mediaCount }}</span>
+          <span v-else-if="t.value === 'canvas' && unreadCount" class="size-1.5 shrink-0 rounded-pill bg-accent"><span class="sr-only">Unread sidechats</span></span>
         </button>
       </div>
     </header>
