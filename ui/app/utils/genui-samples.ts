@@ -44,6 +44,15 @@ export const SAMPLES: GenBlock[] = [
   { type: 'summary', headline: 'Ship it: typecheck and generate passed', points: ['All 14 block types render on mobile', 'Charts stay SVG-only, no chart lib', 'Release asset updated after CI'], tone: 'success' },
   { type: 'gantt', title: 'Migration', tasks: [{ label: 'Schema', start: '2026-10-05', end: '2026-10-09' }, { label: 'Backfill', start: '2026-10-08', end: '2026-10-16' }, { label: 'Cutover', start: '2026-10-17', end: '2026-10-20' }] },
   { type: 'matrix', title: 'Risk vs impact', xAxis: 'impact →', yAxis: 'risk →', items: [{ label: 'Auth rewrite', x: 0.9, y: 0.8 }, { label: 'Copy pass', x: 0.3, y: 0.2 }, { label: 'Cache', x: 0.7, y: 0.45 }, { label: 'Docs', x: 0.35, y: 0.6 }] },
+  // Map + embeds: the gallery proves frames under CSP frame-src (OSM loads, unknown hosts fall back).
+  { type: 'map', title: 'Paphos', lat: 34.775, lon: 32.424, zoom: 12 },
+  { type: 'embed', title: 'OpenStreetMap embed', embed: 'https://www.openstreetmap.org/export/embed.html?bbox=32.30,34.70,32.55,34.85&marker=34.775,32.424&zoom=12' },
+  { type: 'embed', title: 'Example article (not embeddable)', embed: 'https://www.example.com/articles/embed' },
+  { type: 'table', title: 'Wide model table', columns: ['Model', 'Context', 'Input $/1M', 'Output $/1M', 'Tools', 'Speed', 'Notes'], rows: Array.from({ length: 12 }, (_, i) => [
+    `model-${i + 1}`, `${64 * (i + 1)}k`, `$${((i + 1) / 10).toFixed(2)}`, `$${((i + 1) / 5).toFixed(2)}`,
+    i % 2 ? 'yes' : 'no', `${(i + 1) * 3} tok/s`,
+    `A deliberately long note for row ${i + 1} that must wrap inside its cell instead of widening the page`,
+  ]) },
   // Five photos with different shapes (panorama, 4:3, 3:4) prove the viewer contains any image;
   // the last URL exercises the broken-image fallback and stays out of the swipe list.
   { type: 'gallery', images: [

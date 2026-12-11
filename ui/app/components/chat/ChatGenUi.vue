@@ -985,6 +985,7 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
         <div class="relative">
           <iframe
             :src="osmSrc(b)!"
+            sandbox="allow-scripts allow-popups allow-same-origin"
             loading="lazy"
             referrerpolicy="no-referrer-when-downgrade"
             allowfullscreen
