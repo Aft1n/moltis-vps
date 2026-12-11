@@ -384,6 +384,7 @@ Bars taper by value; each row shows conversion against the previous stage.
 - **ASCII tables and dash lists.** Pipe tables, ASCII grids and long bullet walls are not visuals; use `table`, `cards`, `stepper` or `kv`.
 - **Fake media.** No ASCII art, placeholder images, invented URLs or stock shots; a `gallery` holds screenshots you actually took or images the user sent.
 - **HTML and raw JSON.** No HTML unless explicitly asked; block JSON only inside a ```ui fence.
+- **Invalid JSON.** Validate before sending — no trailing commas, no extra `] }}`, each brace/bracket balanced; if unsure, emit fewer blocks.
 - **Giant paragraphs.** Three sentences max before the first block; anything longer gets bullets or a block.
 - **Raw JSON outside a fence.** Block JSON goes only inside a ```ui fence — a bare `{ "blocks": … }` in prose shows as junk.
 - **More than 4 blocks.** Past four, the answer is a dashboard nobody reads: pick the best four.
