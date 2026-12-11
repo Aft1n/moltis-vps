@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createConnectionIndicator, RECONNECT_GRACE_MS } from '../app/utils/connectionIndicator.ts'
 import { flushOutbox, readOutbox, writeOutbox, outboxBackoffMs, type OutboxItem, type OutboxStorage } from '../app/utils/outbox.ts'
+import { dedupeAgainstServer, findOutboxBubble, markOutboxSent, outboxBubble } from '../app/utils/outboxMessages.ts'
 
 const connected = { status: 'connected', everConnected: true, online: true } as const
 const down = { status: 'reconnecting', everConnected: true, online: true } as const
@@ -152,6 +153,45 @@ test('a new offline chat creates its session once, then sends', async () => {
   assert.equal(created, 1)
   assert.equal(sends, 1)
   assert.equal(items.length, 0)
+})
+
+test('offline reload restores one bubble per queued item', () => {
+  const s = storage()
+  writeOutbox([item({ clientId: 'q1', text: 'draft while offline' })], s)
+  const restored = readOutbox(s)
+  const messages: ReturnType<typeof outboxBubble>[] = []
+  for (const i of restored) {
+    if (!findOutboxBubble(messages, i.clientId)) messages.push(outboxBubble(i))
+  }
+  assert.equal(messages.length, 1)
+  assert.equal(messages[0]!.id, 'q1')
+  assert.equal(messages[0]!.queued, true)
+  // A second load (reopen, HMR) must not add a copy.
+  for (const i of restored) {
+    if (!findOutboxBubble(messages, i.clientId)) messages.push(outboxBubble(i))
+  }
+  assert.equal(messages.length, 1)
+})
+
+test('server ack leaves exactly one message and clears the queued status', () => {
+  const bubble = outboxBubble({ clientId: 'q2', text: 'one prompt', createdAt: 1000, seq: 7 })
+  const messages: (typeof bubble & { runId?: string })[] = [bubble]
+  markOutboxSent(bubble)
+  bubble.runId = 'run-7'
+  messages[0] = bubble
+  const server = [{ id: 'srv-1', role: 'user', text: 'one prompt', createdAt: 1000, seq: 7, runId: 'run-7' }]
+  // The live bubble was converted, not duplicated; a history merge keeps only the server copy.
+  const merged = [...server, ...dedupeAgainstServer(messages, server)]
+  assert.equal(merged.filter((m) => m.text === 'one prompt').length, 1)
+  assert.equal(bubble.queued, false)
+  assert.equal(bubble.outboxId, undefined)
+})
+
+test('history merge drops a queued bubble the server already has by seq', () => {
+  const bubble = outboxBubble({ clientId: 'q3', text: 'hello', createdAt: 10, seq: 3 })
+  const server = [{ id: 'srv-3', role: 'user', text: 'hello', createdAt: 10, seq: 3 }]
+  assert.deepEqual(dedupeAgainstServer([bubble], server), [])
+  assert.equal(dedupeAgainstServer([bubble], [{ id: 'srv-4', role: 'user', text: 'other', createdAt: 11, seq: 4 }]).length, 1)
 })
 
 test('reconnect at 2 s: no banner, one send; at 4.2 s: banner, then send', async (t) => {

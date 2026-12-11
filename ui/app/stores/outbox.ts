@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref, watch } from 'vue'
+import { useOnline } from '@vueuse/core'
 import { del, get, set } from '~/core/persist'
 import { moltis } from '~/core/rpc'
 import { useChatStore } from '~/stores/chat'
@@ -26,6 +27,7 @@ async function encodeFiles(files: File[]): Promise<OutboxFile[]> {
 /** The offline outbox: one queue for every chat, flushed in order once the assistant is ready. */
 export const useOutbox = defineStore('outbox', () => {
   const conn = useConnection()
+  const online = useOnline()
   const items = ref<OutboxItem[]>(readOutbox())
   /** True for a moment after the queue emptied so the composer can confirm the send. */
   const sent = ref(false)
@@ -38,11 +40,12 @@ export const useOutbox = defineStore('outbox', () => {
   const save = () => writeOutbox(items.value)
   const countFor = (sessionKey: string) => items.value.filter((i) => i.sessionKey === sessionKey).length
 
-  /** Connected and signed in (or auth disabled): the only state in which sends may leave the queue. */
+  /** Connected and signed in (or auth disabled): the only state in which sends may leave the queue.
+      navigator.onLine is deliberately not consulted: it lags behind a real socket reconnect. */
   function ready(): boolean {
     const auth = conn.auth
     const signedIn = !!auth && (auth.authenticated || auth.auth_disabled)
-    return moltis.state.status === 'connected' && signedIn && (typeof navigator === 'undefined' || navigator.onLine)
+    return moltis.state.status === 'connected' && signedIn
   }
 
   async function loadFiles(item: OutboxItem): Promise<OutboxFile[]> {
@@ -137,7 +140,7 @@ export const useOutbox = defineStore('outbox', () => {
 
   // One watcher for the whole app: a reconnect (or restored queue at boot) drains the outbox.
   watch(
-    () => [moltis.state.status, !!conn.auth && (conn.auth.authenticated || conn.auth.auth_disabled)] as const,
+    () => [moltis.state.status, !!conn.auth && (conn.auth.authenticated || conn.auth.auth_disabled), online.value] as const,
     () => { if (ready()) void flush() },
     { immediate: true },
   )

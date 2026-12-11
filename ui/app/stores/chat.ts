@@ -24,6 +24,7 @@ import { compressImage } from '~/utils/images'
 import { ChainFailover, modelParts, orderChain, readChain, retryThroughChain, type ChainEntry, type FallbackTarget, type ModelRef } from '~/utils/provider-chain'
 import { useOutbox } from '~/stores/outbox'
 import type { OutboxFile, OutboxItem, OutboxOutcome } from '~/utils/outbox'
+import { dedupeAgainstServer, findOutboxBubble, markOutboxSent, outboxBubble } from '~/utils/outboxMessages'
 
 const MODEL_KEY = 'molt-ui:model'
 const MAX_UPLOAD = 25 * 1024 * 1024
@@ -366,7 +367,8 @@ export const useChatStore = defineStore('chat', () => {
       extras.push(m)
       seen.add(m.id)
     }
-    out.push(...extras)
+    // A queued bubble and its acknowledged server copy (same seq/runId) must render once.
+    out.push(...dedupeAgainstServer(extras, out))
     // Stable order: server numbering first, live/optimistic messages after it.
     return out.sort((a, b) => {
       const ai = a.historyIndex
@@ -454,10 +456,10 @@ export const useChatStore = defineStore('chat', () => {
     const my = ++openSeq
     cancelPrefetch()
     const v = viewOf(key)
-    for (const item of useOutbox().items) if (item.sessionKey === key) ensureOutboxMessage(item)
     const st = statusFor(key)
     st.unread = false
     const cached = await hydrateCache(key)
+    restoreOutbox(key)
     if (opts.isNew) {
       v.loaded = true
       v.historyLoaded = true
@@ -498,6 +500,7 @@ export const useChatStore = defineStore('chat', () => {
         if (!v.loaded) v.error = errMsg(e, 'Failed to open conversation')
       }
       await history
+      restoreOutbox(key)
     }
     // Cached content is the first paint: reconciliation runs after it, never before or beside it.
     if (cached) {
@@ -552,7 +555,7 @@ export const useChatStore = defineStore('chat', () => {
     if (slash && isLocalSlash(slash.name, slash.args)) { runSlash(slash.name, slash.args); return 'sent' }
     const outgoing = v.commandMode && typed && !hasAttachments && slash?.name !== 'sh' ? `/sh ${typed}` : typed
     const resume = input.resume
-    const connected = moltis.state.status === 'connected' && (typeof navigator === 'undefined' || navigator.onLine)
+    const connected = moltis.state.status === 'connected'
 
     // Offline prompt: keep it in the outbox and show it as a queued bubble. Auth errors still go
     // to the wire so the session banner, not the queue, owns them.
@@ -651,14 +654,17 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   /** The queued bubble for an outbox prompt, created once per clientId in its session. */
+  /** Put every persisted queued prompt back on screen for `key`, before or after connect. */
+  function restoreOutbox(key: string) {
+    for (const item of useOutbox().items) if (item.sessionKey === key) ensureOutboxMessage(item)
+  }
+
   function ensureOutboxMessage(item: OutboxItem): ChatMessage {
     const v = viewOf(item.sessionKey)
-    const existing = v.messages.find((m) => m.outboxId === item.clientId)
+    const existing = findOutboxBubble(v.messages, item.clientId)
     if (existing) return existing
-    return pushMsg(v.messages, {
-      id: item.clientId, role: 'user', text: item.text, createdAt: item.createdAt,
-      seq: item.seq ?? ++v.lastSeq, queued: true, outboxId: item.clientId,
-    })
+    const bubble = outboxBubble({ ...item, seq: item.seq ?? ++v.lastSeq })
+    return pushMsg(v.messages, bubble)
   }
 
   /** Deliver one queued prompt exactly once; the outbox removes it only after 'sent'. */
@@ -678,8 +684,13 @@ export const useChatStore = defineStore('chat', () => {
     }
     const outcome = await send({ text: item.text, model: item.model, files, sessionKey: item.sessionKey, resume: msg })
     if (outcome === 'sent') {
-      msg.outboxId = undefined
-      msg.queued = false
+      markOutboxSent(msg)
+      // Without a seq echo the server appends its own user message: keep exactly one copy.
+      const v = viewOf(item.sessionKey)
+      if (msg.runId && v.messages.some((m) => m !== msg && m.role === 'user' && m.runId === msg.runId)) {
+        const i = v.messages.indexOf(msg)
+        if (i >= 0) v.messages.splice(i, 1)
+      }
     }
     return outcome === 'queued' ? 'retry' : outcome
   }
