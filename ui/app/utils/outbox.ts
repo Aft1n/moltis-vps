@@ -79,6 +79,21 @@ export function writeOutbox(items: OutboxItem[], storage?: OutboxStorage | null)
 }
 
 /**
+ * Split the queue on a deleted session: `kept` goes back into the outbox, `removed` holds the
+ * items whose file blobs (`outbox-files:<clientId>`) must also be deleted. Pure so the delete
+ * flow can be tested without Pinia.
+ */
+export function dropSessionItems(
+  items: readonly OutboxItem[],
+  sessionKey: string,
+): { kept: OutboxItem[]; removed: OutboxItem[] } {
+  const kept: OutboxItem[] = []
+  const removed: OutboxItem[] = []
+  for (const item of items) (item.sessionKey === sessionKey ? removed : kept).push(item)
+  return { kept, removed }
+}
+
+/**
  * Deliver queued prompts in order, one at a time. An item leaves the queue only after `send`
  * resolves 'sent'; failures stay queued with a backoff. Concurrent calls must be serialised by
  * the caller (the outbox store owns that lock).

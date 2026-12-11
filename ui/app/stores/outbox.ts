@@ -6,7 +6,7 @@ import { moltis } from '~/core/rpc'
 import { useChatStore } from '~/stores/chat'
 import { useConnection } from '~/stores/connection'
 import {
-  flushOutbox, readOutbox, writeOutbox,
+  dropSessionItems, flushOutbox, readOutbox, writeOutbox,
   type OutboxAttachment, type OutboxFile, type OutboxItem,
 } from '~/utils/outbox'
 
@@ -101,6 +101,36 @@ export const useOutbox = defineStore('outbox', () => {
     schedule()
   }
 
+  /** Forget queued work for a deleted session, including its uploaded file bytes. */
+  async function purgeSession(sessionKey: string): Promise<number> {
+    const { kept, removed } = dropSessionItems(items.value, sessionKey)
+    if (!removed.length) return 0
+    items.value = kept
+    for (const item of removed) {
+      fileCache.delete(item.clientId)
+      createdSessions.delete(item.clientId)
+      await del(filesKey(item.clientId))
+    }
+    save()
+    schedule()
+    return removed.length
+  }
+
+  /** Same, for "delete all sessions": the queue and every stored file blob go away. */
+  async function purgeAll(): Promise<number> {
+    const removed = items.value
+    if (!removed.length) return 0
+    items.value = []
+    for (const item of removed) {
+      fileCache.delete(item.clientId)
+      createdSessions.delete(item.clientId)
+      await del(filesKey(item.clientId))
+    }
+    save()
+    schedule()
+    return removed.length
+  }
+
   function flashSent() {
     sent.value = true
     clearTimeout(sentTimer ?? undefined)
@@ -144,5 +174,5 @@ export const useOutbox = defineStore('outbox', () => {
     { immediate: true },
   )
 
-  return { items, sent, flushing, countFor, enqueue, cancel, flush, ready }
+  return { items, sent, flushing, countFor, enqueue, cancel, purgeSession, purgeAll, flush, ready }
 })

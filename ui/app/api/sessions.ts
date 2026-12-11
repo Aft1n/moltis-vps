@@ -6,6 +6,8 @@ import { api } from '~/core/api'
 import { asArray, createSharedComposable, errMsg, uuid } from '~/api/shared'
 import { useMoltis } from '~/composables/useMoltis'
 import { useChatStore } from '~/stores/chat'
+import { useOutbox } from '~/stores/outbox'
+import { evictMediaCache, isSessionMediaUrl } from '~/utils/sessionMedia'
 
 export interface SessionEntry {
   key: string
@@ -210,6 +212,19 @@ const SESSIONS_CACHE = 'sessions'
 
 export const useSessions = createSharedComposable((): SessionsState => {
   const chat = useChatStore()
+  const outbox = useOutbox()
+
+  /**
+   * Drop every browser copy of a deleted session. The server has already removed its history
+   * and media directory; this removes what the client kept: IDB chat cache + key index, queued
+   * outbox items with their file blobs, and service-worker media responses. Best-effort only —
+   * a failure here must never make the delete itself fail.
+   */
+  async function purgeSessionLocals(key: string) {
+    chat.dropCache(key)
+    await outbox.purgeSession(key).catch(() => {})
+    await evictMediaCache((url) => isSessionMediaUrl(url, key)).catch(() => {})
+  }
   const { rpc, on, onReady } = useMoltis()
   const cachedEntries = loadSync<SessionEntry[]>(SESSIONS_CACHE)
   const entries = shallowRef<SessionEntry[]>(cachedEntries ?? [])
@@ -314,7 +329,7 @@ export const useSessions = createSharedComposable((): SessionsState => {
     if (!removed.length) return
     entries.value = entries.value.filter((e) => !removed.includes(e.key))
     saveSync(SESSIONS_CACHE, entries.value)
-    for (const key of removed) chat.dropCache(key)
+    for (const key of removed) await purgeSessionLocals(key)
     await refresh({ silent: true, purge: false })
   }
 
@@ -351,7 +366,7 @@ export const useSessions = createSharedComposable((): SessionsState => {
     await rpc('sessions.delete', { key, force: opts.force ?? false })
     entries.value = entries.value.filter((e) => e.key !== key)
     saveSync(SESSIONS_CACHE, entries.value)
-    chat.dropCache(key)
+    await purgeSessionLocals(key)
   }
 
   async function reset(key: string) {
@@ -391,6 +406,9 @@ export const useSessions = createSharedComposable((): SessionsState => {
 
   async function clearAll(): Promise<number> {
     const res = await rpc<{ deleted?: number } | number>('sessions.clear_all')
+    for (const key of chat.chatCacheKeys()) chat.dropCache(key)
+    await outbox.purgeAll().catch(() => {})
+    await evictMediaCache().catch(() => {})
     await refresh({ silent: true })
     return typeof res === 'number' ? res : (res?.deleted ?? 0)
   }
