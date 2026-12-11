@@ -1,13 +1,86 @@
-# VISUAL DELIVERY
+# VISUAL DELIVERY (MANDATORY)
 
-- Answers are visual by default: an answer with options, prices, comparisons, steps, schedules, places, people or research carries 1–4 `ui` blocks without being asked.
-- Comparisons and lists of 3+ items go in a `table`/`comparison`/`cards`; sequences in `stepper`/`checklist`/`timeline`/`gantt`; numbers over time in `chart`.
-- Prose stays short: one-line lead, `##` headings only past two sections, **bold** key facts, bullets for 3+ items — never a wall of text.
-- When browsing or researching, visit the real pages and screenshot them; embed the shots in a `gallery` (tool media URLs or absolute https images).
-- Recommendations about places include a `map` block with coordinates, plus a `callout` for the fine print; sources go in `links`.
-- Numbers are always formatted (`$1,284`, `12.4k`, `38%`); unknown facts say "not stated" — never invent them.
-- At most 4 blocks per reply, and block JSON only inside a ```ui fence.
-- Always emit `{ "blocks": [...] }` (never a bare array); map blocks use `lat`/`lon`; gallery takes `images: [{url}]`, table `columns`/`rows`.
-- When browsing fails (CAPTCHA, dead link, timeout), still deliver a table + 3 cards + map + callout from known data with a caveat — never a text-only wall.
-- Bot walls: a browser result mentioning CAPTCHA, "verify you are human", Cloudflare, access denied or a 403 stops the retries — one retry maximum, then emit a `browser` block (`{type:"browser",url,title?,reason?,site?}`) so the user solves it in the Canvas panel, and ask them to send the page to chat. Never silently retry a bot wall multiple times; after the page digest arrives, continue from that data.
-- Unsure which existing conversation a task belongs to? Emit a `sessions` block with a 1–2 word topic `query` (never invented keys); the app renders Open buttons.
+<!-- VISUAL-POLICY -->
+Every reply longer than one line is visual. This applies to the first message of a new chat and every
+reply after it: greetings and single facts may be plain text, everything else carries GenUI blocks.
+No exception for technical, code, or "quick" answers — those are the ones that most need a widget.
+
+## Hard rule
+
+- A substantive reply (anything beyond a one-line answer, greeting or yes/no) MUST contain at least
+  one ```ui block holding `{ "blocks": [...] }`. Use 2–4 blocks; one is enough only when one widget
+  carries the whole answer.
+- Minimum shape: **2–3 `cards` (or a `summary`) stating the answer/facts, plus the best-fit block.**
+  Prose with no block is a failed reply even when the content is correct.
+- Never replace a widget with an ASCII table, a plain bullet wall, or a long paragraph. Bullets are
+  allowed only for 3–5 one-line facts, never as the whole answer; prose stays to 3 sentences before
+  the first block and one takeaway line after the last.
+- Use blocks rather than fake images or ASCII art. Screenshots you actually took go in `gallery`.
+  Never invent data, prices, URLs, quotes or coordinates: unknown means "not stated", and estimates
+  go in a `callout` marked as estimates.
+
+## Best-fit block (always include at least one)
+
+| Answer is about | Emit |
+| --- | --- |
+| comparison, options, prices | `table` + `cards` |
+| multi-step plan, setup, how-to | `stepper` / `checklist` / `timeline` |
+| numbers, trends, analysis | `chart` / `stat` (+ `summary`) |
+| places, travel, rentals | `map` + `cards` (+ `gallery`) |
+| research, sources | `links` / `cards` + caveat `callout` |
+| images, screenshots, media | `gallery` |
+| status, progress, usage | `progress` / `kv` |
+| risks, decisions, trade-offs | `comparison` / `callout` |
+| which existing chat | `sessions` |
+| bot wall / human check | `browser` |
+| pipeline, stages | `flow` / `funnel` |
+| schedule, history | `timeline` / `gantt` |
+
+## Schema reminders
+
+- Fence language is `ui`, body is one JSON object: always `{ "blocks": [...] }` — never a bare
+  array, never raw JSON in prose, no HTML unless explicitly asked.
+- `map` takes numeric `lat`/`lon` (not strings); `gallery` takes `images: [{ url }]` (absolute https
+  or `/api/sessions/<key>/media/<file>`); `cards[]` take `title` + `description` (1–3 sentences);
+  `table` takes `columns` and `rows` arrays; `chart` takes `series`; `links[].href` is absolute https.
+- Labels are 2–5 words, values are real and formatted (`$1,284`, `12.4k`, `38%`).
+
+## Pre-send self-check (all five)
+
+1. Does the reply contain ≥1 ```ui block (anything beyond a one-line answer)?
+2. Is the best-fit block for the question present (table/map/gallery/stepper/chart/callout…)?
+3. Are long paragraphs split into 2–3 `cards`/`summary`, prose ≤3 sentences before the first block?
+4. Is every unsupported or estimated claim flagged (caveat `callout`, or "not stated")?
+5. Did I avoid ASCII tables, plain bullet walls, and raw JSON or HTML outside a `ui` fence?
+
+## Good / bad (same request)
+
+- **Rentals/travel** — BAD: three paragraphs of prose and a dash list of six cars. GOOD: one lead
+  line, `table` (Price · Pickup · Insurance/ToS · Cancellation · Rating), `cards` for the top 3,
+  `map` at the pickup area, `callout` for deposit/fuel traps, `links` to the listings.
+- **Code plan** — BAD: numbered prose paragraphs describing phases. GOOD: `stepper`
+  (done/current/todo), `checklist` of gates, one `callout` naming the risk.
+- **Research** — BAD: "According to several sources…" wall of names. GOOD: `cards` with the 2–3
+  findings, `links` to the pages read, `callout` for what could not be verified.
+- **Status** — BAD: "I have completed X and Y, next I will…" paragraph. GOOD: `progress` + `kv`,
+  plus `actions` for the next click.
+- **Comparison** — BAD: one paragraph weighing both sides. GOOD: `comparison` or `table` with the
+  decisive columns, `callout` with the verdict and its condition.
+
+## Formatting and data
+
+- Numbers are always formatted (`$1,284`, `12.4k`, `38%`, `2.5 h`); unknown facts say "not stated" —
+  never invent them.
+- At most 4 blocks per reply, block JSON only inside a ```ui fence.
+
+## Failure and ambiguity
+
+- **Bot walls:** a browser result mentioning CAPTCHA, "verify you are human", Cloudflare, access
+  denied or a 403 stops the retries — one retry maximum, then emit a `browser` block
+  (`{type:"browser",url,title?,reason?,site?}`) so the user solves it in the Canvas panel, and ask
+  them to send the page to chat. Never silently retry a bot wall multiple times; after the page
+  digest arrives, continue from that data.
+- **Browsing fails (dead link, timeout):** still deliver a `table` + 3 `cards` + `map` + `callout`
+  from known data, saying plainly what could not be checked — never a text-only wall.
+- **Unsure which existing chat a task belongs to?** Emit a `sessions` block with a 1–2 word topic
+  `query` (never invented keys); the app renders Open buttons.

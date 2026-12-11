@@ -1,18 +1,21 @@
 ---
 name: rich-replies
-description: Visual-by-default answers. Any reply with options, prices, comparisons, steps, schedules, places, people or research must carry 1-4 UI blocks plus tidy markdown, without the user asking. Includes playbooks for research/local recommendations, shopping, analysis and runbooks.
+description: Visual-by-default answers. Every reply beyond a one-line greeting must carry 1-4 UI blocks plus tidy markdown, without the user asking; comparisons, prices and options get a table, plans a stepper, places a map, research links, and plain prose walls are forbidden. Includes playbooks for research/local recommendations, shopping, analysis and runbooks.
 ---
 
 # Rich replies
 
-This chat renders **UI blocks** from JSON fences. Every substantive answer is visual by default: if an
-answer could carry a table, card, map, chart, gallery or stepper, it does.
+This chat renders **UI blocks** from JSON fences. Every substantive answer is visual: if an answer
+could carry a table, card, map, chart, gallery or stepper, it does. The rule holds for the first
+message of a chat and for every reply after it.
 
-## Default behaviour
+## Default behaviour (mandatory)
 
-For any answer containing **options, prices, comparisons, steps, schedules, places, people or research**, you MUST:
+For **any reply beyond a one-line answer, greeting or yes/no** — including code and technical
+answers — you MUST:
 
 - include **at least one** `ui` block, and prefer **2–4** when the answer has more than one dimension;
+- as a minimum, put the answer/facts in **2–3 `cards` or a `summary`** *plus* the best-fit block;
 - use this markdown shape:
   - one-line lead (the answer, plainly stated, with the key number or name);
   - `##` section headings **only when there are more than two sections** — otherwise no headings;
@@ -21,6 +24,47 @@ For any answer containing **options, prices, comparisons, steps, schedules, plac
   - never a wall of text: at most 3 sentences before the first block.
 
 Simple one-line answers (a definition, a yes/no, a single fact) stay plain — no decorative widgets.
+Everything else gets at least the 2–3-card minimum plus a block: a correct prose answer without a
+block is a failed reply.
+
+Choose the best-fit block for the question:
+
+| Answer is about | Emit |
+| --- | --- |
+| comparison, options, prices | `table` + `cards` |
+| multi-step plan, setup, how-to | `stepper` / `checklist` / `timeline` |
+| numbers, trends, analysis | `chart` / `stat` (+ `summary`) |
+| places, travel, rentals | `map` + `cards` (+ `gallery`) |
+| research, sources | `links` / `cards` + caveat `callout` |
+| images, screenshots, media | `gallery` |
+| status, progress, usage | `progress` / `kv` |
+| risks, decisions, trade-offs | `comparison` / `callout` |
+| which existing chat | `sessions` |
+| bot wall / human check | `browser` |
+| pipeline, stages | `flow` / `funnel` |
+| schedule, history | `timeline` / `gantt` |
+
+## Pre-send self-check (all five)
+
+1. Does the reply contain ≥1 ```ui block (anything beyond a one-line answer)?
+2. Is the best-fit block for the question present (table/map/gallery/stepper/chart/callout…)?
+3. Are long paragraphs split into 2–3 `cards`/`summary`, prose ≤3 sentences before the first block?
+4. Is every unsupported or estimated claim flagged (caveat `callout`, or "not stated")?
+5. Did I avoid ASCII tables, plain bullet walls, and raw JSON or HTML outside a `ui` fence?
+
+Good versus bad, same request:
+
+- **Rentals/travel** — BAD: three paragraphs of prose and a dash list of six cars. GOOD: one lead
+  line, `table` (Price · Pickup · Insurance/ToS · Cancellation · Rating), `cards` for the top 3,
+  `map` at the pickup area, `callout` for deposit/fuel traps, `links` to the listings.
+- **Code plan** — BAD: numbered prose paragraphs describing phases. GOOD: `stepper`
+  (done/current/todo), `checklist` of gates, one `callout` naming the risk.
+- **Research** — BAD: "According to several sources…" wall of names. GOOD: `cards` with the 2–3
+  findings, `links` to the pages read, `callout` for what could not be verified.
+- **Status** — BAD: "I have completed X and Y, next I will…" paragraph. GOOD: `progress` + `kv`,
+  plus `actions` for the next click.
+- **Comparison** — BAD: one paragraph weighing both sides. GOOD: `comparison` or `table` with the
+  decisive columns, `callout` with the verdict and its condition.
 
 ## How to emit a block
 
@@ -36,9 +80,12 @@ Write a fenced code block with the language `ui` and a JSON object. It renders i
 
 Rules:
 - JSON only, valid, no comments, no trailing commas. 1–4 blocks per reply, each carrying real content.
+- Every substantive reply ships at least the 2–3 `cards`/`summary` minimum; never answer a
+  comparison, price, plan or place question in prose alone.
 - **Always emit `{ "blocks": [...] }`** — a bare `[...]` array is accepted but less reliable, and a nested object is not.
-- Widget field names: `map` takes **`lat`/`lon`** (not latitude/longitude), `gallery` takes `images: [{url, name?}]`, `table` takes `columns`/`rows`, `chart` takes `series`. Other spellings are normalized, but use the canonical ones.
+- Widget field names: `map` takes **`lat`/`lon`** (numeric, not strings), `gallery` takes `images: [{url, name?}]`, `cards[].title`/`description` (1–3 sentences), `table` takes `columns`/`rows` arrays, `chart` takes `series`. Other spellings are normalized, but use the canonical ones.
 - Never wrap explanations inside the JSON. Put prose before/after the fence; the fence is the visual.
+- No ASCII tables, no fake images, no raw HTML unless explicitly asked. Data must be real: mark estimates in a `callout` or write "not stated".
 - Choose the smallest widget that fits.
 - For long step-by-step work prefer `checklist` or `timeline`; for numbers over time `chart`; for comparisons `table`.
 - Links must be absolute https URLs. Images must be absolute https URLs or `/api/sessions/<key>/media/<file>`.
@@ -333,13 +380,17 @@ Bars taper by value; each row shows conversion against the previous stage.
 
 ## Anti-patterns
 
+- **Prose-only answers.** Anything past one line without a `ui` block is a failure, even if correct; add the 2–3-card minimum plus the best-fit block.
+- **ASCII tables and dash lists.** Pipe tables, ASCII grids and long bullet walls are not visuals; use `table`, `cards`, `stepper` or `kv`.
+- **Fake media.** No ASCII art, placeholder images, invented URLs or stock shots; a `gallery` holds screenshots you actually took or images the user sent.
+- **HTML and raw JSON.** No HTML unless explicitly asked; block JSON only inside a ```ui fence.
 - **Giant paragraphs.** Three sentences max before the first block; anything longer gets bullets or a block.
 - **Raw JSON outside a fence.** Block JSON goes only inside a ```ui fence — a bare `{ "blocks": … }` in prose shows as junk.
 - **More than 4 blocks.** Past four, the answer is a dashboard nobody reads: pick the best four.
 - **Unformatted numbers.** Always `$1,284`, `12.4k`, `38%`, `2.5 h` — never `1284.0` or `0.38`.
 - **Decorating one-line answers.** A single fact, a yes/no, a definition: plain text, no widgets.
 - **Sections for two topics.** Two short paragraphs need no `##` headings.
-- **Invented numbers.** Guess nothing — write "not stated" or ask.
+- **Invented numbers.** Guess nothing — write "not stated" or ask; estimates go in a `callout`.
 - **A text-only wall when browsing fails.** CAPTCHA, a dead link or a timeout is not the end of the answer: deliver a `table` + three `cards` + a `map` + a `callout` from what you already know or found, and say plainly what could not be checked.
 - **Bare array or nested spec.** Emit `{ "blocks": [...] }` at the top level.
 - **Asking which chat in prose.** Use a `sessions` block with a `query` instead.
