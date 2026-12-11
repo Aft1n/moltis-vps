@@ -26,6 +26,80 @@ const channelLabel = computed(() => {
 const menu = ref<{ x: number; y: number } | null>(null)
 const root = useTemplateRef<HTMLElement>('root')
 const quoted = ref('')
+// Selected-text quick popover (omp-stretch style): never edits the message, only acts on the excerpt.
+const popover = ref<{ top: number; left?: number; right?: number; below: boolean } | null>(null)
+const popText = ref('')
+let selectionTimer: ReturnType<typeof setTimeout> | null = null
+const excerpt = (text: string) => text.replace(/\s+/g, ' ').trim().slice(0, 400)
+
+function closePopover() { popover.value = null }
+function onSelectionChange() {
+  if (selectionTimer) clearTimeout(selectionTimer)
+  // Let the native selection handles settle before showing anything (mobile especially).
+  selectionTimer = setTimeout(() => {
+    if (menu.value) return closePopover()
+    const sel = window.getSelection?.()
+    const text = sel?.toString().trim() ?? ''
+    if (!text || !sel?.anchorNode || !root.value?.contains(sel.anchorNode)) { closePopover(); return }
+    const range = sel.getRangeAt(0)
+    const rect = range.getBoundingClientRect()
+    if (!rect || (!rect.width && !rect.height)) { closePopover(); return }
+    popText.value = text.slice(0, 1200)
+    const vw = window.innerWidth
+    const anchorRight = rect.left + rect.width / 2 > vw / 2
+    popover.value = {
+      top: rect.top > 120 ? rect.top - 8 : rect.bottom + 8,
+      below: !(rect.top > 120),
+      ...(anchorRight ? { right: 8 } : { left: 8 }),
+    }
+  }, 300)
+}
+function hideOnPointerDown(e: PointerEvent) {
+  const t = e.target as HTMLElement | null
+  if (t?.closest('[role="toolbar"][aria-label="Selected text actions"]')) return
+  closePopover()
+}
+function hideOnScroll() { closePopover() }
+function hideOnEscape(e: KeyboardEvent) { if (e.key === 'Escape') closePopover() }
+onMounted(() => {
+  document.addEventListener('selectionchange', onSelectionChange)
+  window.addEventListener('pointerdown', hideOnPointerDown, true)
+  window.addEventListener('scroll', hideOnScroll, { capture: true, passive: true })
+  window.addEventListener('keydown', hideOnEscape)
+})
+onBeforeUnmount(() => {
+  if (selectionTimer) clearTimeout(selectionTimer)
+  document.removeEventListener('selectionchange', onSelectionChange)
+  window.removeEventListener('pointerdown', hideOnPointerDown, true)
+  window.removeEventListener('scroll', hideOnScroll, true)
+  window.removeEventListener('keydown', hideOnEscape)
+})
+
+/** One follow-up to the active chat — no edits to this message, no invented content. */
+function explainSelection() {
+  const text = excerpt(popText.value || quoted.value)
+  if (!text) return
+  emit('action', `Explain this passage in more detail, with concrete examples:\n\n> ${text}`)
+  closePopover()
+}
+function elaborateSelection() {
+  const text = excerpt(popText.value || quoted.value)
+  if (!text) return
+  emit('action', `Expand on this. Keep the same context:\n\n> ${text}`)
+  closePopover()
+}
+function sidechatSelection() {
+  const text = excerpt(popText.value || quoted.value)
+  if (!text) return
+  // Existing Canvas sidechat path: the page opens Canvas with a fresh sidechat for the question.
+  window.dispatchEvent(new CustomEvent('moltis:btw', { detail: { question: text } }))
+  closePopover()
+}
+async function copySelection() {
+  const text = popText.value || quoted.value
+  try { await navigator.clipboard?.writeText(text) } catch { /* clipboard denied */ }
+  closePopover()
+}
 function selectionInside(): string {
   const sel = window.getSelection?.()
   const text = sel?.toString().trim() ?? ''
@@ -33,6 +107,7 @@ function selectionInside(): string {
   return text.slice(0, 1200)
 }
 function openMenu(e: MouseEvent) {
+  closePopover()
   quoted.value = selectionInside() || (props.msg.text ?? '').trim().slice(0, 1200)
   menu.value = { x: e.clientX, y: e.clientY }
 }
@@ -57,6 +132,9 @@ const actions = computed(() => {
   const a: { label: string; icon: string; danger?: boolean; hint?: string; onSelect: () => void }[] = []
   const hasQuote = quoted.value.length > 0
   if (hasQuote) {
+    a.push({ label: 'Explain', icon: 'lucide:sparkles', onSelect: explainSelection })
+    a.push({ label: 'Elaborate', icon: 'lucide:text', onSelect: elaborateSelection })
+    a.push({ label: 'Ask in sidechat', icon: 'lucide:messages-square', onSelect: sidechatSelection })
     a.push({ label: props.msg.role === 'user' ? 'Quote in reply' : 'Reply with quote', icon: 'lucide:quote', onSelect: () => emit('quote', quoted.value, 'reply') })
     a.push({ label: 'Ask a follow-up', icon: 'lucide:message-circle-question', onSelect: () => emit('quote', quoted.value, 'ask') })
     a.push({ label: 'Save to memory', icon: 'lucide:brain', onSelect: () => emit('quote', quoted.value, 'memory') })
@@ -171,5 +249,36 @@ function openImage(url: string, all?: Media[]) {
       </div>
     </div>
   </div>
+  <Teleport to="body">
+    <div
+      v-if="popover"
+      role="toolbar"
+      aria-label="Selected text actions"
+      class="fixed z-[85] flex max-w-[calc(100vw-16px)] flex-wrap items-center gap-0.5 rounded-pill border border-line bg-surface-2/95 px-1 py-1 shadow-lift backdrop-blur"
+      :style="{
+        top: `${popover.top}px`,
+        left: popover.left !== undefined ? `${popover.left}px` : undefined,
+        right: popover.right !== undefined ? `${popover.right}px` : undefined,
+        transform: popover.below ? 'none' : 'translateY(-100%)',
+      }"
+    >
+      <button type="button" class="press rounded-pill px-2 py-1 text-[12px] text-fg hover:bg-surface-3" aria-label="Copy selected text" @click="copySelection">
+        <Icon name="lucide:copy" class="mr-1 inline size-3.5 align-[-2px]" aria-hidden="true" />Copy
+      </button>
+      <button type="button" class="press rounded-pill px-2 py-1 text-[12px] text-fg hover:bg-surface-3" aria-label="Explain selected text" @click="explainSelection">
+        <Icon name="lucide:sparkles" class="mr-1 inline size-3.5 align-[-2px]" aria-hidden="true" />Explain
+      </button>
+      <button type="button" class="press rounded-pill px-2 py-1 text-[12px] text-fg hover:bg-surface-3" aria-label="Elaborate on selected text" @click="elaborateSelection">
+        <Icon name="lucide:text" class="mr-1 inline size-3.5 align-[-2px]" aria-hidden="true" />Elaborate
+      </button>
+      <button type="button" class="press rounded-pill px-2 py-1 text-[12px] text-fg hover:bg-surface-3" aria-label="Ask in sidechat about selected text" @click="sidechatSelection">
+        <Icon name="lucide:messages-square" class="mr-1 inline size-3.5 align-[-2px]" aria-hidden="true" />Ask in sidechat
+      </button>
+      <button type="button" class="press rounded-pill px-2 py-1 text-[12px] text-fg hover:bg-surface-3" aria-label="Save selected text to memory" @click="emit('quote', excerpt(popText), 'memory'); closePopover()">
+        <Icon name="lucide:brain" class="mr-1 inline size-3.5 align-[-2px]" aria-hidden="true" />Memory
+      </button>
+    </div>
+  </Teleport>
+
   <ChatMessageMenu v-if="menu" :x="menu.x" :y="menu.y" :actions="actions" @close="menu = null" />
 </template>
