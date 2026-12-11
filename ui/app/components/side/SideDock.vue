@@ -1,6 +1,6 @@
 <script setup lang="ts">
-// Canvas: the agent side panel, one tap away on every screen. ≥768px a slim right-edge handle
-// that slides a drawer over the scroll area; below that the header opens a bottom sheet.
+// Canvas: the agent side panel. The chat header toggles it; ≥768px a drawer slides over the
+// scroll area, below that a full-height bottom sheet opens.
 import type { ChatMessage } from '~/api/chat'
 import { BROWSER_OPEN_EVENT, useBrowserHandoff, type BrowserHandoffRequest } from '~/composables/useBrowserHandoff'
 
@@ -21,7 +21,6 @@ const browserRequest = ref<BrowserHandoffRequest | null>(null)
 const handoff = useBrowserHandoff()
 const question = ref('')
 const panel = useTemplateRef<HTMLElement>('panel')
-const handle = useTemplateRef<HTMLElement>('handle')
 const STORAGE = 'moltis:canvas-open'
 let restore: HTMLElement | null = null
 
@@ -90,7 +89,6 @@ watch(open, async (v) => {
       restore = null
       await nextTick()
       if (el.isConnected) el.focus?.({ preventScroll: true })
-      else handle.value?.focus({ preventScroll: true })
     }
   }
 })
@@ -160,21 +158,6 @@ defineExpose({ show })
 </script>
 
 <template>
-  <!-- Desktop: the edge handle, always a tap away. -->
-  <button
-    v-if="desktop && !open"
-    ref="handle"
-    type="button"
-    class="group absolute top-1/2 right-0 z-30 flex h-28 w-7 -translate-y-1/2 flex-col items-center justify-center gap-2 rounded-l-xl border border-r-0 border-line glass text-faint transition-colors hover:text-accent press"
-    aria-expanded="false"
-    aria-controls="canvas-dock"
-    aria-label="Open Canvas"
-    @click="show()"
-  >
-    <span class="size-1.5 shrink-0 rounded-pill bg-line-strong group-hover:bg-accent" :class="status.thinking || status.replying ? 'bg-accent' : ''" aria-hidden="true" />
-    <span class="[writing-mode:vertical-rl] text-[10px] font-semibold tracking-[0.22em] text-faint uppercase group-hover:text-accent">Canvas</span>
-  </button>
-
   <!-- Desktop: the drawer, over the scroll area only (the page pads its content). -->
   <Transition name="dock">
     <section
