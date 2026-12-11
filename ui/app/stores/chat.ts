@@ -934,9 +934,16 @@ export const useChatStore = defineStore('chat', () => {
     approvals.value = approvals.value.filter((a) => a.requestId !== requestId)
   }
 
-  /** Speak an assistant message (TTS); sets `msg.audio` when the server has a voice. */
-  async function voiceIt(msg: ChatMessage) {
-    if (!msg.text.trim()) throw new Error('Nothing to read aloud')
+  /** Read a message (prose + GenUI words) or an exact selected excerpt through the voice chain. */
+  async function voiceIt(msg: ChatMessage, text?: string) {
+    const source = speechTextFromMessage(msg.text, text)
+    if (!source) throw new Error('Nothing to read aloud')
+    // Same gesture: unlock the shared player before the network round trip.
+    unlockChatAudio()
+    // A reply that already has spoken audio is faster and uses the successful synthesis it was made with.
+    if (!text && msg.audio) {
+      try { await playChatAudioUrl(msg.audio); return } catch { /* stored file broken: synthesize below */ }
+    }
     await probeVoiceCapabilities()
     const key = activeKey.value
     const voice = await fetchVoiceProviders()
@@ -952,7 +959,7 @@ export const useChatStore = defineStore('chat', () => {
       if (provider.device) break
       triedServer = true
       try {
-        const params: Record<string, unknown> = { text: plainSpeech(msg.text) }
+        const params: Record<string, unknown> = { text: source }
         if (provider.id) params.provider = provider.id
         const res = await rpc<{ audio?: string; mimeType?: string; content_type?: string }>('tts.convert', params, 120_000)
         if (!res?.audio) throw new Error('TTS returned no audio')
@@ -967,7 +974,16 @@ export const useChatStore = defineStore('chat', () => {
       }
     }
     if (lastError && !isVoiceRetryable(lastError)) throw lastError
-    if (deviceSpeechSupported()) return speakOnDevice(msg.text)
+    if (deviceSpeechSupported()) {
+      try {
+        await speakOnDevice(source)
+        // The stored spoken reply (if any) may be broken; on-device is still audible and must be announced.
+        if (triedServer) notice(key, 'Server voice failed — used the device voice instead.')
+        return
+      } catch (deviceError) {
+        throw new Error(`Could not read this aloud. ${errMsg(lastError, 'No server voice answered')} · Device voice: ${errMsg(deviceError, 'unavailable')}`)
+      }
+    }
     throw lastError ?? new Error('Text to speech is not available')
   }
 
