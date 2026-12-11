@@ -1,26 +1,16 @@
 <script setup lang="ts">
-// Chat info: this conversation's sources, media, project and schedules in one panel.
-// Reuses the chat stores/APIs — nothing here fetches anything new.
+// Chat details: this conversation's project and its scheduled tasks. Sources, media and
+// sidechats already live on the Canvas itself, so this view does not repeat them.
 import { errMsg } from '~/api/shared'
 import { useSessions } from '~/api/sessions'
 import { useProjects } from '~/api/projects'
 import { useRoutines, cronExpr, type CronJob, type CronSchedule } from '~/api/routines'
-import type { ActivityScreenshot, ActivitySource, SideArtifact } from '~/utils/activity'
 
-const props = defineProps<{
-  sessionKey: string
-  sources: ActivitySource[]
-  screenshots: ActivityScreenshot[]
-  artifacts: SideArtifact[]
-  lastPrompt: string
-}>()
-const emit = defineEmits<{
-  image: [url: string, all: { url: string; name?: string }[]]
-  close: []
-}>()
+const props = defineProps<{ sessionKey: string; lastPrompt: string }>()
 
 const toast = useToast()
 const { confirm } = useConfirm()
+const { rpc } = useMoltis()
 const sessions = useSessions()
 const { projects, refresh: refreshProjects, save: saveProject } = useProjects()
 const routines = useRoutines()
@@ -36,78 +26,6 @@ onMounted(() => {
   void routines.refresh()
   void routines.loadOptions()
 })
-
-// ── sources, grouped by domain ──
-const groups = computed(() => {
-  const byHost = new Map<string, { host: string; items: ActivitySource[]; last: number }>()
-  for (const s of props.sources) {
-    let host = ''
-    try { host = new URL(s.url).hostname.replace(/^www\./, '') } catch { host = s.url }
-    const g = byHost.get(host) ?? { host, items: [], last: 0 }
-    g.items.push(s)
-    g.last = Math.max(g.last, s.at ?? 0)
-    byHost.set(host, g)
-  }
-  return Array.from(byHost.values())
-    .sort((a, b) => b.items.length - a.items.length || a.host.localeCompare(b.host))
-    .map((g) => ({ ...g, items: g.items.sort((a, b) => (b.at ?? 0) - (a.at ?? 0)) }))
-})
-const expanded = reactive(new Set<string>())
-const showAll = reactive(new Set<string>())
-const sourceCount = computed(() => props.sources.length)
-function toggleGroup(host: string) {
-  if (expanded.has(host)) expanded.delete(host)
-  else expanded.add(host)
-}
-function rowsOf(host: string, items: ActivitySource[]) {
-  return showAll.has(host) ? items : items.slice(0, 4)
-}
-const { copy } = useClipboard({ copiedDuring: 1600, legacy: true })
-async function copyLinks() {
-  try {
-    await copy(props.sources.map((s) => s.url).join('\n'))
-    toast.success('Links copied', `${props.sources.length} source${props.sources.length === 1 ? '' : 's'} on the clipboard.`)
-  } catch {
-    toast.error("Couldn't copy the links")
-  }
-}
-function when(at?: number) {
-  if (!at) return ''
-  const d = new Date(at)
-  if (d.toDateString() === new Date().toDateString()) return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-  return d.toLocaleDateString([], { month: 'short', day: 'numeric' })
-}
-
-// ── media & artifacts ──
-const mediaCount = computed(() => props.screenshots.length + props.artifacts.length)
-const allShots = computed(() => props.screenshots.map((s) => ({ url: s.url, name: s.title })))
-function openShot(url: string) {
-  emit('image', url, allShots.value)
-}
-const preview = reactive<{ open: boolean; artifact: SideArtifact | null }>({ open: false, artifact: null })
-function openArtifact(a: SideArtifact) {
-  preview.artifact = a
-  preview.open = true
-}
-function artifactLabel(a: SideArtifact) {
-  const b = a.blocks[0]
-  const type = b?.type || 'artifact'
-  const title = b?.title || b?.label || ''
-  return title ? `${type} · ${title}` : `${type}${a.blocks.length > 1 ? ` +${a.blocks.length - 1}` : ''}`
-}
-const genVariant = ref<'native' | 'a2ui'>('native')
-onMounted(() => {
-  try { genVariant.value = localStorage.getItem('moltis-genui') === 'a2ui' ? 'a2ui' : 'native' }
-  catch { /* private mode */ }
-})
-async function copyJson(raw: string) {
-  try {
-    await copy(raw)
-    toast.success('Artifact copied')
-  } catch {
-    toast.error("Couldn't copy the artifact")
-  }
-}
 
 // ── project ──
 const projectOptions = computed(() => [
@@ -164,8 +82,9 @@ const draft = reactive({
   time: '09:00',
   everyDays: '2',
   onceAt: nowPlusHour(),
-  deliver: true,
+  deliver: false,
   channel: '',
+  to: '',
   enabled: true,
 })
 const prefilled = ref(false)
@@ -204,6 +123,36 @@ function buildSchedule(): CronSchedule | null {
   if (!Number.isFinite(at) || at <= Date.now()) return null
   return { kind: 'at', at_ms: at }
 }
+
+// Jobs the server cannot tie to a chat are remembered per chat on this device.
+const TASKS_KEY = 'moltis:canvas-tasks'
+const chatTargetUnsupported = ref(false)
+function loadTasks(): Record<string, string[]> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(TASKS_KEY) || '{}')
+    return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
+  } catch { return {} }
+}
+const taskIds = ref<Record<string, string[]>>(loadTasks())
+function saveTasks() {
+  try { localStorage.setItem(TASKS_KEY, JSON.stringify(taskIds.value)) }
+  catch { /* private mode / quota */ }
+}
+function rememberJob(id: string) {
+  const list = taskIds.value[props.sessionKey] ?? []
+  if (!list.includes(id)) taskIds.value[props.sessionKey] = [id, ...list]
+  saveTasks()
+}
+function forgetJob(id: string) {
+  const list = taskIds.value[props.sessionKey] ?? []
+  taskIds.value[props.sessionKey] = list.filter((x) => x !== id)
+  saveTasks()
+}
+const chatJobs = computed(() => {
+  const ids = taskIds.value[props.sessionKey] ?? []
+  return routines.jobs.value.filter((j) => j.sessionTarget === props.sessionKey || ids.includes(j.id))
+})
+
 async function schedule() {
   const title = draft.title.trim()
   if (!title || saving.value) return
@@ -212,24 +161,48 @@ async function schedule() {
     toast.error('Pick a future time', 'A reminder needs a date and time in the future.')
     return
   }
+  const push = draft.deliver && !!draft.channel && !!draft.to.trim()
+  if (draft.deliver && !push) {
+    toast.error('Push needs a channel', 'Connect a channel and enter its destination, or turn push off.')
+    return
+  }
+  const payload = {
+    // `agentTurn` jobs carry `message`; a push also needs channel + destination.
+    kind: 'agentTurn',
+    message: (draft.prompt.trim() || title).slice(0, 2000),
+    deliver: push,
+    ...(push ? { channel: draft.channel, to: draft.to.trim() } : {}),
+  }
+  const base = {
+    name: title,
+    schedule: sched,
+    payload,
+    deleteAfterRun: draft.cadence === 'once',
+    enabled: draft.enabled,
+    sandbox: { enabled: false, image: null },
+  }
   saving.value = true
   try {
-    await routines.create({
-      name: title,
-      schedule: sched,
-      payload: {
-        kind: 'agentTurn',
-        text: (draft.prompt.trim() || title).slice(0, 2000),
-        deliver: draft.deliver,
-        channel: draft.channel || undefined,
-      },
-      sessionTarget: props.sessionKey,
-      deleteAfterRun: draft.cadence === 'once',
-      enabled: draft.enabled,
-      sandbox: { enabled: false, image: null },
-    })
-    toast.success(draft.cadence === 'once' ? 'Reminder scheduled' : 'Recurring task scheduled', 'It will continue this chat on schedule.')
-    prefilled.value = false
+    // Preferred: continue this exact chat. Servers that only know main/isolated reject it,
+    // so fall back to an isolated run and remember the job as belonging to this chat locally.
+    let isolated = chatTargetUnsupported.value
+    let job: { id?: string } | null = null
+    if (!isolated) {
+      try {
+        job = await rpc<{ id?: string }>('cron.add', { ...base, sessionTarget: props.sessionKey })
+      } catch (e) {
+        if (!/unknown variant|sessionTarget|expected one of/i.test(errMsg(e))) throw e
+        isolated = true
+        chatTargetUnsupported.value = true
+      }
+    }
+    if (isolated) job = await rpc<{ id?: string }>('cron.add', { ...base, sessionTarget: 'isolated' })
+    if (job?.id) rememberJob(job.id)
+    await routines.refresh()
+    toast.success(
+      draft.cadence === 'once' ? 'Reminder scheduled' : 'Recurring task scheduled',
+      isolated ? 'This server runs scheduled tasks on their own; it is listed here so you can pause or delete it.' : 'It will continue this chat on schedule.',
+    )
     draft.enabled = true
   } catch (e) {
     toast.error("Couldn't schedule it", errMsg(e))
@@ -238,7 +211,6 @@ async function schedule() {
   }
 }
 
-const chatJobs = computed(() => routines.jobs.value.filter((j) => j.sessionTarget === props.sessionKey))
 function scheduleText(s: CronSchedule): string {
   if (s.kind === 'every') {
     const days = Math.max(1, Math.round((s.every_ms ?? 0) / 86_400_000))
@@ -252,11 +224,11 @@ function scheduleText(s: CronSchedule): string {
   }
   const expr = (s.expr || '').trim()
   if (/^(\d+)\s+(\d+)\s+\*\s+\*\s+\*\s*$/.test(expr)) {
-    const [, m, h] = expr.split(/\s+/)
+    const [m, h] = expr.split(/\s+/)
     return `Every day · ${h!.padStart(2, '0')}:${m!.padStart(2, '0')}`
   }
   if (/^(\d+)\s+(\d+)\s+\*\s+\*\s+1\s*$/.test(expr)) {
-    const [, m, h] = expr.split(/\s+/)
+    const [m, h] = expr.split(/\s+/)
     return `Every Monday · ${h!.padStart(2, '0')}:${m!.padStart(2, '0')}`
   }
   return expr || s.kind
@@ -274,6 +246,7 @@ async function removeJob(j: CronJob) {
   if (!ok) return
   try {
     await routines.remove(j.id)
+    forgetJob(j.id)
     toast.success('Task deleted')
   } catch (e) {
     toast.error("Couldn't delete it", errMsg(e))
@@ -284,100 +257,6 @@ async function removeJob(j: CronJob) {
 <template>
   <div class="scroll-y h-full px-3 py-3">
     <div class="flex flex-col gap-4">
-      <!-- Sources -->
-      <section class="flex flex-col gap-2">
-        <div class="flex items-center gap-2 px-1">
-          <h3 class="text-[10.5px] font-semibold tracking-wider text-faint uppercase">Sources</h3>
-          <span class="text-[10.5px] tabular-nums text-faint">{{ sourceCount }}</span>
-          <span class="flex-1" />
-          <button v-if="sourceCount" type="button" class="press rounded-pill px-2 py-1 text-[10.5px] font-semibold text-accent hover:bg-surface-3" @click="copyLinks">
-            Copy all links
-          </button>
-        </div>
-
-        <div v-if="groups.length" class="flex flex-col gap-1.5">
-          <div v-for="g in groups" :key="g.host" class="overflow-hidden rounded-xl border border-line bg-surface-2/40">
-            <button
-              type="button"
-              class="press flex w-full min-w-0 items-center gap-2 px-2.5 py-2 text-left"
-              :aria-expanded="expanded.has(g.host)"
-              :aria-controls="`src-${g.host.replace(/[^a-z0-9]/gi, '-')}`"
-              @click="toggleGroup(g.host)"
-            >
-              <Icon name="lucide:globe" class="size-3.5 shrink-0 text-faint" aria-hidden="true" />
-              <span class="min-w-0 flex-1 truncate text-[12.5px] font-medium text-fg">{{ g.host }}</span>
-              <span class="shrink-0 rounded-md bg-surface-3 px-1.5 py-0.5 text-[10.5px] tabular-nums text-faint">{{ g.items.length }}</span>
-              <span class="shrink-0 text-[10.5px] text-faint">{{ when(g.last) }}</span>
-              <Icon :name="expanded.has(g.host) ? 'lucide:chevron-up' : 'lucide:chevron-down'" class="size-3.5 shrink-0 text-faint" aria-hidden="true" />
-            </button>
-            <div v-if="expanded.has(g.host)" :id="`src-${g.host.replace(/[^a-z0-9]/gi, '-')}`" class="divide-y divide-line border-t border-line">
-              <a
-                v-for="s in rowsOf(g.host, g.items)"
-                :key="s.url"
-                :href="s.url"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="press group flex min-w-0 items-center gap-2 px-2.5 py-1.5"
-              >
-                <span class="min-w-0 flex-1">
-                  <span class="block truncate text-[12px] text-fg">{{ s.title || g.host }}</span>
-                  <span class="block truncate text-[10.5px] text-faint">{{ s.url }}</span>
-                </span>
-                <span class="shrink-0 text-[10.5px] text-accent opacity-70 group-hover:opacity-100">Open</span>
-              </a>
-              <button
-                v-if="g.items.length > 4"
-                type="button"
-                class="press w-full px-2.5 py-1.5 text-left text-[10.5px] font-semibold text-accent hover:bg-surface-3"
-                @click="showAll.has(g.host) ? showAll.delete(g.host) : showAll.add(g.host)"
-              >
-                {{ showAll.has(g.host) ? 'Show less' : `Show all (${g.items.length})` }}
-              </button>
-            </div>
-          </div>
-        </div>
-        <p v-else class="rounded-xl border border-dashed border-line px-3 py-3 text-center text-[11.5px] text-faint">
-          No pages yet — sources appear when the agent browses or reads the web.
-        </p>
-      </section>
-
-      <!-- Media & artifacts -->
-      <section class="flex flex-col gap-2">
-        <div class="flex items-center gap-2 px-1">
-          <h3 class="text-[10.5px] font-semibold tracking-wider text-faint uppercase">Media &amp; artifacts</h3>
-          <span class="text-[10.5px] tabular-nums text-faint">{{ mediaCount }}</span>
-        </div>
-        <div v-if="mediaCount" class="grid grid-cols-2 gap-1.5">
-          <button
-            v-for="s in screenshots"
-            :key="`m-${s.url}`"
-            type="button"
-            class="press min-w-0 overflow-hidden rounded-xl border border-line bg-surface-3"
-            :aria-label="`Open screenshot ${s.title || ''}`"
-            @click="openShot(s.url)"
-          >
-            <img :src="s.url" :alt="s.title || 'Screenshot'" class="block h-16 w-full object-cover" loading="lazy" decoding="async">
-            <span class="block truncate border-t border-line bg-surface-2/60 px-1.5 py-1 text-[10.5px] text-faint">{{ s.title || 'Screenshot' }}</span>
-          </button>
-          <button
-            v-for="a in artifacts"
-            :key="`a-${a.id}`"
-            type="button"
-            class="press flex min-h-16 min-w-0 flex-col justify-between rounded-xl border border-line bg-surface-2/60 p-2 text-left"
-            :aria-label="`Open artifact ${artifactLabel(a)}`"
-            @click="openArtifact(a)"
-          >
-            <Icon name="lucide:square-dashed-mouse-pointer" class="size-4 text-accent" aria-hidden="true" />
-            <span class="mt-1 line-clamp-2 min-w-0 text-[11px] leading-snug text-fg">{{ artifactLabel(a) }}</span>
-            <span class="mt-0.5 truncate text-[10px] text-faint">{{ a.blocks.length }} block{{ a.blocks.length === 1 ? '' : 's' }} · Open</span>
-          </button>
-        </div>
-        <p v-else class="rounded-xl border border-dashed border-line px-3 py-3 text-center text-[11.5px] text-faint">
-          Nothing visual yet — screenshots and cards the agent makes land here.
-        </p>
-      </section>
-
-      <!-- Project -->
       <section class="flex flex-col gap-2">
         <div class="flex items-center gap-2 px-1">
           <h3 class="text-[10.5px] font-semibold tracking-wider text-faint uppercase">Project</h3>
@@ -405,7 +284,6 @@ async function removeJob(j: CronJob) {
         </UiCard>
       </section>
 
-      <!-- Recurring task / reminder -->
       <section class="flex flex-col gap-2">
         <div class="flex items-center gap-2 px-1">
           <h3 class="text-[10.5px] font-semibold tracking-wider text-faint uppercase">Recurring task / reminder</h3>
@@ -434,6 +312,12 @@ async function removeJob(j: CronJob) {
           <UiField v-if="routines.channelAccounts.value.length" label="Channel">
             <UiSelect v-model="draft.channel" :options="channelOptions" />
           </UiField>
+          <UiField v-if="draft.deliver && draft.channel" label="Destination" hint="Chat or peer id for the push">
+            <UiInput v-model="draft.to" placeholder="e.g. 123456789" aria-label="Push destination" />
+          </UiField>
+          <p v-if="draft.deliver && !routines.channelAccounts.value.length" class="text-[10.5px] text-faint">
+            Push needs a connected channel — connect one in Channels, or turn push off.
+          </p>
           <div class="flex flex-col gap-2 border-t border-line pt-2">
             <UiSwitch v-model="draft.deliver" label="Push when it runs" description="Also send the reply as a notification" />
             <UiSwitch v-model="draft.enabled" label="Start enabled" />
@@ -466,17 +350,10 @@ async function removeJob(j: CronJob) {
             </div>
           </div>
         </div>
+        <p v-else class="rounded-xl border border-dashed border-line px-3 py-3 text-center text-[11.5px] text-faint">
+          No scheduled tasks for this chat yet.
+        </p>
       </section>
     </div>
-
-    <UiDialog v-model:open="preview.open" :title="preview.artifact ? artifactLabel(preview.artifact) : 'Artifact'" description="From this chat">
-      <div v-if="preview.artifact" class="scroll-y max-h-[60vh]">
-        <ChatGenUi :blocks="preview.artifact.blocks" :variant="genVariant" @image="(u) => openShot(u)" />
-      </div>
-      <template #footer>
-        <UiButton v-if="preview.artifact" variant="ghost" icon="lucide:copy" @click="copyJson(preview.artifact.raw)">Copy JSON</UiButton>
-        <UiButton variant="solid" @click="preview.open = false">Close</UiButton>
-      </template>
-    </UiDialog>
   </div>
 </template>

@@ -156,6 +156,14 @@ function browserOf(result: Record<string, unknown> | null): BrowserElement[] | n
   return null
 }
 
+/** Dedupe key: the same page with/without a trailing slash is one source. */
+function pageKey(u: string): string {
+  try {
+    const x = new URL(u)
+    return `${x.protocol}//${x.host.toLowerCase()}${x.pathname.replace(/\/+$/, '')}${x.search}`
+  } catch { return u }
+}
+
 function pushSource(out: ActivitySource[], url: unknown, title?: unknown, at?: number) {
   const u = str(url)
   if (!/^https?:\/\/\S+$/.test(u) || u.length > 2048) return
@@ -255,9 +263,10 @@ export function deriveActivity(messages: ChatMessage[]): ActivityState {
 
   const withTitles = new Map<string, ActivitySource>()
   for (const s of rawSources) {
-    const before = withTitles.get(s.url)
-    withTitles.delete(s.url)
-    withTitles.set(s.url, { url: s.url, title: s.title || before?.title, at: s.at ?? before?.at })
+    const key = pageKey(s.url)
+    const before = withTitles.get(key)
+    withTitles.delete(key)
+    withTitles.set(key, { url: s.url, title: s.title || before?.title, at: s.at ?? before?.at })
   }
   const sources = Array.from(withTitles.values()).slice(-MAX_SOURCES).reverse()
   const updatedAt = messages.at(-1)?.createdAt ?? 0
