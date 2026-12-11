@@ -1065,6 +1065,13 @@ export const useChatStore = defineStore('chat', () => {
           notice(key, rows.join('\n'), { title: 'Insights' })
           return
         }
+        case 'split': {
+          const res = await rpc<{ sessionKey?: string; key?: string }>('sessions.fork', { key, label: args || undefined })
+          const newKey = res.sessionKey ?? res.key
+          if (!newKey) throw new Error('no session key returned')
+          notice(key, 'Split into a new chat. Find it in your conversations.')
+          return
+        }
         case 'sh': {
           v.commandMode = !['off', 'exit'].includes(args.toLowerCase())
           notice(key, v.commandMode ? 'Shell mode on: messages run as commands. Type `/sh off` to leave.' : 'Shell mode off.', { title: 'Shell' })

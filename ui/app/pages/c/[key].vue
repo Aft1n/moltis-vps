@@ -8,7 +8,7 @@ import { useModels, parseModelId, withReasoning } from '~/api/models'
 import { useSessions } from '~/api/sessions'
 import { errMsg } from '~/api/shared'
 import { deriveActivity, deriveArtifacts } from '~/utils/activity'
-import { retainedHasMedia, rewindConfirmText, rewindPatch, rewindPlan } from '~/utils/rewind'
+import { retainedHasMedia, rewindConfirmText, rewindPatch, rewindPlan, rewindPoint } from '~/utils/rewind'
 import { chatMedia, mediaList } from '~/utils/media'
 
 const route = useRoute()
@@ -226,6 +226,22 @@ async function run(label: string, fn: () => Promise<unknown>) {
 async function clearChat() {
   if (await confirm({ title: 'Clear this chat?', text: 'All messages here will be erased.', confirmLabel: 'Clear', danger: true })) run("Couldn't clear", () => chat.clear())
 }
+async function splitSession() {
+  run("Couldn't split the chat", async () => {
+    const k = await sessions.fork(key.value, { label: `${title.value.slice(0, 50)} (split)` })
+    toast.success('Split into a new chat', 'This chat stays as it is; the new chat is open now.')
+    await navigateTo(`/c/${encodeURIComponent(k)}`)
+  })
+}
+async function splitFrom(m: ChatMessage) {
+  const forkPoint = rewindPoint(m)
+  if (forkPoint === null) return
+  run("Couldn't split the chat", async () => {
+    const k = await sessions.fork(key.value, { forkPoint, label: `${title.value.slice(0, 50)} (split)` })
+    toast.success('Chat split', 'A new chat continues from this message. This chat is unchanged.')
+    await navigateTo(`/c/${encodeURIComponent(k)}`)
+  })
+}
 async function rewindTo(m: ChatMessage) {
   const localTotal = chat.messages.reduce((n, x) => Math.max(n, (x.historyIndex ?? -1) + 1), 0)
   const plan = rewindPlan(m, chat.view.total ?? session.value?.messageCount ?? (localTotal || null))
@@ -298,6 +314,7 @@ function command(action: string) {
   if (action === 'new') navigateTo('/')
   else if (action === 'clear') clearChat()
   else if (action === 'compact') run("Couldn't compact", () => chat.compact())
+  else if (action === 'split') splitSession()
   else if (action === 'abort') run("Couldn't stop", () => chat.abort())
 }
 function edit(t: string) {
@@ -333,6 +350,7 @@ const menu = computed(() => [
   { label: 'Rename chat', icon: 'lucide:pencil', onSelect: startRename },
   { label: projectOf.value ? 'Change project' : 'Add to project', icon: 'lucide:folder-kanban', onSelect: () => { projectOpen.value = true } },
   { label: 'Make a routine', icon: 'lucide:alarm-clock', onSelect: openRoutine },
+  { label: 'Split chat', icon: 'lucide:split', onSelect: splitSession },
   { label: 'Share link', icon: 'lucide:share', onSelect: () => shareChat('public') },
   { label: 'Share privately', icon: 'lucide:lock', onSelect: () => shareChat('private') },
   { label: 'Summarise to save memory', icon: 'lucide:shrink', onSelect: () => run("Couldn't compact", () => chat.compact()) },
@@ -481,6 +499,7 @@ function openImage(url: string, all?: { url: string; name?: string }[]) {
       @continue="run(`Couldn't continue`, () => chat.continueRun())"
       @share="shareChat()"
       @rewind="rewindTo"
+      @split="splitFrom"
       @speak="(m, t) => run(`Couldn't read it aloud`, () => chat.voiceIt(m, t))"
       @rate="(m, s) => run(`Couldn't save feedback`, () => chat.rate(m, s))"
       @edit="edit"

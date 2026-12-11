@@ -339,33 +339,39 @@ async function createProjectAndMove() {
   } finally { savingProject.value = false }
 }
 
-// The server has no session-merge API: combine is an honest client-side transcript export.
-async function combineTranscripts() {
+// The server has no session-merge API: unite is an honest client-side transcript export.
+async function uniteChats() {
   if (selectedItems.value.length < 2 || bulkBusy.value) return
+  const count = selectedItems.value.length
   bulkBusy.value = true
   try {
     const parts: string[] = []
     for (const s of selectedItems.value) parts.push(await exportMarkdown(s.key, s.title))
-    const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ')
-    const header = `# Combined transcript\n\n${selectedItems.value.length} chats · ${stamp}\n\n> Client-side export: Moltis has no server-side session merge API.\n`
-    const md = `${header}\n${parts.join('\n\n---\n\n')}\n`
+    const md = unitedChatsMarkdown(parts)
     const a = document.createElement('a')
     a.href = URL.createObjectURL(new Blob([md], { type: 'text/markdown' }))
-    a.download = `moltis-combined-${new Date().toISOString().slice(0, 10)}.md`
+    a.download = unitedChatsFileName()
     a.click()
     setTimeout(() => URL.revokeObjectURL(a.href), 1000)
     exitSelection()
-    toast.success('Transcript combined', `${selectedItems.value.length} chats in one Markdown file`)
+    toast.success('United chats', `${count}-chat transcript saved as a Markdown file; no new chat was created.`)
   } catch (e) {
-    toast.error("Couldn't combine transcripts", errMsg(e))
+    toast.error("Couldn't unite chats", errMsg(e))
   } finally { bulkBusy.value = false }
 }
 
-type BulkMenuItem = { label: string; icon: string; hint?: string; disabled?: boolean; danger?: boolean; onSelect: () => void }
+type BulkMenuItem = { label: string; icon: string; hint?: string; description?: string; disabled?: boolean; danger?: boolean; onSelect: () => void }
 
 const moveMenuItem: BulkMenuItem = { label: 'Move to project', icon: 'lucide:folder-input', hint: 'Project', onSelect: openMove }
 const archiveMenuItem: BulkMenuItem = { label: 'Archive', icon: 'lucide:archive', hint: 'Hide', disabled: bulkBusy.value, onSelect: bulkArchive }
-const combineMenuItem: BulkMenuItem = { label: 'Combine transcript', icon: 'lucide:files', hint: 'Download', disabled: bulkBusy.value, onSelect: combineTranscripts }
+const uniteMenuItem: BulkMenuItem = {
+  label: 'Unite chats',
+  description: 'Create one combined transcript file (Moltis has no server chat-merge API)',
+  icon: 'lucide:files',
+  hint: 'Markdown',
+  disabled: bulkBusy.value,
+  onSelect: uniteChats,
+}
 
 // Overflow menu: only real actions, never empty rows for protected selections.
 const bulkMenuItems = computed<(BulkMenuItem | 'divider')[]>(() => {
@@ -373,7 +379,7 @@ const bulkMenuItems = computed<(BulkMenuItem | 'divider')[]>(() => {
   if (archivable.value.length) items.push(archiveMenuItem)
   if (selected.value.length >= 2) {
     if (items.length > 1) items.push('divider')
-    items.push(combineMenuItem)
+    items.push(uniteMenuItem)
   }
   return items
 })
@@ -387,7 +393,7 @@ const mobilePrimaryActions = computed(() => {
   return actions
 })
 
-const mobileOverflow = computed<BulkMenuItem[]>(() => (selected.value.length >= 2 ? [combineMenuItem] : []))
+const mobileOverflow = computed<BulkMenuItem[]>(() => (selected.value.length >= 2 ? [uniteMenuItem] : []))
 
 function rel(ts: number) {
   const d = Date.now() - ts

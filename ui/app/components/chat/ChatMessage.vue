@@ -4,13 +4,14 @@ import type { ChatMessage } from '~/api/chat'
 interface Media { url: string; name?: string }
 const props = defineProps<{ msg: ChatMessage; sessionKey: string; agentEmoji?: string; canRetry?: boolean; showAvatar?: boolean; feedback?: boolean; busy?: boolean; recap?: string[] }>()
 const emit = defineEmits<{
-  retry: []; rewind: []; share: []; continue: []; speak: [text?: string]; edit: [text: string]; dismiss: []
+  retry: []; rewind: []; split: []; share: []; continue: []; speak: [text?: string]; edit: [text: string]; dismiss: []
   rate: [signal: 'positive' | 'negative']; image: [url: string, all?: Media[]]; action: [text: string]
   cancelQueued: []
   quote: [text: string, kind: 'reply' | 'ask' | 'memory']
 }>()
 
 const canRewind = computed(() => (props.msg.role === 'user' || props.msg.role === 'assistant') && props.msg.historyIndex !== undefined && !props.msg.streaming)
+const canSplit = canRewind
 const rewindLabel = computed(() => props.busy ? 'Stop and rewind' : 'Rewind')
 const images = computed<Media[]>(() => props.msg.images ?? [])
 const time = computed(() => (props.msg.createdAt ? new Date(props.msg.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : ''))
@@ -154,6 +155,7 @@ const actions = computed(() => {
     a.push({ label: 'Read selected text', icon: 'lucide:volume-2', onSelect: speakSelection })
     a.push({ label: 'Copy', icon: 'lucide:copy', onSelect: () => void navigator.clipboard?.writeText(quoted.value) })
   }
+  if (canSplit.value) a.push({ label: 'Split chat from here', icon: 'lucide:split', onSelect: () => emit('split') })
   if (canRewind.value) a.push({ label: props.busy ? 'Stop & rewind' : 'Rewind', icon: 'lucide:history', hint: props.busy ? 'stops reply' : undefined, onSelect: () => emit('rewind') })
   if (props.msg.role === 'assistant') {
     if (!props.msg.streaming) a.push({ label: 'Read aloud', icon: 'lucide:volume-2', onSelect: () => emit('speak') })
@@ -185,6 +187,7 @@ function openImage(url: string, all?: Media[]) {
       <UiIconButton v-if="msg.outboxId" icon="lucide:x" label="Cancel queued message" size="sm" class="!size-8" @click="emit('cancelQueued')" />
       <UiCopy v-if="msg.text" :value="msg.text" label="Copy message" />
       <UiIconButton v-if="msg.text && !msg.pending" icon="lucide:pencil" label="Edit and resend" size="sm" class="!size-8" @click="emit('edit', msg.text)" />
+      <UiIconButton v-if="canSplit" icon="lucide:split" label="Split chat from here" size="sm" class="!size-8" @click="emit('split')" />
       <UiIconButton v-if="canRewind" icon="lucide:history" :label="rewindLabel" size="sm" class="!size-8" @click="emit('rewind')" />
     </div>
   </div>
@@ -250,6 +253,7 @@ function openImage(url: string, all?: Media[]) {
         <UiCopy :value="msg.text" label="Copy reply" />
         <UiIconButton icon="lucide:volume-2" label="Read aloud" size="sm" class="!size-8" @click="emit('speak')" />
         <UiIconButton v-if="canRetry" icon="lucide:rotate-ccw" label="Try again" size="sm" class="!size-8" @click="emit('retry')" />
+        <UiIconButton v-if="canSplit" icon="lucide:split" label="Split chat from here" size="sm" class="!size-8" @click="emit('split')" />
         <UiIconButton v-if="canRewind" icon="lucide:history" :label="rewindLabel" size="sm" class="!size-8" @click="emit('rewind')" />
         <UiIconButton icon="lucide:share" label="Share chat" size="sm" class="!size-8" @click="emit('share')" />
         <template v-if="feedback && msg.runId">

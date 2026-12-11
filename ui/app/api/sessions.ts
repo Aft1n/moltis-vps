@@ -414,27 +414,33 @@ export const useSessions = createSharedComposable((): SessionsState => {
     return typeof res === 'number' ? res : (res?.deleted ?? 0)
   }
 
-  /** Whole conversation as Markdown, paged from the history REST route. */
+  /** Whole conversation as Markdown, paged back through the history REST route. */
   async function exportMarkdown(key: string, title?: string): Promise<string> {
-    interface HistoryMessage { role?: string; content?: unknown; createdAt?: number }
-    const chunks: string[] = [`# ${title || get(key)?.label || 'Chat'}\n`]
-    let seen = 0
-    for (let page = 0; page < 40; page++) {
-      const res = await api<{ messages?: HistoryMessage[]; total?: number }>(
-        `/api/sessions/${encodeURIComponent(key)}/history?limit=500&offset=${seen}`,
+    interface ExportMessage { role?: string; content?: unknown; historyIndex?: number; messageIndex?: number }
+    const entries: ExportMessage[] = []
+    let cursor: number | null = null
+    for (let page = 0; page < 100; page++) {
+      const params = new URLSearchParams({ limit: '500' })
+      if (cursor !== null) params.set('cursor', String(cursor))
+      const res = await api<{ history?: ExportMessage[]; hasMore?: boolean; nextCursor?: number | null }>(
+        `/api/sessions/${encodeURIComponent(key)}/history?${params}`,
       )
-      const messages = asArray<HistoryMessage>(res, 'messages')
-      if (!messages.length) break
-      for (const m of messages) {
-        const body = typeof m.content === 'string'
-          ? m.content
-          : asArray<{ type?: string; text?: string }>(m.content).map((part) => (part.type === 'text' ? part.text ?? '' : '')).join('')
-        if (!body.trim()) continue
-        chunks.push(`\n**${m.role === 'user' ? 'You' : 'Assistant'}**\n\n${body.trim()}\n`)
-      }
-      seen += messages.length
-      const total = Number(res.total ?? 0)
-      if (total && seen >= total) break
+      entries.push(...asArray<ExportMessage>(res, 'history'))
+      if (!res?.hasMore || !Number.isInteger(res.nextCursor) || res.nextCursor === cursor) break
+      cursor = res.nextCursor as number
+    }
+    entries.sort((a, b) => (a.historyIndex ?? a.messageIndex ?? 0) - (b.historyIndex ?? b.messageIndex ?? 0))
+
+    const heading = (title || get(key)?.label || 'Chat').replace(/[\r\n]+/g, ' ').trim()
+    const chunks: string[] = [`# ${heading}\n`]
+    for (const m of entries) {
+      const role = m.role === 'user' ? 'You' : m.role === 'assistant' ? 'Assistant' : m.role === 'notice' ? 'System' : ''
+      if (!role) continue
+      const body = typeof m.content === 'string'
+        ? m.content
+        : asArray<{ type?: string; text?: string }>(m.content).filter((p) => p.type === 'text').map((p) => p.text ?? '').join('\n\n')
+      if (!body.trim()) continue
+      chunks.push(`\n**${role}**\n\n${body.trim()}\n`)
     }
     return chunks.join('\n')
   }

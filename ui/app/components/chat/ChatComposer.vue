@@ -4,7 +4,7 @@ import { useChatStore } from '~/stores/chat'
 
 interface ModelInfo { id: string; displayName?: string; provider?: string; supportsVision?: boolean; supportsReasoning?: boolean }
 interface ComposerAttachment { id: string; file: File; url: string; kind: 'image' | 'file' }
-type CommandAction = 'new' | 'clear' | 'compact' | 'abort' | 'model' | 'text'
+type CommandAction = 'new' | 'clear' | 'compact' | 'split' | 'abort' | 'model' | 'text'
 
 const props = withDefaults(defineProps<{
   transcribing?: boolean
@@ -162,7 +162,7 @@ function onKeydown(e: KeyboardEvent) {
 }
 function submit() {
   const t = text.value.trim()
-  const m = t.match(/^\/(new|clear|compact|stop|model)(?:\s+(.*))?$/)
+  const m = t.match(/^\/(new|clear|compact|split|stop|model)(?:\s+(.*))?$/)
   if (m) {
     const action = m[1] === 'stop' ? 'abort' : (m[1] as CommandAction)
     text.value = ''

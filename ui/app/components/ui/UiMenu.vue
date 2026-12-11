@@ -1,5 +1,5 @@
 <script setup lang="ts">
-interface MenuItem { label: string; icon?: string; danger?: boolean; disabled?: boolean; hint?: string; onSelect: () => void }
+interface MenuItem { label: string; icon?: string; danger?: boolean; disabled?: boolean; hint?: string; description?: string; onSelect: () => void }
 const props = withDefaults(defineProps<{ items: (MenuItem | 'divider')[]; align?: 'start' | 'end'; label?: string }>(), { align: 'end', label: 'Menu' })
 const open = ref(false)
 const trigger = useTemplateRef<HTMLElement>('trigger')
@@ -11,7 +11,7 @@ function place() {
   const r = trigger.value?.getBoundingClientRect()
   if (!r) return
   const w = 240
-  const estH = props.items.length * 44 + 16
+  const estH = props.items.reduce<number>((h, item) => h + (item === 'divider' ? 9 : 44 + (item.description ? 18 : 0)), 16)
   pos.up = r.bottom + estH > window.innerHeight - 8 && r.top > estH
   pos.top = pos.up ? r.top - 6 : r.bottom + 6
   const left = props.align === 'end' ? r.right - w : r.left
@@ -82,7 +82,10 @@ defineExpose({ open: toggle, close })
             @click="select(item)"
           >
             <Icon v-if="item.icon" :name="item.icon" class="size-[18px] shrink-0 opacity-80" aria-hidden="true" />
-            <span class="min-w-0 flex-1 truncate">{{ item.label }}</span>
+            <span class="min-w-0 flex-1">
+              <span class="block truncate">{{ item.label }}</span>
+              <span v-if="item.description" class="mt-0.5 block text-[11.5px] leading-snug text-faint">{{ item.description }}</span>
+            </span>
             <span v-if="item.hint" class="text-xs text-faint">{{ item.hint }}</span>
           </button>
         </template>

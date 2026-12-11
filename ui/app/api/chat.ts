@@ -293,6 +293,7 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   { name: 'new', description: 'Start a new conversation' },
   { name: 'reset', description: 'Clear this conversation' },
   { name: 'rollback', description: 'File checkpoints (channels/CLI only)' },
+  { name: 'split', description: 'Split this chat into a new one' },
   { name: 'sh', description: 'Shell mode: type commands directly', args: '[off]' },
 ]
 

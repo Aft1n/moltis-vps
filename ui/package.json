@@ -12,6 +12,7 @@
     "test:tools": "node --test app/utils/tool-filter.test.ts",
     "test:purge": "node --test app/utils/sessionPurge.test.ts",
     "test:rewind": "node --test app/utils/rewind.test.ts",
+    "test:unite": "node --test app/utils/unitedChats.test.ts",
     "postinstall": "nuxt prepare"
   },
   "dependencies": {
