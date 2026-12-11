@@ -29,6 +29,10 @@ const quoted = ref('')
 // Selected-text quick popover (omp-stretch style): never edits the message, only acts on the excerpt.
 const popover = ref<{ top: number; left?: number; right?: number; below: boolean } | null>(null)
 const popText = ref('')
+// Explain/Elaborate open a disposable deep-dive modal; they never post to the active chat.
+const ephemeral = reactive<{ open: boolean; mode: 'elaborate' | 'explain'; selection: string; excerpt: string }>({
+  open: false, mode: 'elaborate', selection: '', excerpt: '',
+})
 let selectionTimer: ReturnType<typeof setTimeout> | null = null
 const excerpt = (text: string) => text.replace(/\s+/g, ' ').trim().slice(0, 400)
 
@@ -75,19 +79,24 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', hideOnEscape)
 })
 
-/** One follow-up to the active chat — no edits to this message, no invented content. */
-function explainSelection() {
-  const text = excerpt(popText.value || quoted.value)
+/** Full visible prose of this message, without UI JSON/code fences; ≤3000 chars. */
+function sourceText(): string {
+  let t = props.msg.text || ''
+  t = t.replace(/```[\s\S]*?```/g, '\n')
+  t = t.replace(/\r/g, '')
+  return t.replace(/\s+/g, ' ').trim().slice(0, 3000)
+}
+function openEphemeral(mode: 'elaborate' | 'explain') {
+  const text = (popText.value || quoted.value).replace(/\s+/g, ' ').trim().slice(0, 1200)
   if (!text) return
-  emit('action', `Explain this passage in more detail, with concrete examples:\n\n> ${text}`)
+  ephemeral.mode = mode
+  ephemeral.selection = text
+  ephemeral.excerpt = sourceText()
+  ephemeral.open = true
   closePopover()
 }
-function elaborateSelection() {
-  const text = excerpt(popText.value || quoted.value)
-  if (!text) return
-  emit('action', `Expand on this. Keep the same context:\n\n> ${text}`)
-  closePopover()
-}
+function explainSelection() { openEphemeral('explain') }
+function elaborateSelection() { openEphemeral('elaborate') }
 /** Read the selection only (≤1200 chars) — never the prose that follows the block. */
 function speakSelection() {
   const text = (popText.value || quoted.value).replace(/\s+/g, ' ').trim().slice(0, 1200)
@@ -144,7 +153,7 @@ const actions = computed(() => {
     a.push({ label: 'Ask in sidechat', icon: 'lucide:messages-square', onSelect: sidechatSelection })
     a.push({ label: 'Read selected text', icon: 'lucide:volume-2', onSelect: speakSelection })
     a.push({ label: props.msg.role === 'user' ? 'Quote in reply' : 'Reply with quote', icon: 'lucide:quote', onSelect: () => emit('quote', quoted.value, 'reply') })
-    a.push({ label: 'Ask a follow-up', icon: 'lucide:message-circle-question', onSelect: () => emit('quote', quoted.value, 'ask') })
+    a.push({ label: 'Ask a follow-up in chat', hint: 'main chat', icon: 'lucide:message-circle-question', onSelect: () => emit('quote', quoted.value, 'ask') })
     a.push({ label: 'Save to memory', icon: 'lucide:brain', onSelect: () => emit('quote', quoted.value, 'memory') })
     a.push({ label: 'Copy', icon: 'lucide:copy', onSelect: () => void navigator.clipboard?.writeText(quoted.value) })
   }
@@ -292,4 +301,12 @@ function openImage(url: string, all?: Media[]) {
   </Teleport>
 
   <ChatMessageMenu v-if="menu" :x="menu.x" :y="menu.y" :actions="actions" @close="menu = null" />
+
+  <ChatEphemeralThread
+    v-model:open="ephemeral.open"
+    :mode="ephemeral.mode"
+    :selection="ephemeral.selection"
+    :source-excerpt="ephemeral.excerpt"
+    :source-session-key="sessionKey"
+  />
 </template>
