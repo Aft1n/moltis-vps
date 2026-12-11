@@ -61,7 +61,7 @@ export interface SideArtifact {
 const MAX_STEPS = 12
 const MAX_SHOTS = 6
 const MAX_ELEMENTS = 60
-const MAX_SOURCES = 8
+const MAX_SOURCES = 40
 const MAX_ARTIFACTS = 2
 /** Tools whose args/results can name a page the agent opened. */
 const WEB_TOOL = /^(browser|web_search|web_fetch|fetch_url|read_url|open_url)/i

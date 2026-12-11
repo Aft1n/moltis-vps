@@ -56,6 +56,7 @@ const threads = ref<BtwThread[]>(load())
 const selectedId = ref('')
 const selected = computed(() => threads.value.find((t) => t.id === selectedId.value) || null)
 const browserPane = ref(false)
+const infoPane = ref(false)
 const handoff = useBrowserHandoff()
 // Watch the request object, not its url: reopening the same bot-wall page must
 // switch back to the pane even though the address string did not change.
@@ -136,6 +137,7 @@ async function send(thread: BtwThread, q: string) {
 
 function openThread(t: BtwThread) {
   browserPane.value = false
+  infoPane.value = false
   selectedId.value = t.id
   markRead(t)
   nextTick(() => threadInput.value?.focus())
@@ -143,6 +145,7 @@ function openThread(t: BtwThread) {
 function newSidechat(q = '') {
   const t = newThread()
   browserPane.value = false
+  infoPane.value = false
   selectedId.value = t.id
   if (q.trim()) void send(t, q)
   else nextTick(() => threadInput.value?.focus())
@@ -150,6 +153,7 @@ function newSidechat(q = '') {
 function backToCanvas() {
   selectedId.value = ''
   browserPane.value = false
+  infoPane.value = false
 }
 const newText = ref('')
 const threadText = ref('')
@@ -157,6 +161,11 @@ function startNewFromInput() {
   const q = newText.value.trim()
   newText.value = ''
   newSidechat(q)
+}
+function openInfo() {
+  browserPane.value = false
+  selectedId.value = ''
+  infoPane.value = true
 }
 async function sendFromComposer() {
   const t = selected.value
@@ -245,11 +254,16 @@ const stream = computed<Row[]>(() => {
   for (const a of artifacts.value) rows.push({ kind: 'artifact', key: `a:${a.id}`, at: a.at, artifact: a })
   for (const s of activity.value.screenshots) rows.push({ kind: 'shot', key: `s:${s.url}`, at: s.at ?? 0, shot: s })
   for (const f of files.value) rows.push({ kind: 'file', key: `f:${f.url}`, at: f.at, name: f.name, url: f.url })
-  for (const s of activity.value.sources) rows.push({ kind: 'source', key: `u:${s.url}`, at: s.at ?? 0, source: s })
+  // The stream stays scannable; the Chat info panel holds the full, grouped list.
+  for (const s of activity.value.sources.slice(0, 8)) rows.push({ kind: 'source', key: `u:${s.url}`, at: s.at ?? 0, source: s })
   for (const t of threads.value) rows.push({ kind: 'sidechat', key: `t:${t.id}`, at: t.updatedAt, thread: t })
   return rows.sort((a, b) => b.at - a.at)
 })
 const empty = computed(() => !stream.value.length)
+const lastPrompt = computed(() => {
+  const m = props.messages.findLast((x) => x.role === 'user' && x.text.trim())
+  return m?.text.trim() || ''
+})
 
 const live = computed(() => !!activity.value.current || props.status.thinking || props.status.replying)
 const orbState = computed(() => (props.status.thinking ? 'thinking' : props.status.replying ? 'speaking' : 'idle'))
@@ -330,7 +344,7 @@ watch(() => selected.value?.messages.length, () => {
 <template>
   <div class="flex h-full min-h-0 flex-col bg-surface/40">
     <!-- Timeline header -->
-    <header v-if="!selected && !browserPane" class="flex items-center gap-2.5 border-b border-line px-3 py-2.5">
+    <header v-if="!selected && !browserPane && !infoPane" class="flex items-center gap-2.5 border-b border-line px-3 py-2.5">
       <UiOrb :state="orbState" :size="30" />
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-2">
@@ -339,11 +353,28 @@ watch(() => selected.value?.messages.length, () => {
         </div>
         <p class="truncate text-xs text-faint">{{ activity.current?.label || 'What it saw, made and asked' }}</p>
       </div>
+      <UiIconButton icon="lucide:info" label="Chat info" size="sm" @click="openInfo" />
       <UiMenu :items="[{ label: 'Clear all sidechats', icon: 'lucide:eraser', danger: true, onSelect: clearAll }]" label="Canvas options">
         <template #trigger>
           <UiIconButton icon="lucide:ellipsis" label="Canvas options" size="sm" />
         </template>
       </UiMenu>
+      <UiIconButton icon="lucide:x" label="Close Canvas" size="sm" @click="emit('close')" />
+    </header>
+
+    <!-- Chat info header: ‹ Canvas / Chat info -->
+    <header v-else-if="infoPane" class="flex items-center gap-1.5 border-b border-line px-2 py-2.5">
+      <button
+        type="button"
+        class="press -ml-0.5 flex shrink-0 items-center gap-1 rounded-pill px-2 py-1 text-[13px] font-medium text-muted hover:bg-surface-2 hover:text-fg"
+        aria-label="Back to Canvas"
+        @click="backToCanvas"
+      >
+        <Icon name="lucide:chevron-left" class="size-4" aria-hidden="true" />
+        Canvas
+      </button>
+      <span class="shrink-0 text-faint" aria-hidden="true">/</span>
+      <h2 class="min-w-0 flex-1 truncate text-[14px] font-semibold text-fg">Chat info</h2>
       <UiIconButton icon="lucide:x" label="Close Canvas" size="sm" @click="emit('close')" />
     </header>
 
@@ -384,8 +415,21 @@ watch(() => selected.value?.messages.length, () => {
       <UiIconButton icon="lucide:x" label="Close Canvas" size="sm" @click="emit('close')" />
     </header>
 
+    <!-- Chat info -->
+    <div v-if="infoPane" class="min-h-0 flex-1">
+      <SideChatInfo
+        :session-key="sessionKey"
+        :sources="activity.sources"
+        :screenshots="activity.screenshots"
+        :artifacts="artifacts"
+        :last-prompt="lastPrompt"
+        @image="(url, all) => emit('image', url, all)"
+        @close="emit('close')"
+      />
+    </div>
+
     <!-- Browser pane -->
-    <div v-if="browserPane" class="scroll-y min-h-0 flex-1 px-3 py-3">
+    <div v-else-if="browserPane" class="scroll-y min-h-0 flex-1 px-3 py-3">
       <BrowserControl
         v-if="browser"
         :session-key="sessionKey"
@@ -401,6 +445,18 @@ watch(() => selected.value?.messages.length, () => {
     <div v-else-if="!selected" class="flex min-h-0 flex-1 flex-col">
       <div class="scroll-y min-h-0 flex-1 px-3 py-3">
         <div class="flex flex-col gap-2">
+          <button
+            type="button"
+            class="press flex min-w-0 items-center gap-2 rounded-xl border border-line bg-surface-2/50 px-2.5 py-2 text-left transition-colors hover:border-line-strong hover:bg-surface-3"
+            aria-label="Open Chat info"
+            @click="openInfo"
+          >
+            <Icon name="lucide:info" class="size-3.5 shrink-0 text-faint" aria-hidden="true" />
+            <span class="min-w-0 flex-1 truncate text-[12.5px] font-medium text-fg">Chat info</span>
+            <span class="shrink-0 text-[10.5px] tabular-nums text-faint">{{ activity.sources.length }} sources · {{ activity.screenshots.length + artifacts.length }} media</span>
+            <Icon name="lucide:chevron-right" class="size-3.5 shrink-0 text-faint" aria-hidden="true" />
+          </button>
+
           <div v-if="live" class="flex items-center gap-2 rounded-2xl border border-accent/30 bg-accent-soft/30 px-3 py-2">
             <UiSpinner :size="14" />
             <span class="min-w-0 flex-1 truncate text-[13px] font-medium text-fg">{{ liveLabel }}</span>
