@@ -36,6 +36,29 @@ const { projects, refresh: refreshProjects } = useProjects()
 const crew = useCrew()
 
 const session = computed(() => sessions.sessions.value.find((s) => s.key === props.sessionKey) || null)
+
+// Mode: a per-chat prompt overlay on whoever answers (server `modes.set_session`; applies from the next message).
+const modeOptions = computed(() => [
+  { value: '', label: 'None', hint: 'Plain agent behaviour' },
+  ...crew.modes.value.map((m) => ({ value: m.id, label: m.name, hint: m.description })),
+])
+const modeId = computed(() => session.value?.modeId ?? session.value?.mode_id ?? '')
+const modeInfo = computed(() => crew.modes.value.find((m) => m.id === modeId.value))
+const settingMode = ref(false)
+async function setMode(id: string | number | null | undefined) {
+  const next = id ? String(id) : null
+  if (settingMode.value || (next ?? '') === modeId.value) return
+  settingMode.value = true
+  try {
+    await rpc('modes.set_session', { session_key: props.sessionKey, mode_id: next })
+    await sessions.refresh({ silent: true })
+    toast.success(next ? `${crew.modes.value.find((m) => m.id === next)?.name || next} mode on` : 'Mode cleared', 'Applies from your next message.')
+  } catch (e) {
+    toast.error("Couldn't change the mode", errMsg(e))
+  } finally {
+    settingMode.value = false
+  }
+}
 type Tab = 'overview' | 'crew' | 'artifacts' | 'threads' | 'plans'
 const TABS = [
   { value: 'overview', label: 'Overview', icon: 'lucide:panel-right' },
@@ -631,7 +654,7 @@ watch(() => selected.value?.messages.length, () => {
           <p class="min-w-0 flex-1 text-[12px] text-faint">No crew member is set for this chat yet.</p>
           <UiButton size="sm" variant="soft" icon="lucide:users-round" @click="tab = 'crew'">Pick one</UiButton>
         </div>
-        <div v-if="(agent && agent.caps.length) || modelChip || project" class="mt-3 flex min-w-0 flex-wrap gap-1.5">
+        <div v-if="(agent && agent.caps.length) || modelChip || project || modeId" class="mt-3 flex min-w-0 flex-wrap gap-1.5">
           <button
             v-if="project"
             type="button"
@@ -641,6 +664,16 @@ watch(() => selected.value?.messages.length, () => {
           >
             <Icon name="lucide:folder-kanban" class="size-3.5 shrink-0" aria-hidden="true" />
             <span class="truncate">{{ project.label }}</span>
+          </button>
+          <button
+            v-if="modeId"
+            type="button"
+            class="press inline-flex h-6 max-w-[12rem] min-w-0 items-center gap-1 rounded-md bg-accent-soft px-2 text-[12px] text-accent"
+            :aria-label="`${modeInfo?.name || modeId} mode, change it`"
+            @click="($el as HTMLElement).querySelector('#overview-mode')?.scrollIntoView({ block: 'nearest' })"
+          >
+            <Icon name="lucide:layers" class="size-3.5 shrink-0" aria-hidden="true" />
+            <span class="truncate">{{ modeInfo?.name || modeId }}</span>
           </button>
           <span v-if="modelChip" class="inline-flex h-6 max-w-[12rem] min-w-0 items-center gap-1 rounded-md bg-surface-2 px-2 text-[12px] text-muted">
             <Icon name="lucide:cpu" class="size-3.5 shrink-0" aria-hidden="true" />
@@ -653,6 +686,12 @@ watch(() => selected.value?.messages.length, () => {
             </span>
           </template>
         </div>
+      </section>
+
+      <section v-if="crew.modes.value.length" class="border-b border-line px-4 py-3.5" aria-labelledby="overview-mode">
+        <h3 id="overview-mode" class="text-[13px] font-semibold text-fg">Mode</h3>
+        <UiSelect class="mt-2.5" :model-value="modeId" :options="modeOptions" :disabled="settingMode" aria-label="Mode for this chat" @update:model-value="setMode" />
+        <p class="mt-2 text-[12px] leading-snug text-faint">{{ modeInfo?.description || 'A working style layered on the agent for this chat only. Applies from the next message.' }}</p>
       </section>
 
       <ul class="divide-y divide-line border-b border-line">

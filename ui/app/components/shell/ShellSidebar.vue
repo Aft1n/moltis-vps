@@ -3,6 +3,7 @@ import { NAV } from '~/nav'
 import type { CrewMember } from '~/composables/useCrew'
 import { SETTINGS_HUB } from '~/nav'
 import { SHORTCUTS, navShortcut, shortcutLabel } from '~/composables/useShortcuts'
+import CrewCluster from '~/components/shell/CrewCluster.vue'
 
 const route = useRoute()
 const conn = useConnection()

@@ -75,6 +75,11 @@ async function bindAgent(): Promise<boolean> {
 }
 const { projects, save: saveProject } = useProjects()
 const routines = useRoutines()
+// The chat's active mode (server prompt overlay), shown as a chip next to the title.
+const chatMode = computed(() => {
+  const id = session.value?.modeId ?? session.value?.mode_id
+  return id ? crew.modes.value.find((m) => m.id === id) ?? { id, name: id } : null
+})
 const projectOf = computed(() => projects.value.find((p) => p.id === session.value?.projectId) || null)
 
 // Assign this chat to a workspace project (or create one on the spot).
@@ -396,6 +401,7 @@ function openImage(url: string, all?: { url: string; name?: string }[]) {
         <UiBadge v-if="session?.kind === 'channel'" tone="info" icon="lucide:messages-square">Channel</UiBadge>
         <UiBadge v-else-if="session?.kind === 'cron'" tone="warning" icon="lucide:alarm-clock">Routine</UiBadge>
         <UiBadge v-if="pendingProject" tone="accent" icon="lucide:folder-plus">New in {{ pendingProjectLabel }}</UiBadge>
+        <UiBadge v-if="chatMode" tone="info" icon="lucide:layers">{{ chatMode.name }}</UiBadge>
         <button v-if="projectOf" type="button" class="press" @click="projectOpen = true">
           <UiBadge tone="accent" icon="lucide:folder-kanban">{{ projectOf.label }}</UiBadge>
         </button>
