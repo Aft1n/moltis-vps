@@ -121,11 +121,31 @@ function up(e: PointerEvent) {
 }
 // If capture failed and the finger leaves the stage, the window still sees the release.
 function endOutside(e: PointerEvent) { if (pointers.has(e.pointerId)) up(e) }
+/** Window capture phase: runs before any focused element or sheet handler can swallow the key. */
+function onKeyDown(e: KeyboardEvent) {
+  if (!open.value) return
+  if (e.key === 'Escape' || e.key === 'Esc') {
+    e.preventDefault()
+    e.stopPropagation()
+    open.value = false
+    return
+  }
+  if (e.metaKey || e.ctrlKey || e.altKey) return
+  if (e.key === 'ArrowRight') {
+    e.preventDefault()
+    go(1)
+  } else if (e.key === 'ArrowLeft') {
+    e.preventDefault()
+    go(-1)
+  }
+}
 onMounted(() => {
+  window.addEventListener('keydown', onKeyDown, true)
   window.addEventListener('pointerup', endOutside, true)
   window.addEventListener('pointercancel', endOutside, true)
 })
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeyDown, true)
   window.removeEventListener('pointerup', endOutside, true)
   window.removeEventListener('pointercancel', endOutside, true)
 })
@@ -147,11 +167,7 @@ function onImageError() {
 function dot(i: number) {
   index.value = i
 }
-onKeyStroke('ArrowRight', () => open.value && go(1))
-onKeyStroke('ArrowLeft', () => open.value && go(-1))
-// UiOverlay's Escape only fires while focus is inside its panel; a click on a thumbnail can
-// leave focus on the page, so the viewer listens at the window too.
-onKeyStroke('Escape', () => { if (open.value) open.value = false })
+
 </script>
 
 <template>
