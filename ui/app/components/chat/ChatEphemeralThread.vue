@@ -11,6 +11,8 @@ import {
   removeEphemeralThread,
   saveEphemeralThread,
   type EphemeralThread,
+  sidechatSyncEnabled,
+  SIDECHAT_PREFIX,
 } from '~/utils/ephemeral'
 
 const props = defineProps<{
@@ -44,6 +46,7 @@ const messages = ref<Msg[]>([])
 const text = ref('')
 const asking = ref(false)
 const started = ref(false)
+const syncMode = ref(false)
 const record = ref<EphemeralThread | null>(null)
 // The deep-dive never uses the source (main) session key: it gets its own hidden key that is
 // deleted on close, so a server that persists ephemeral turns cannot pollute the main chat.
@@ -90,7 +93,7 @@ async function send(q: string, first = false) {
   try {
     const res = await rpc<{ text?: string } | string>('chat.send_sync', {
       text: promptFor(q, first),
-      _ephemeral: true,
+      ...(syncMode.value ? {} : { _ephemeral: true }),
       _tool_policy: { deny: ['*'] },
       _session_key: backingKey.value || props.sourceSessionKey,
     }, 300_000)
@@ -138,9 +141,11 @@ watch(open, (v) => {
   }
   record.value = rec
   backingKey.value = `session:eph-${rec.id}`
+  syncMode.value = sidechatSyncEnabled()
   saveEphemeralThread(rec)
   // Best-effort metadata so a server that requires a known key can answer; hidden from lists.
-  void patchSession(backingKey.value, { label: `↳ Elaborate · ${selection.slice(0, 36)}`, archived: true }).catch(() => {})
+  const label = syncMode.value ? `${SIDECHAT_PREFIX}Elaborate · ${selection.slice(0, 30)}` : `↳ Elaborate · ${selection.slice(0, 36)}`
+  void patchSession(backingKey.value, { label, archived: true }).catch(() => {})
   if (!started.value) {
     started.value = true
     nextTick(() => {
@@ -161,12 +166,20 @@ function submit() {
 }
 function moveToSidechat() {
   if (!record.value) return
-  if (backingKey.value) {
-    const key = backingKey.value
+  const key = backingKey.value || undefined
+  if (syncMode.value && key) {
+    void patchSession(key, { label: `${SIDECHAT_PREFIX}${record.value.title.slice(0, 36)}`, archived: true }).catch(() => {})
+    backingKey.value = ''
+  } else if (key) {
     void removeSession(key, { force: true }).catch(() => {})
     backingKey.value = ''
   }
-  promoteEphemeralToSidechat(record.value, messages.value.map((m) => ({ role: m.role, text: m.text, at: m.at })))
+  promoteEphemeralToSidechat(
+    record.value,
+    messages.value.map((m) => ({ role: m.role, text: m.text, at: m.at })),
+    record.value.title,
+    syncMode.value ? key : undefined,
+  )
   removeEphemeralThread(record.value.id)
   toast.success('Moved to sidechat', 'Saved in Canvas as a sidechat.')
   open.value = false

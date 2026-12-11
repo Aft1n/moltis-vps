@@ -39,8 +39,9 @@ watch(debounced, async (q) => {
 })
 
 // `main` lives in the pinned Assistant card above, never in the dated list.
-const visible = computed(() => sessions.value.filter((s) => s.archived === showArchived.value && s.kind !== 'main'))
-const archivedCount = computed(() => sessions.value.filter((s) => s.archived && s.kind !== 'main').length)
+const isBtwSession = (s: { label: string | null }) => (s.label || '').startsWith('↳ btw · ') || (s.label || '').startsWith('↳ Elaborate · ') || (s.label || '').startsWith('↳ Elaborate')
+const visible = computed(() => sessions.value.filter((s) => s.archived === showArchived.value && s.kind !== 'main' && !isBtwSession(s)))
+const archivedCount = computed(() => sessions.value.filter((s) => s.archived && s.kind !== 'main' && !isBtwSession(s)).length)
 const groups = computed(() => groupByDate(visible.value))
 
 function go(key: string) {

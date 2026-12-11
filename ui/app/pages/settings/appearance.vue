@@ -5,6 +5,12 @@ const motion = useLocalStorage<'full' | 'reduced'>('moltis-motion', 'full')
 const lean = useLocalStorage('moltis-entry-lean', true)
 const genUi = useLocalStorage<string>('moltis-genui', 'native')
 const genUiOn = ref(true)
+const btwSync = ref(false)
+function saveBtwSync() {
+  setSidechatSync(btwSync.value)
+  toast.success(btwSync.value ? 'Sidechats will sync' : 'Sidechats stay local', btwSync.value ? 'New sidechats use archived server sessions, visible on signed-in devices.' : 'Only this browser stores sidechats.')
+}
+onMounted(() => { btwSync.value = sidechatSyncEnabled() })
 function saveGenUi() {
   try {
     localStorage.setItem('moltis-genui', genUi.value)
@@ -62,6 +68,13 @@ const motionOptions = [
       <UiCard class="flex flex-col gap-3">
         <UiSwitch v-model="lean" label="Keep Launchpad lean" description="After a reply, summarise Launchpad once it is 70% full (at most every 10 minutes), and every 20 messages save 5 durable facts to memory." />
         <p class="text-[12.5px] leading-relaxed text-faint">Compaction and memory extraction use the model you already picked; the throwaway digest session is deleted afterwards.</p>
+      </UiCard>
+    </UiSection>
+
+    <UiSection title="Sidechats" description="Where Canvas sidechats live. Local is private to this browser; synced sidechats are ordinary server history, available on every signed-in device.">
+      <UiCard class="flex flex-col gap-3">
+        <UiSwitch v-model="btwSync" label="Sync sidechats across devices" description="On: new sidechats and moved Elaborate threads become archived server sessions (“↳ btw · <title>”), hidden from your main chat list. Off: only this browser has them." @update:model-value="saveBtwSync" />
+        <p class="text-[12.5px] leading-relaxed text-faint">Turning this off never deletes server copies; they are simply hidden here. Existing local threads are not uploaded automatically.</p>
       </UiCard>
     </UiSection>
 

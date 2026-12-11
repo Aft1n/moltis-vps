@@ -118,6 +118,7 @@ export const BTW_KEY = 'moltis:btw-threads'
 interface SavedMsg { role: 'user' | 'assistant'; text: string; at: number }
 interface SavedThread {
   id: string
+  serverKey?: string
   title: string
   createdAt: number
   updatedAt: number
@@ -141,11 +142,13 @@ export function promoteEphemeralToSidechat(
   thread: EphemeralThread,
   messages: SavedMsg[],
   title?: string,
+  serverKey?: string,
 ): string {
   const now = Date.now()
   const id = `t${now}${Math.random().toString(36).slice(2, 6)}`
   const saved: SavedThread = {
     id,
+    ...(serverKey ? { serverKey } : {}),
     title: (title || thread.title || 'Elaboration').slice(0, 40),
     createdAt: now,
     updatedAt: now,
@@ -158,4 +161,15 @@ export function promoteEphemeralToSidechat(
   writeBtw(list)
   try { window.dispatchEvent(new CustomEvent('moltis:sidechat-saved', { detail: { id } })) } catch { /* SSR */ }
   return id
+}
+
+// ── opt-in sidechat sync ──
+export const BTW_SYNC_KEY = 'moltis:btw-sync'
+export const SIDECHAT_PREFIX = '↳ btw · '
+export function sidechatSyncEnabled(): boolean {
+  try { return localStorage.getItem(BTW_SYNC_KEY) === '1' } catch { return false }
+}
+export function setSidechatSync(enabled: boolean) {
+  try { localStorage.setItem(BTW_SYNC_KEY, enabled ? '1' : '0') } catch { /* private mode */ }
+  try { window.dispatchEvent(new CustomEvent('moltis:btw-sync-changed', { detail: { enabled } })) } catch { /* SSR */ }
 }

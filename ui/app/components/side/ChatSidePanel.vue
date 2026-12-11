@@ -2,7 +2,9 @@
 // Canvas: this chat's artifacts, sources and device-local sidechats as one contextual panel.
 // No feed, no timestamps — artifacts, one folded sources row, then sidechats.
 import type { ChatMessage } from '~/api/chat'
+import { fetchHistory } from '~/api/chat'
 import { errMsg } from '~/api/shared'
+import { sidechatSyncEnabled, SIDECHAT_PREFIX, BTW_SYNC_KEY } from '~/utils/ephemeral'
 import { deriveActivity, deriveArtifacts, type SideArtifact } from '~/utils/activity'
 import { parseModelId } from '~/api/models'
 import { useSessions } from '~/api/sessions'
@@ -76,7 +78,7 @@ onMounted(() => {
 
 // ── device-local sidechats ──
 interface BtwMsg { role: 'user' | 'assistant'; text: string; at: number; streaming?: boolean }
-interface BtwThread { id: string; title: string; createdAt: number; updatedAt: number; readAt: number; messages: BtwMsg[]; context?: { selection: string; excerpt?: string } }
+interface BtwThread { id: string; title: string; createdAt: number; updatedAt: number; readAt: number; messages: BtwMsg[]; serverKey?: string; context?: { selection: string; excerpt?: string } }
 
 const KEY = 'moltis:btw-threads'
 const MAX = 6
@@ -95,6 +97,7 @@ function load(): BtwThread[] {
         createdAt: Number(t.createdAt) || Date.now(),
         updatedAt: Number(t.updatedAt) || Date.now(),
         readAt: Number(t.readAt) || 0,
+        ...(typeof t.serverKey === 'string' ? { serverKey: t.serverKey } : {}),
         messages: (t.messages as BtwMsg[]).filter((m) => (m?.role === 'user' || m?.role === 'assistant') && typeof m.text === 'string'),
         ...(t.context && typeof t.context.selection === 'string' ? { context: { selection: t.context.selection, excerpt: typeof t.context.excerpt === 'string' ? t.context.excerpt : undefined } } : {}),
       }))
@@ -104,6 +107,7 @@ function load(): BtwThread[] {
 }
 
 const threads = ref<BtwThread[]>(load())
+const syncOn = ref(sidechatSyncEnabled())
 const selectedId = ref('')
 const selected = computed(() => threads.value.find((t) => t.id === selectedId.value) || null)
 const orderedThreads = computed(() => [...threads.value].sort((a, b) => b.updatedAt - a.updatedAt))
@@ -127,6 +131,66 @@ function save() {
   catch { /* private mode / quota */ }
 }
 watch(threads, save, { deep: true })
+
+// ── opt-in cross-device sidechats (archived sessions with a ↳ label) ──
+async function mergeServerThreads() {
+  if (!syncOn.value) {
+    threads.value = threads.value.filter((t) => !t.serverKey)
+    save()
+    return
+  }
+  try { await sessions.refresh({ includeArchived: true, silent: true }) } catch { return }
+  const entries = sessions.sessions.value.filter((s) => s.archived && (s.label || '').startsWith(SIDECHAT_PREFIX))
+  const liveKeys = new Set(entries.map((e) => e.key))
+  // A deleted server sidechat disappears everywhere; local-only threads are untouched.
+  threads.value = threads.value.filter((t) => !t.serverKey || liveKeys.has(t.serverKey))
+  if (!entries.length) { save(); return }
+  const byKey = new Map(threads.value.filter((t) => t.serverKey).map((t) => [t.serverKey!, t]))
+  for (const e of entries) {
+    const existing = byKey.get(e.key)
+    const title = (e.label || '').slice(SIDECHAT_PREFIX.length) || 'Sidechat'
+    if (existing) {
+      existing.title = title
+      existing.updatedAt = Math.max(existing.updatedAt, e.updatedAt || 0)
+      continue
+    }
+    threads.value.push({
+      id: `srv:${e.key}`,
+      title,
+      serverKey: e.key,
+      createdAt: e.createdAt || Date.now(),
+      updatedAt: e.updatedAt || Date.now(),
+      readAt: 0,
+      messages: [],
+    })
+  }
+  save()
+}
+async function hydrateServerThread(t: BtwThread) {
+  if (!t.serverKey || t.messages.length) return
+  try {
+    const page = await fetchHistory(t.serverKey, { limit: 120 })
+    t.messages = page.history
+      .filter((h) => h.role === 'user' || h.role === 'assistant')
+      .map((h) => {
+        const content = h.content
+        const text = typeof content === 'string'
+          ? content
+          : Array.isArray(content)
+            ? content.map((c) => (typeof c === 'string' ? c : (c as { text?: string }).text || '')).join('')
+            : ''
+        return { role: h.role as 'user' | 'assistant', text, at: h.created_at || Date.now() }
+      })
+      .filter((m) => m.text.trim())
+  } catch { /* offline: keep local cache */ }
+}
+function onSyncChanged(e: Event) {
+  syncOn.value = (e as CustomEvent<{ enabled?: boolean }>).detail?.enabled ?? sidechatSyncEnabled()
+  if (syncOn.value) void mergeServerThreads()
+  else { threads.value = threads.value.filter((t) => !t.serverKey); save() }
+}
+onMounted(() => { window.addEventListener('moltis:btw-sync-changed', onSyncChanged); if (syncOn.value) void mergeServerThreads() })
+onUnmounted(() => window.removeEventListener('moltis:btw-sync-changed', onSyncChanged))
 function reloadSaved() {
   threads.value = load()
   if (selectedId.value && !threads.value.some((t) => t.id === selectedId.value)) selectedId.value = ''
@@ -168,8 +232,11 @@ function when(at?: number) {
 
 function newThread(): BtwThread {
   const now = Date.now()
-  const t: BtwThread = { id: `t${now}${Math.random().toString(36).slice(2, 6)}`, title: '', createdAt: now, updatedAt: now, readAt: 0, messages: [] }
+  const id = `t${now}${Math.random().toString(36).slice(2, 6)}`
+  const serverKey = syncOn.value ? `session:btw-${now}-${Math.random().toString(36).slice(2, 8)}` : undefined
+  const t: BtwThread = { id, title: '', createdAt: now, updatedAt: now, readAt: 0, messages: [], ...(serverKey ? { serverKey } : {}) }
   threads.value.push(t)
+  if (serverKey) void sessions.patch(serverKey, { label: `${SIDECHAT_PREFIX}Sidechat`, archived: true }).catch(() => {})
   while (threads.value.length > MAX) {
     const oldest = threads.value.reduce((a, b) => (a.readAt <= b.readAt ? a : b))
     threads.value = threads.value.filter((x) => x.id !== oldest.id)
@@ -193,11 +260,12 @@ async function send(thread: BtwThread, q: string) {
   const token = ++seq
   pending.set(thread.id, token)
   try {
+    const backend = thread.serverKey || props.sessionKey
     const res = await rpc<{ text?: string } | string>('chat.send_sync', {
       text: promptFor(prior, q),
-      _ephemeral: true,
+      ...(thread.serverKey ? {} : { _ephemeral: true }),
       _tool_policy: { deny: ['*'] },
-      _session_key: props.sessionKey,
+      _session_key: backend,
     }, 300_000)
     if (pending.get(thread.id) !== token) return
     const answer = (typeof res === 'string' ? res : res?.text) || '(no response)'
@@ -212,6 +280,9 @@ async function send(thread: BtwThread, q: string) {
     }
     if (pending.get(thread.id) !== token) return
     target.streaming = false
+    if (thread.serverKey) {
+      void sessions.patch(thread.serverKey, { label: `${SIDECHAT_PREFIX}${titleOf(thread)}`, archived: true }).catch(() => {})
+    }
     if (selectedId.value === thread.id) thread.readAt = Date.now()
   } catch (e) {
     if (pending.get(thread.id) === token) toast.error("Couldn't ask", errMsg(e))
@@ -221,6 +292,7 @@ async function send(thread: BtwThread, q: string) {
 }
 
 function openThread(t: BtwThread) {
+  if (t.serverKey) void hydrateServerThread(t)
   browserPane.value = false
   artifactDetail.value = null
   selectedId.value = t.id
@@ -270,7 +342,11 @@ function startRename(t: BtwThread) {
 }
 function saveRename() {
   const t = threads.value.find((x) => x.id === renameId.value)
-  if (t) { t.title = renaming.value.trim().slice(0, 40); t.updatedAt = Date.now() }
+  if (t) {
+    t.title = renaming.value.trim().slice(0, 40)
+    t.updatedAt = Date.now()
+    if (t.serverKey) void sessions.patch(t.serverKey, { label: `${SIDECHAT_PREFIX}${t.title || 'Sidechat'}`, archived: true }).catch(() => {})
+  }
   renaming.open = false
 }
 async function removeThread(t: BtwThread) {
@@ -282,6 +358,7 @@ async function removeThread(t: BtwThread) {
   })
   if (!ok) return
   pending.delete(t.id)
+  if (t.serverKey) void sessions.remove(t.serverKey, { force: true }).catch(() => {})
   threads.value = threads.value.filter((x) => x.id !== t.id)
   if (selectedId.value === t.id) selectedId.value = ''
 }
@@ -295,6 +372,7 @@ async function clearAll() {
   })
   if (!ok) return
   pending.clear()
+  for (const t of threads.value) if (t.serverKey) void sessions.remove(t.serverKey, { force: true }).catch(() => {})
   threads.value = []
   selectedId.value = ''
 }
@@ -305,10 +383,14 @@ const threadMenu = computed(() => [
   { label: 'Clear all sidechats', icon: 'lucide:eraser', danger: true, onSelect: clearAll },
 ])
 function cardMenu(t: BtwThread) {
-  return [
+  const menu: { label: string; icon: string; danger?: boolean; onSelect: () => void }[] = [
     { label: 'Rename sidechat', icon: 'lucide:pencil', onSelect: () => startRename(t) },
     { label: 'Delete sidechat', icon: 'lucide:trash-2', danger: true, onSelect: () => removeThread(t) },
   ]
+  if (syncOn.value && !t.serverKey) {
+    menu.unshift({ label: 'Sync to server', icon: 'lucide:cloud-upload', onSelect: () => toast.info('Server import not available', 'This server cannot import an existing transcript, so this sidechat stays local-only.') })
+  }
+  return menu
 }
 
 // ── artifacts, sources from the chat timeline ──
@@ -664,6 +746,10 @@ watch(() => selected.value?.messages.length, () => {
                 >
                   <span class="flex min-w-0 items-center gap-2">
                     <span class="min-w-0 flex-1 truncate text-[13px] font-medium text-fg">{{ titleOf(t) }}</span>
+                    <span class="flex shrink-0 items-center gap-1 rounded-md bg-surface-3 px-1.5 py-0.5 text-[9.5px] font-semibold tracking-wide text-faint uppercase">
+                      <Icon :name="t.serverKey ? 'lucide:cloud' : 'lucide:hard-drive'" class="size-2.5" aria-hidden="true" />
+                      {{ t.serverKey ? 'Synced' : 'Local' }}
+                    </span>
                     <span v-if="unread(t)" class="size-1.5 shrink-0 rounded-pill bg-accent"><span class="sr-only">Unread</span></span>
                     <span class="shrink-0 text-[10.5px] tabular-nums text-faint">{{ when(t.updatedAt) }}</span>
                   </span>
@@ -701,7 +787,7 @@ watch(() => selected.value?.messages.length, () => {
             New sidechat
           </UiButton>
         </form>
-        <p class="mt-1.5 px-1 text-[10.5px] text-faint">Sidechats stay on this device · ephemeral</p>
+        <p class="mt-1.5 px-1 text-[10.5px] text-faint">{{ syncOn ? 'New sidechats are saved to your account' : 'Saved on this device only' }} · ephemeral replies</p>
       </div>
     </div>
 
