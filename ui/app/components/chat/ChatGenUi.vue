@@ -71,7 +71,11 @@ function sessionTime(ts: number): string {
   return new Date(ts).toLocaleDateString([], { month: 'short', day: 'numeric' })
 }
 
+import GenTable from '~/components/chat/GenTable.vue'
+
 const props = withDefaults(defineProps<{ blocks: GenBlock[]; variant?: 'native' | 'a2ui' }>(), { variant: 'native' })
+const expandedTable = ref<GenBlock | null>(null)
+useEventListener(window, 'keydown', (e: KeyboardEvent) => { if (e.key === 'Escape' && expandedTable.value) expandedTable.value = null })
 const emit = defineEmits<{ image: [url: string]; action: [text: string] }>()
 
 // A source the browser refused (CSP, 404, offline) still needs something tappable.
@@ -500,6 +504,51 @@ function osmSrc(b: GenBlock) {
   }
   return null
 }
+function mapLink(b: GenBlock) {
+  return `https://www.openstreetmap.org/?mlat=${b.lat}&mlon=${b.lon}#map=${b.zoom ?? 14}/${b.lat}/${b.lon}`
+}
+/** https-only URL parsing for embeds; anything else renders a link card instead. */
+function httpsUrl(u: unknown): URL | null {
+  if (typeof u !== 'string') return null
+  try { const url = new URL(u); return url.protocol === 'https:' ? url : null } catch { return null }
+}
+// Frame-friendly hosts only: unknown sites get a rich link card instead of a blocked iframe.
+const EMBED_ALLOW: ((u: URL) => boolean)[] = [
+  (u) => u.hostname === 'www.openstreetmap.org' || u.hostname === 'openstreetmap.org',
+  (u) => (u.hostname === 'www.google.com' || u.hostname === 'maps.google.com') && u.pathname.startsWith('/maps'),
+  (u) => /^([a-z0-9-]+\.)*youtube(-nocookie)?\.com$/.test(u.hostname) || u.hostname === 'youtu.be',
+  (u) => u.hostname === 'player.vimeo.com',
+  (u) => u.hostname === 'open.spotify.com',
+  (u) => u.hostname === 'www.figma.com' || u.hostname === 'embed.figma.com',
+  (u) => u.hostname === 'www.loom.com',
+]
+function embedUrl(b: GenBlock): URL | null { return httpsUrl(b.embed) }
+function embedSrc(b: GenBlock): string | null {
+  const url = embedUrl(b)
+  return url && EMBED_ALLOW.some((allowed) => allowed(url)) ? url.href : null
+}
+function embedHost(b: GenBlock): string { return embedUrl(b)?.hostname ?? '' }
+// A blocked/opaque frame never shows the browser's own error card: an 8s timer swaps in our fallback.
+const frameState = reactive<Record<number, 'pending' | 'ok' | 'failed'>>({})
+const frameTimers: Record<number, ReturnType<typeof setTimeout>> = {}
+function frameOk(i: number) {
+  frameState[i] = 'ok'
+  if (frameTimers[i]) { clearTimeout(frameTimers[i]); delete frameTimers[i] }
+}
+function frameFailed(i: number) {
+  frameState[i] = 'failed'
+  if (frameTimers[i]) { clearTimeout(frameTimers[i]); delete frameTimers[i] }
+}
+watch(blocks, () => {
+  for (const key of Object.keys(frameTimers)) { clearTimeout(frameTimers[key as unknown as number]); delete frameTimers[key as unknown as number] }
+  for (const key of Object.keys(frameState)) delete frameState[key as unknown as number]
+  blocks.value.forEach((b, i) => {
+    if ((b.type === 'map' && osmSrc(b)) || (b.type === 'embed' && embedSrc(b))) {
+      frameState[i] = 'pending'
+      frameTimers[i] = setTimeout(() => { if (frameState[i] !== 'ok') frameState[i] = 'failed' }, 8000)
+    }
+  })
+}, { immediate: true })
 function kanbanColumns(b: GenBlock): { title: string; items: string[] }[] {
   const cols = b.columns ?? []
   if (!Array.isArray(cols) || !cols.length) return []
@@ -560,18 +609,7 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
       </UiCard>
 
       <!-- table -->
-      <div v-else-if="b.type === 'table'" class="overflow-x-auto rounded-2xl border border-line">
-        <table class="w-full border-collapse text-[13px]">
-          <thead v-if="b.columns?.length" class="bg-surface-2">
-            <tr><th v-for="(c, ci) in b.columns" :key="ci" class="px-3 py-2 text-left font-semibold text-fg">{{ c }}</th></tr>
-          </thead>
-          <tbody>
-            <tr v-for="(row, ri) in (b.rows || []).slice(0, 40)" :key="ri" class="border-t border-line">
-              <td v-for="(cell, ci) in row" :key="ci" class="px-3 py-2 text-muted">{{ cell }}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+      <GenTable v-else-if="b.type === 'table'" :block="b" expandable class="my-0" @expand="expandedTable = b" />
 
       <!-- checklist -->
       <UiCard v-else-if="b.type === 'checklist'" class="p-4">
@@ -943,15 +981,65 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
 
       <!-- map (OpenStreetMap embed from coordinates) -->
       <div v-else-if="b.type === 'map' && osmSrc(b)" class="overflow-hidden rounded-2xl border border-line">
-        <iframe :src="osmSrc(b)!" loading="lazy" class="h-56 w-full" title="Map" />
-        <div class="flex items-center justify-between bg-surface-2 px-3 py-2 text-[12px] text-faint">
-          <span>{{ b.title || 'Map' }}</span><a :href="`https://www.openstreetmap.org/?mlat=${b.lat}&mlon=${b.lon}#map=${b.zoom ?? 12}`" target="_blank" rel="noopener noreferrer" class="text-accent underline-offset-2 hover:underline">Open</a>
+        <div class="relative">
+          <iframe
+            :src="osmSrc(b)!"
+            loading="lazy"
+            referrerpolicy="no-referrer-when-downgrade"
+            allowfullscreen
+            class="h-56 w-full"
+            :title="b.title || 'Map'"
+            @load="frameOk(i)"
+            @error="frameFailed(i)"
+          />
+          <div v-if="frameState[i] === 'failed'" class="absolute inset-0 grid place-items-center bg-surface-2/95 px-4 text-center">
+            <div>
+              <p class="text-[13px] font-medium text-fg">Map couldn't load here</p>
+              <a :href="mapLink(b)" target="_blank" rel="noopener noreferrer" class="mt-1 inline-block text-[12.5px] text-accent underline underline-offset-2">Open in Maps</a>
+            </div>
+          </div>
+        </div>
+        <div class="flex items-center justify-between gap-2 bg-surface-2 px-3 py-2 text-[12px] text-faint">
+          <span class="truncate">{{ b.title || 'Map' }}</span>
+          <a :href="mapLink(b)" target="_blank" rel="noopener noreferrer" class="shrink-0 text-accent underline-offset-2 hover:underline">Open</a>
         </div>
       </div>
 
-      <!-- generic embed (sandboxed, no same-origin) -->
-      <div v-else-if="b.type === 'embed' && b.embed && /^https:\/\//.test(b.embed)" class="overflow-hidden rounded-2xl border border-line">
-        <iframe :src="b.embed" sandbox="allow-scripts allow-popups" loading="lazy" class="h-72 w-full bg-white" :title="b.title || 'Embed'" />
+      <!-- known frame-friendly embed (sandboxed, https only) -->
+      <div v-else-if="b.type === 'embed' && embedSrc(b)" class="overflow-hidden rounded-2xl border border-line">
+        <div class="relative">
+          <iframe
+            :src="embedSrc(b)!"
+            sandbox="allow-scripts allow-popups allow-presentation"
+            loading="lazy"
+            referrerpolicy="no-referrer-when-downgrade"
+            allowfullscreen
+            class="h-72 w-full bg-white"
+            :title="b.title || 'Embed'"
+            @load="frameOk(i)"
+            @error="frameFailed(i)"
+          />
+          <div v-if="frameState[i] === 'failed'" class="absolute inset-0 grid place-items-center bg-surface-2/95 px-4 text-center">
+            <div>
+              <p class="text-[13px] font-medium text-fg">This embed didn't load</p>
+              <a :href="embedSrc(b)!" target="_blank" rel="noopener noreferrer" class="mt-1 inline-block text-[12.5px] text-accent underline underline-offset-2">Open externally</a>
+            </div>
+          </div>
+        </div>
+        <div class="flex items-center justify-between gap-2 bg-surface-2 px-3 py-2 text-[12px] text-faint">
+          <span class="truncate">{{ b.title || embedHost(b) }}</span>
+          <a :href="embedSrc(b)!" target="_blank" rel="noopener noreferrer" class="shrink-0 text-accent underline-offset-2 hover:underline">Open externally</a>
+        </div>
+      </div>
+
+      <!-- unknown host: a link card, never a blocked iframe -->
+      <div v-else-if="b.type === 'embed' && embedUrl(b)" class="flex items-center gap-3 rounded-2xl border border-line bg-surface-2/60 p-3">
+        <span class="grid size-9 shrink-0 place-items-center rounded-xl bg-surface-3 text-faint"><Icon name="lucide:external-link" class="size-4" aria-hidden="true" /></span>
+        <span class="min-w-0 flex-1">
+          <span class="block truncate text-[13.5px] font-medium text-fg">{{ b.title || embedHost(b) }}</span>
+          <span class="block truncate text-[12px] text-muted">{{ embedHost(b) }} · This site doesn't allow embedding</span>
+        </span>
+        <a :href="embedUrl(b)!.href" target="_blank" rel="noopener noreferrer" class="press shrink-0 rounded-pill border border-line bg-surface-2 px-2.5 py-1 text-[12px] text-fg hover:border-accent hover:text-accent">Open</a>
       </div>
 
       <template v-else-if="b.type === 'embed'" />
@@ -1017,5 +1105,19 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
       <!-- raw HTML artifact: only when the user opted in (Settings → Appearance) -->
       <iframe v-else-if="b.type === 'html' && b.html && htmlOn" :srcdoc="b.html" sandbox="allow-scripts" class="h-72 w-full rounded-2xl border border-line bg-white" />
     </template>
+
+    <Teleport to="body">
+      <Transition name="fade">
+        <div v-if="expandedTable" class="fixed inset-0 z-[80] flex flex-col gap-3 bg-bg p-3 sm:p-5" role="dialog" aria-modal="true" aria-label="Expanded table">
+          <div class="flex shrink-0 items-center justify-between gap-3">
+            <p class="min-w-0 truncate text-[15px] font-semibold text-fg">{{ expandedTable.title || 'Table' }}</p>
+            <UiButton size="sm" variant="soft" icon="lucide:x" @click="expandedTable = null">Close</UiButton>
+          </div>
+          <div class="min-h-0 flex-1">
+            <GenTable :block="expandedTable" fill />
+          </div>
+        </div>
+      </Transition>
+    </Teleport>
   </div>
 </template>
