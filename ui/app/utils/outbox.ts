@@ -37,6 +37,14 @@ export interface OutboxStorage {
   setItem(key: string, value: string): void
 }
 
+/**
+ * A prompt must queue whenever the browser says it is offline (even if the WebSocket still looks
+ * connected), or when the socket is not connected. Auth errors are not queued.
+ */
+export function shouldQueueSend(status: string, offline: boolean): boolean {
+  return status !== 'unauthorized' && (offline || status !== 'connected')
+}
+
 export interface FlushDeps {
   isReady: () => boolean
   /** Must resolve only after the server acknowledged the message. */

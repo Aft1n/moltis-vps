@@ -23,7 +23,7 @@ import { useConnection } from '~/stores/connection'
 import { compressImage } from '~/utils/images'
 import { ChainFailover, modelParts, orderChain, readChain, retryThroughChain, type ChainEntry, type FallbackTarget, type ModelRef } from '~/utils/provider-chain'
 import { useOutbox } from '~/stores/outbox'
-import type { OutboxFile, OutboxItem, OutboxOutcome } from '~/utils/outbox'
+import { shouldQueueSend, type OutboxFile, type OutboxItem, type OutboxOutcome } from '~/utils/outbox'
 import { dedupeAgainstServer, findOutboxBubble, markOutboxSent, outboxBubble } from '~/utils/outboxMessages'
 
 const MODEL_KEY = 'molt-ui:model'
@@ -555,11 +555,11 @@ export const useChatStore = defineStore('chat', () => {
     if (slash && isLocalSlash(slash.name, slash.args)) { runSlash(slash.name, slash.args); return 'sent' }
     const outgoing = v.commandMode && typed && !hasAttachments && slash?.name !== 'sh' ? `/sh ${typed}` : typed
     const resume = input.resume
-    const connected = moltis.state.status === 'connected'
+    const offline = typeof navigator !== 'undefined' && !navigator.onLine
 
-    // Offline prompt: keep it in the outbox and show it as a queued bubble. Auth errors still go
-    // to the wire so the session banner, not the queue, owns them.
-    if (!connected && !resume && moltis.state.status !== 'unauthorized') {
+    // Offline prompt: queue it even when the socket still looks connected (CDP offline, flaky
+    // link), and never reach chat.send in that state. Auth errors go to the wire instead.
+    if (!resume && shouldQueueSend(moltis.state.status, offline)) {
       const seq = ++v.lastSeq
       const { item, files: encoded } = await useOutbox().enqueue({
         sessionKey: key, text: outgoing, model: input.model, agentId: input.agentId, seq, newSession: input.newSession, files,
@@ -572,6 +572,8 @@ export const useChatStore = defineStore('chat', () => {
       return 'queued'
     }
 
+    // A queued prompt cannot be delivered while the browser is offline; keep it for the next flush.
+    if (resume && offline) return 'retry'
     const seq = resume?.seq ?? ++v.lastSeq
     const msg = resume ?? pushMsg(v.messages, { id: localId(), role: 'user', text: typed, createdAt: Date.now(), seq, pending: true })
     if (resume) {

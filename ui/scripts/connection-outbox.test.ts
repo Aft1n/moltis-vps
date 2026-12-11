@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createConnectionIndicator, RECONNECT_GRACE_MS } from '../app/utils/connectionIndicator.ts'
-import { flushOutbox, readOutbox, writeOutbox, outboxBackoffMs, type OutboxItem, type OutboxStorage } from '../app/utils/outbox.ts'
+import { flushOutbox, readOutbox, shouldQueueSend, writeOutbox, outboxBackoffMs, type OutboxItem, type OutboxStorage } from '../app/utils/outbox.ts'
 import { dedupeAgainstServer, findOutboxBubble, markOutboxSent, outboxBubble } from '../app/utils/outboxMessages.ts'
 
 const connected = { status: 'connected', everConnected: true, online: true } as const
@@ -79,6 +79,15 @@ test('ended session shows once and never stacks with reconnecting', (t) => {
   gate.update({ status: 'unauthorized', everConnected: true, online: true })
   t.mock.timers.tick(10_000)
   assert.deepEqual(views, ['unauthorized'])
+})
+
+test('offline with a connected socket queues instead of sending', () => {
+  // The live failure: navigator.onLine=false while the WebSocket still reported 'connected'.
+  assert.equal(shouldQueueSend('connected', true), true)
+  assert.equal(shouldQueueSend('connected', false), false)
+  assert.equal(shouldQueueSend('reconnecting', false), true)
+  assert.equal(shouldQueueSend('connecting', true), true)
+  assert.equal(shouldQueueSend('unauthorized', true), false)
 })
 
 test('successful flush sends exactly once and empties the queue', async () => {

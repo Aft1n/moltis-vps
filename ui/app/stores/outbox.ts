@@ -40,12 +40,11 @@ export const useOutbox = defineStore('outbox', () => {
   const save = () => writeOutbox(items.value)
   const countFor = (sessionKey: string) => items.value.filter((i) => i.sessionKey === sessionKey).length
 
-  /** Connected and signed in (or auth disabled): the only state in which sends may leave the queue.
-      navigator.onLine is deliberately not consulted: it lags behind a real socket reconnect. */
+  /** Connected, signed in and actually online: the only state in which sends leave the queue. */
   function ready(): boolean {
     const auth = conn.auth
     const signedIn = !!auth && (auth.authenticated || auth.auth_disabled)
-    return moltis.state.status === 'connected' && signedIn
+    return moltis.state.status === 'connected' && signedIn && online.value
   }
 
   async function loadFiles(item: OutboxItem): Promise<OutboxFile[]> {
