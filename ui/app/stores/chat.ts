@@ -1406,7 +1406,7 @@ export const useChatStore = defineStore('chat', () => {
     view, messages, queue, status, replying, anyReplying, model,
     statusOf, open, newSession, loadOlder, reload, send, steer, sendVoice, abort, cancelQueued, clear, compact, retry,
     continueRun, resolveApproval, voiceIt, rate, forkFrom, setModel, runSlash, refreshContext, rawPrompt,
-    fullContext, refreshPromptMemory, dismiss, dropCache, prefetch,
+    fullContext, refreshPromptMemory, dismiss, dropCache, prefetch, chatCacheKeys,
     deliverOutbox, cancelOutbox,
   }
 })
