@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { onBeforeRouteLeave } from 'vue-router'
 import type { ChatMessage } from '~/api/chat'
-import { useAgents } from '~/api/agents'
 import { useProjects } from '~/api/projects'
 import { useRoutines, cronExpr, SCHEDULE_PRESETS, TIMED_PRESETS } from '~/api/routines'
 import { useModels, parseModelId, withReasoning } from '~/api/models'
@@ -60,9 +59,20 @@ const effort = computed<string>({
   get: () => parsed.value?.effort ?? '',
   set: (e) => applyModel(modelBase.value, e),
 })
-const { agents: crew, setSession } = useAgents()
+const crew = useCrew()
+const { agents: roster } = crew
 
 const mentionAgent = ref('')
+const currentAgentName = computed(() => crew.byId(mentionAgent.value || crew.sessionAgentId(key.value))?.name || agentName.value)
+// Bind the one-shot mention (if any) and record who answers the turn about to be sent.
+async function bindAgent(): Promise<boolean> {
+  const k = key.value
+  const want = mentionAgent.value
+  if (want && want !== crew.sessionAgentId(k) && !await crew.switchSession(k, want, { quiet: true })) return false
+  crew.stamp(k, want || crew.sessionAgentId(k))
+  mentionAgent.value = ''
+  return true
+}
 const { projects, save: saveProject } = useProjects()
 const routines = useRoutines()
 const projectOf = computed(() => projects.value.find((p) => p.id === session.value?.projectId) || null)
@@ -161,7 +171,7 @@ async function quickSend(text: string) {
   }
   list.value?.toBottom()
   try {
-    if (mentionAgent.value) await setSession(key.value, mentionAgent.value)
+    if (!await bindAgent()) return
     await chat.send({ text })
   } catch (e) { toast.error("Couldn't send that", errMsg(e)) }
 }
@@ -175,7 +185,7 @@ async function send() {
   files.value = []
   list.value?.toBottom()
   try {
-    if (mentionAgent.value) await setSession(key.value, mentionAgent.value)
+    if (!await bindAgent()) return
     await chat.send(payload)
     if (pendingProject.value) {
       await sessions.patch(key.value, { projectId: pendingProject.value })
@@ -198,6 +208,7 @@ async function steer() {
   files.value = []
   list.value?.toBottom()
   try {
+    if (!await bindAgent()) return
     await chat.steer(payload)
   } catch (e) {
     toast.error("Couldn't steer that", errMsg(e))
@@ -206,6 +217,7 @@ async function steer() {
 async function voice(blob: Blob) {
   voiceState.value = 'transcribing'
   try {
+    if (!await bindAgent()) return
     await chat.sendVoice(blob)
   } catch (e) {
     if (sttUnavailable(e)) requestDictation()
@@ -377,6 +389,7 @@ function openImage(url: string, all?: { url: string; name?: string }[]) {
     <header class="flex h-12 shrink-0 items-center gap-2 border-b border-line px-3 sm:px-5">
       <div class="flex min-w-0 flex-1 items-center gap-2">
         <h1 class="truncate text-[15px] font-semibold text-fg">{{ title }}</h1>
+        <ChatAgentSwitcher :session-key="key" class="max-sm:hidden" />
         <div v-if="cacheStale" class="flex flex-col rounded-pill border border-line bg-surface-2/60 px-2.5 py-1 text-[10px] leading-tight text-faint" role="status" aria-live="polite">
           <span class="font-semibold text-muted">Saved</span><span>updating…</span>
         </div>
@@ -481,7 +494,7 @@ function openImage(url: string, all?: { url: string; name?: string }[]) {
       </UiEmpty>
     </div>
     <div v-else-if="empty" class="dot-grid bg-aura scroll-y flex flex-1 flex-col justify-center py-8">
-      <ChatEmptyState :orb-state="voiceState === 'recording' ? 'listening' : 'idle'" :level="voiceLevel" :agent-name="agentName" :user-name="(conn.identity as { user_name?: string }).user_name" @pick="(s) => { text = s; composer?.focus() }" />
+      <ChatEmptyState :orb-state="voiceState === 'recording' ? 'listening' : 'idle'" :level="voiceLevel" :agent-name="agentName" :agent-id="crew.sessionAgentId(key)" :user-name="(conn.identity as { user_name?: string }).user_name" @pick="(s) => { text = s; composer?.focus() }" />
     </div>
     <ChatMessageList
       v-else
@@ -525,12 +538,13 @@ function openImage(url: string, all?: { url: string; name?: string }[]) {
         v-model:model="modelBase"
         v-model:reasoning="effort"
         v-model:agentId="mentionAgent"
-        :agents="crew"
+        :agents="roster"
+        :session-key="key"
         :models="choices"
         :busy="status.replying"
         :disabled="conn.status === 'unauthorized'"
         :transcribing="voiceState === 'transcribing'"
-        :placeholder="view?.commandMode ? 'Shell command…' : `Message ${agentName}`"
+        :placeholder="view?.commandMode ? 'Shell command…' : `Message ${currentAgentName}`"
         :disabled-hint="'Sign in to send'"
         autofocus
         @send="send"

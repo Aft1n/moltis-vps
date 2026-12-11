@@ -2,6 +2,7 @@
 import type { ChatMessage } from '~/api/chat'
 import { isHiddenTool } from '~/utils/tool-filter'
 import { buildRecap } from '~/utils/ephemeral'
+import { crewColor } from '~/utils/crew'
 
 interface Media { url: string; name?: string }
 interface Status { replying: boolean; thinking: boolean; thinkingText: string; voicePending: boolean; retry: { at: number; inMs: number; rateLimited: boolean } | null }
@@ -54,15 +55,38 @@ const lastRetryable = computed(() => {
   }
   return null
 })
-const showAvatarFor = computed(() => {
-  const out = new Set<string>()
-  let prev = ''
-  for (const m of visibleMessages.value) {
-    if (m.role === 'assistant' && prev !== 'assistant' && prev !== 'tool') out.add(m.id)
-    prev = m.role
+// Who speaks each block. `head`: first block of an agent run (avatar); `label`: the agent changed (name);
+// `switches`: where to draw "Switched to …" — before the user turn that led to the new agent, else the block itself.
+const crew = useCrew()
+const blockKey = (b: Block) => (b.kind === 'tools' ? b.id : b.msg.id)
+const speakers = computed(() => {
+  const by = new Map<string, { agentId: string; head: boolean; label: boolean }>()
+  const switches = new Map<string, string>()
+  let last = ''
+  let run = ''
+  let pendingUser = ''
+  for (const b of blocks.value) {
+    const key = blockKey(b)
+    const m = b.kind === 'tools' ? b.msgs[0]! : b.msg
+    if (m.role === 'user' || m.role === 'notice') {
+      run = ''
+      if (m.role === 'user' && !pendingUser) pendingUser = key
+      continue
+    }
+    if (m.role !== 'assistant' && m.role !== 'tool') continue
+    const agentId = crew.attribute(props.sessionKey, m.createdAt)
+    if (last && agentId !== last) switches.set(pendingUser || key, agentId)
+    by.set(key, { agentId, head: agentId !== run, label: agentId !== last })
+    last = run = agentId
+    pendingUser = ''
   }
-  return out
+  return { by, switches }
 })
+const nameOf = (id: string) => crew.byId(id)?.name || id
+const isToolBlock = (b: Block) => b.kind === 'tools' || b.msg.role === 'tool'
+const currentId = computed(() => crew.sessionAgentId(props.sessionKey))
+const toolRunning = computed(() => visibleMessages.value.some((m) => m.tool?.status === 'running'))
+const isSpawn = (m: ChatMessage) => m.tool?.name === 'spawn_agent'
 // Fold runs of >=3 consecutive tool steps into one collapsible group; keep shorter runs inline.
 type Block = { kind: 'one'; msg: ChatMessage } | { kind: 'tools'; id: string; msgs: ChatMessage[]; live: boolean }
 const blocks = computed<Block[]>(() => {
@@ -75,7 +99,8 @@ const blocks = computed<Block[]>(() => {
   }
   const out: Block[] = []
   for (const g of groups) {
-    if (g.kind === 'tools' && g.msgs.length < 3) for (const msg of g.msgs) out.push({ kind: 'one', msg })
+    // Fold long tool runs, and any back-to-back delegations (they read as one team effort).
+    if (g.kind === 'tools' && g.msgs.length < 3 && !(g.msgs.length > 1 && g.msgs.every(isSpawn))) for (const msg of g.msgs) out.push({ kind: 'one', msg })
     else out.push(g)
   }
   // The final tool group while a turn is running streams open.
@@ -143,12 +168,30 @@ defineExpose({ toBottom })
           <UiSpinner v-if="loadingOlder" class="text-faint" label="Loading earlier messages" />
           <UiButton v-else size="sm" variant="ghost" icon="lucide:history" @click="emit('loadOlder')">Earlier messages</UiButton>
         </div>
-        <template v-for="b in blocks" :key="b.kind === 'tools' ? b.id : b.msg.id">
+        <template v-for="b in blocks" :key="blockKey(b)">
+          <div v-if="speakers.switches.has(blockKey(b))" role="separator" class="flex items-center gap-3 py-1 text-[13px] text-faint">
+            <span class="h-px flex-1 bg-line" />
+            <span class="flex max-w-[80%] items-center gap-1.5">
+              <UiAgentAvatar :id="speakers.switches.get(blockKey(b))!" :name="nameOf(speakers.switches.get(blockKey(b))!)" :size="16" />
+              <span class="truncate">Switched to <strong class="font-semibold text-muted">{{ nameOf(speakers.switches.get(blockKey(b))!) }}</strong></span>
+            </span>
+            <span class="h-px flex-1 bg-line" />
+          </div>
           <Motion
-            :initial="seen.has(b.kind === 'tools' ? b.id : b.msg.id) ? false : { opacity: 0, y: 14, scale: 0.98 }"
+            :initial="seen.has(blockKey(b)) ? false : { opacity: 0, y: 14, scale: 0.98 }"
             :animate="{ opacity: 1, y: 0, scale: 1 }"
             :transition="{ type: 'spring', stiffness: 420, damping: 34 }"
           >
+            <!-- a run that opens with tool work still says who is working -->
+            <div v-if="isToolBlock(b) && speakers.by.get(blockKey(b))?.head" class="mb-2 flex min-w-0 items-center gap-3">
+              <span class="grid w-8 shrink-0 place-items-center">
+                <UiAgentAvatar :id="speakers.by.get(blockKey(b))!.agentId" :name="nameOf(speakers.by.get(blockKey(b))!.agentId)" :size="24" accent />
+              </span>
+              <span v-if="speakers.by.get(blockKey(b))!.label" class="flex min-w-0 items-baseline gap-2">
+                <span class="truncate text-[13.5px] font-semibold" :style="{ color: crewColor(speakers.by.get(blockKey(b))!.agentId) }">{{ nameOf(speakers.by.get(blockKey(b))!.agentId) }}</span>
+                <span v-if="crew.byId(speakers.by.get(blockKey(b))!.agentId)?.role" class="truncate text-[12px] text-faint">{{ crew.byId(speakers.by.get(blockKey(b))!.agentId)?.role }}</span>
+              </span>
+            </div>
             <ChatToolGroup
               v-if="b.kind === 'tools'"
               :msgs="b.msgs"
@@ -163,7 +206,9 @@ defineExpose({ toBottom })
               :msg="b.msg"
               :session-key="sessionKey"
               :agent-emoji="agentEmoji"
-              :show-avatar="showAvatarFor.has(b.msg.id)"
+              :agent-id="speakers.by.get(b.msg.id)?.agentId"
+              :show-avatar="!!speakers.by.get(b.msg.id)?.head"
+              :show-name="!!speakers.by.get(b.msg.id)?.label"
               :can-retry="b.msg.id === lastRetryable && !status.replying"
               :feedback="feedback"
               :busy="status.replying"
@@ -187,12 +232,14 @@ defineExpose({ toBottom })
 
         <Transition name="rise">
           <div v-if="status.thinking || status.voicePending || retryIn" class="flex items-start gap-3" role="status">
-            <UiOrb :state="retryIn ? 'error' : 'thinking'" :size="34" class="-ml-0.5" />
+            <UiAgentAvatar v-if="!retryIn" :id="currentId" :name="nameOf(currentId)" :size="32" accent busy />
+            <UiOrb v-else state="error" :size="34" class="-ml-0.5" />
             <div class="min-w-0 flex-1 pt-1.5">
               <p class="flex items-center gap-2 text-[14px] font-medium text-muted">
                 <template v-if="retryIn">{{ status.retry?.rateLimited ? 'The provider asked me to slow down' : 'Hit a hiccup' }}. Trying again in {{ retryIn }}s</template>
                 <template v-else-if="status.voicePending">Warming up my voice</template>
-                <template v-else>Thinking</template>
+                <template v-else-if="toolRunning">Thinking</template>
+                <template v-else>{{ nameOf(currentId) }} is thinking</template>
                 <UiDots v-if="!retryIn" class="text-accent" />
               </p>
               <p v-if="status.thinkingText && !retryIn" class="mt-1 line-clamp-3 text-[13px] leading-relaxed text-faint">{{ status.thinkingText.slice(-400) }}</p>

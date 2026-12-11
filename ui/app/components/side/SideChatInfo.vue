@@ -1,12 +1,14 @@
 <script setup lang="ts">
-// Chat details: this conversation's project and its scheduled tasks. Sources, media and
-// sidechats already live on the Canvas itself, so this view does not repeat them.
+// Plans: this conversation's project, then its recurring tasks and reminders. Sources, media and
+// sidechats live in their own panel tabs, so this view does not repeat them.
 import { errMsg } from '~/api/shared'
 import { useSessions } from '~/api/sessions'
 import { useProjects } from '~/api/projects'
 import { useRoutines, cronExpr, type CronJob, type CronSchedule } from '~/api/routines'
 
-const props = withDefaults(defineProps<{ sessionKey: string; lastPrompt?: string; section?: 'project' | 'tasks' }>(), { lastPrompt: '', section: 'tasks' })
+const props = withDefaults(defineProps<{ sessionKey: string; lastPrompt?: string }>(), { lastPrompt: '' })
+// The panel's Overview shows the count / next run without loading routines a second time.
+const emit = defineEmits<{ jobs: [jobs: CronJob[]] }>()
 
 const toast = useToast()
 const { confirm } = useConfirm()
@@ -152,6 +154,7 @@ const chatJobs = computed(() => {
   const ids = taskIds.value[props.sessionKey] ?? []
   return routines.jobs.value.filter((j) => j.sessionTarget === props.sessionKey || ids.includes(j.id))
 })
+watch(chatJobs, (v) => emit('jobs', v), { immediate: true })
 
 async function schedule() {
   const title = draft.title.trim()
@@ -255,105 +258,92 @@ async function removeJob(j: CronJob) {
 </script>
 
 <template>
-  <div class="scroll-y h-full px-3 py-3">
-    <div class="flex flex-col gap-4">
-      <section v-if="section === 'project'" class="flex flex-col gap-2">
-        <div class="flex items-center gap-2 px-1">
-          <h3 class="text-[10.5px] font-semibold tracking-wider text-faint uppercase">Project</h3>
+  <div class="scroll-y h-full">
+    <section class="flex flex-col gap-2.5 border-b border-line px-4 py-3.5" aria-labelledby="plans-project">
+      <h3 id="plans-project" class="text-[13px] font-semibold text-fg">Project</h3>
+      <div class="flex min-w-0 items-center gap-2.5">
+        <Icon name="lucide:folder-kanban" class="size-4 shrink-0" :class="project ? 'text-accent' : 'text-faint'" aria-hidden="true" />
+        <div class="min-w-0 flex-1">
+          <p class="truncate text-[13px] text-fg">{{ project?.label || 'No project' }}</p>
+          <p class="truncate text-[12px] text-faint">{{ project?.directory || 'This chat stands alone' }}</p>
         </div>
-        <UiCard :padded="false" class="flex flex-col gap-2.5 p-2.5">
-          <div class="flex min-w-0 items-center gap-2">
-            <Icon name="lucide:folder-kanban" class="size-4 shrink-0 text-accent" aria-hidden="true" />
-            <div class="min-w-0 flex-1">
-              <p class="truncate text-[13px] font-medium text-fg">{{ project?.label || 'No project' }}</p>
-              <p class="truncate text-[10.5px] text-faint">{{ project?.directory || 'This chat stands alone' }}</p>
-            </div>
-            <UiBadge v-if="project" tone="accent">current</UiBadge>
-          </div>
-          <UiSelect v-model="moveTo" :options="projectOptions" :disabled="moving" aria-label="Move this chat to a project" />
-          <div v-if="!creating" class="flex justify-end">
-            <button type="button" class="press rounded-pill px-2 py-1 text-[11px] font-semibold text-accent hover:bg-surface-3" @click="creating = true">
-              Add to another project
-            </button>
-          </div>
-          <form v-else class="flex items-center gap-1.5" @submit.prevent="createAndAssign">
-            <UiInput v-model="newProject" placeholder="New project name" class="min-w-0 flex-1" aria-label="New project name" />
-            <UiButton type="submit" size="sm" variant="soft" :loading="creatingBusy" :disabled="!newProject.trim()">Create</UiButton>
-            <UiIconButton icon="lucide:x" label="Cancel new project" size="sm" @click="creating = false" />
-          </form>
-        </UiCard>
-      </section>
+      </div>
+      <UiSelect v-model="moveTo" :options="projectOptions" :disabled="moving" aria-label="Move this chat to a project" />
+      <div v-if="!creating">
+        <button type="button" class="press -ml-1 rounded-md px-1 py-1 text-[12px] font-medium text-accent hover:bg-surface-2" @click="creating = true">
+          New project for this chat
+        </button>
+      </div>
+      <form v-else class="flex items-center gap-1.5" @submit.prevent="createAndAssign">
+        <UiInput v-model="newProject" placeholder="New project name" class="min-w-0 flex-1" aria-label="New project name" />
+        <UiButton type="submit" size="sm" variant="soft" :loading="creatingBusy" :disabled="!newProject.trim()">Create</UiButton>
+        <UiIconButton icon="lucide:x" label="Cancel new project" size="sm" @click="creating = false" />
+      </form>
+    </section>
 
-      <section v-if="section === 'tasks'" class="flex flex-col gap-2">
-        <div class="flex items-center gap-2 px-1">
-          <h3 class="text-[10.5px] font-semibold tracking-wider text-faint uppercase">Recurring task / reminder</h3>
-        </div>
-        <UiCard :padded="false" class="flex flex-col gap-2.5 p-2.5">
-          <UiField label="Title">
-            <UiInput v-model="draft.title" placeholder="e.g. Morning plan" aria-label="Scheduled task title" />
-          </UiField>
-          <UiField label="Prompt" hint="What should this chat do when it runs?">
-            <UiTextarea v-model="draft.prompt" :rows="3" autoresize placeholder="Continue this chat with…" />
-          </UiField>
-          <div class="grid grid-cols-2 gap-2">
-            <UiField label="Cadence">
-              <UiSelect v-model="draft.cadence" :options="cadenceOptions" />
-            </UiField>
-            <UiField v-if="draft.cadence === 'daily' || draft.cadence === 'weekly'" label="Time">
-              <UiInput v-model="draft.time" type="time" aria-label="Time of day" />
-            </UiField>
-            <UiField v-else-if="draft.cadence === 'everyDays'" label="Every N days">
-              <UiInput v-model="draft.everyDays" type="number" min="1" max="365" aria-label="Days between runs" />
-            </UiField>
-            <UiField v-else label="Date and time">
-              <UiInput v-model="draft.onceAt" type="datetime-local" aria-label="Reminder date and time" />
-            </UiField>
+    <section class="flex flex-col border-b border-line" aria-labelledby="plans-recurring">
+      <div class="flex items-center gap-2 px-4 pt-3.5 pb-2">
+        <h3 id="plans-recurring" class="min-w-0 flex-1 text-[13px] font-semibold text-fg">Recurring and reminders</h3>
+        <span v-if="chatJobs.length" class="text-[12px] tabular-nums text-faint">{{ chatJobs.length }}</span>
+      </div>
+      <ul v-if="chatJobs.length" class="divide-y divide-line border-t border-line">
+        <li v-for="j in chatJobs" :key="j.id" class="flex min-w-0 items-center gap-2 py-2 pr-2 pl-4">
+          <Icon :name="j.enabled ? 'lucide:alarm-clock' : 'lucide:alarm-clock-off'" class="size-4 shrink-0" :class="j.enabled ? 'text-accent' : 'text-faint'" aria-hidden="true" />
+          <div class="min-w-0 flex-1">
+            <p class="truncate text-[13px] text-fg">{{ j.name }}</p>
+            <p class="truncate text-[12px] text-faint">{{ scheduleText(j.schedule) }}{{ j.enabled ? '' : ' · paused' }}</p>
           </div>
-          <UiField v-if="routines.channelAccounts.value.length" label="Channel">
-            <UiSelect v-model="draft.channel" :options="channelOptions" />
-          </UiField>
-          <UiField v-if="draft.deliver && draft.channel" label="Destination" hint="Chat or peer id for the push">
-            <UiInput v-model="draft.to" placeholder="e.g. 123456789" aria-label="Push destination" />
-          </UiField>
-          <p v-if="draft.deliver && !routines.channelAccounts.value.length" class="text-[10.5px] text-faint">
-            Push needs a connected channel — connect one in Channels, or turn push off.
-          </p>
-          <div class="flex flex-col gap-2 border-t border-line pt-2">
-            <UiSwitch v-model="draft.deliver" label="Push when it runs" description="Also send the reply as a notification" />
-            <UiSwitch v-model="draft.enabled" label="Start enabled" />
-          </div>
-          <UiButton block variant="soft" icon="lucide:calendar-plus" :loading="saving" :disabled="!draft.title.trim()" @click="schedule">
-            {{ draft.cadence === 'once' ? 'Schedule reminder' : 'Schedule task' }}
-          </UiButton>
-          <p class="text-[10.5px] text-faint">Runs continue this chat itself — reminders fire once, then remove themselves.</p>
-        </UiCard>
+          <UiIconButton
+            :icon="j.enabled ? 'lucide:pause' : 'lucide:play'"
+            :label="j.enabled ? `Pause ${j.name}` : `Resume ${j.name}`"
+            size="sm"
+            @click="toggleJob(j, !j.enabled)"
+          />
+          <UiIconButton icon="lucide:trash-2" :label="`Delete ${j.name}`" size="sm" @click="removeJob(j)" />
+        </li>
+      </ul>
+      <p v-else class="px-4 pb-3 text-[12px] text-faint">Nothing scheduled for this chat. Set one up below.</p>
+    </section>
 
-        <div v-if="chatJobs.length" class="flex flex-col gap-1.5">
-          <div class="flex items-center justify-between px-1">
-            <h4 class="text-[10.5px] font-semibold tracking-wider text-faint uppercase">For this chat</h4>
-            <span class="text-[10.5px] tabular-nums text-faint">{{ chatJobs.length }}</span>
-          </div>
-          <div class="divide-y divide-line overflow-hidden rounded-xl border border-line bg-surface-2/40">
-            <div v-for="j in chatJobs" :key="j.id" class="flex min-w-0 items-center gap-2 px-2.5 py-2">
-              <Icon :name="j.enabled ? 'lucide:alarm-clock' : 'lucide:alarm-clock-off'" class="size-3.5 shrink-0" :class="j.enabled ? 'text-accent' : 'text-faint'" aria-hidden="true" />
-              <div class="min-w-0 flex-1">
-                <p class="truncate text-[12.5px] text-fg">{{ j.name }}</p>
-                <p class="truncate text-[10.5px] text-faint">{{ scheduleText(j.schedule) }}{{ j.enabled ? '' : ' · paused' }}</p>
-              </div>
-              <UiIconButton
-                :icon="j.enabled ? 'lucide:pause' : 'lucide:play'"
-                :label="j.enabled ? `Pause ${j.name}` : `Resume ${j.name}`"
-                size="sm"
-                @click="toggleJob(j, !j.enabled)"
-              />
-              <UiIconButton icon="lucide:trash-2" label="Delete scheduled task" size="sm" @click="removeJob(j)" />
-            </div>
-          </div>
-        </div>
-        <p v-else class="rounded-xl border border-dashed border-line px-3 py-3 text-center text-[11.5px] text-faint">
-          No scheduled tasks for this chat yet.
-        </p>
-      </section>
-    </div>
+    <section class="flex flex-col gap-2.5 px-4 py-3.5" aria-labelledby="plans-new">
+      <h3 id="plans-new" class="text-[13px] font-semibold text-fg">Schedule this chat</h3>
+      <UiField label="Title">
+        <UiInput v-model="draft.title" placeholder="e.g. Morning plan" aria-label="Scheduled task title" />
+      </UiField>
+      <UiField label="Prompt" hint="What should this chat do when it runs?">
+        <UiTextarea v-model="draft.prompt" :rows="3" autoresize placeholder="Continue this chat with…" />
+      </UiField>
+      <div class="grid grid-cols-2 gap-2">
+        <UiField label="Cadence">
+          <UiSelect v-model="draft.cadence" :options="cadenceOptions" />
+        </UiField>
+        <UiField v-if="draft.cadence === 'daily' || draft.cadence === 'weekly'" label="Time">
+          <UiInput v-model="draft.time" type="time" aria-label="Time of day" />
+        </UiField>
+        <UiField v-else-if="draft.cadence === 'everyDays'" label="Every N days">
+          <UiInput v-model="draft.everyDays" type="number" min="1" max="365" aria-label="Days between runs" />
+        </UiField>
+        <UiField v-else label="Date and time">
+          <UiInput v-model="draft.onceAt" type="datetime-local" aria-label="Reminder date and time" />
+        </UiField>
+      </div>
+      <UiField v-if="routines.channelAccounts.value.length" label="Channel">
+        <UiSelect v-model="draft.channel" :options="channelOptions" />
+      </UiField>
+      <UiField v-if="draft.deliver && draft.channel" label="Destination" hint="Chat or peer id for the push">
+        <UiInput v-model="draft.to" placeholder="e.g. 123456789" aria-label="Push destination" />
+      </UiField>
+      <p v-if="draft.deliver && !routines.channelAccounts.value.length" class="text-[12px] text-faint">
+        Push needs a connected channel — connect one in Channels, or turn push off.
+      </p>
+      <div class="flex flex-col gap-2 border-t border-line pt-2.5">
+        <UiSwitch v-model="draft.deliver" label="Push when it runs" description="Also send the reply as a notification" />
+        <UiSwitch v-model="draft.enabled" label="Start enabled" />
+      </div>
+      <UiButton block variant="soft" icon="lucide:calendar-plus" :loading="saving" :disabled="!draft.title.trim()" @click="schedule">
+        {{ draft.cadence === 'once' ? 'Schedule reminder' : 'Schedule task' }}
+      </UiButton>
+      <p class="text-[12px] text-faint">Runs continue this chat itself. Reminders fire once, then remove themselves.</p>
+    </section>
   </div>
 </template>

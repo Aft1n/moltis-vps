@@ -30,11 +30,13 @@ async function saveRename() {
 
 const activeKey = computed(() => (route.path.startsWith('/c/') ? decodeURIComponent(String(route.params.key ?? '')) : ''))
 const recent = computed(() => sessions.value.filter((s) => s.kind !== 'main').slice(0, 18))
-function symbol(s: { title: string; kind: string }) {
-  if (s.kind === 'main') return '✦'
-  const first = s.title.trim()[0] ?? '•'
-  return first.toUpperCase()
+const crew = useCrew()
+/** The chat's agent when it isn't the default one (those get their avatar instead of a letter). */
+function agentOf(s: { agentId: string | null; agent_id: string | null }) {
+  const id = s.agentId || s.agent_id
+  return id && id !== crew.defaultId.value ? crew.byId(id) ?? { id, name: id } : null
 }
+const symbol = (s: { title: string }) => (s.title.trim()[0] ?? '•').toUpperCase()
 </script>
 
 <template>
@@ -53,7 +55,7 @@ function symbol(s: { title: string; kind: string }) {
         <UiOrb :size="26" state="idle" />
       </NuxtLink>
     </UiTooltip>
-    <UiTooltip v-for="s in recent" :key="s.key" :text="s.title" side="right">
+    <UiTooltip v-for="s in recent" :key="s.key" :text="agentOf(s) ? `${s.title} · ${agentOf(s)!.name}` : s.title" side="right">
       <NuxtLink
         :to="s.key === 'main' ? '/' : `/c/${encodeURIComponent(s.key)}`"
         :aria-label="s.title"
@@ -64,7 +66,10 @@ function symbol(s: { title: string; kind: string }) {
           activeKey === s.key ? 'border-accent bg-accent-soft text-accent' : 'border-line bg-surface-2/70 text-muted hover:border-accent/50 hover:text-fg',
         ]"
         @click="emit('navigate')"
-      >{{ symbol(s) }}</NuxtLink>
+      >
+        <UiAgentAvatar v-if="agentOf(s)" :id="agentOf(s)!.id" :name="agentOf(s)!.name" :size="24" />
+        <template v-else>{{ symbol(s) }}</template>
+      </NuxtLink>
     </UiTooltip>
     <UiSpinner v-if="loading && !recent.length" class="mt-2 text-faint" />
   </div>

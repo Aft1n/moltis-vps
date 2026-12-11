@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { useModels, withReasoning } from '~/api/models'
-import { useAgents } from '~/api/agents'
 import { useSessions } from '~/api/sessions'
 import { useProjects } from '~/api/projects'
 import { useRoutines, cronExpr } from '~/api/routines'
@@ -12,14 +11,15 @@ const conn = useConnection()
 const online = useOnline()
 const toast = useToast()
 const { choices } = useModels()
-const { agents: crew, setSession } = useAgents()
+const crew = useCrew()
+const { agents: roster } = crew
 const mentionAgent = ref('')
-// Create-with-the-crew links arrive as /?agent=<id>: pre-bind that agent for the next turn.
-onMounted(() => {
-  const aid = typeof route.query.agent === 'string' ? route.query.agent : ''
-  if (aid) mentionAgent.value = aid
-})
 const route = useRoute()
+// Create-with-the-crew links arrive as /?agent=<id> or /?team=<id>. Watched, not read on mount: this page is
+// reused when you pick another crew member (or plain New chat) while already on `/`.
+watch(() => route.query.agent ?? route.query.team, (q) => { mentionAgent.value = typeof q === 'string' ? q : '' }, { immediate: true })
+// What a chat started here answers with: the explicit pick, else what a new chat inherits from Launchpad.
+const baseAgent = computed(() => mentionAgent.value || crew.sessionAgentId('main'))
 // "New chat in this project" arrives as /?project=<id>: start a fresh session there.
 onMounted(() => {
   const pid = typeof route.query.project === 'string' ? route.query.project : ''
@@ -124,11 +124,11 @@ const orbState = computed(() => {
 const userName = computed(() => (conn.identity as { user_name?: string }).user_name)
 const agentName = computed(() => conn.identity.name || 'Moltis')
 
-async function start(run: () => Promise<unknown>) {
+async function start(run: (key: string) => Promise<unknown>) {
   sending.value = true
   try {
     const key = await chat.newSession()
-    const pending = run()
+    const pending = run(key)
     await navigateTo(`/c/${encodeURIComponent(key)}`)
     await pending
   } catch (e) {
@@ -138,9 +138,11 @@ async function start(run: () => Promise<unknown>) {
   }
 }
 
-async function useAgentOnce(key = 'main') {
-  if (!mentionAgent.value) return
-  try { await setSession(key, mentionAgent.value) } catch (e) { toast.error("Couldn't switch crew member", errMsg(e)) }
+// Bind the pre-picked agent to the new chat and record who answers its first turn.
+async function useAgentOnce(key: string) {
+  const id = mentionAgent.value
+  if (id) await crew.switchSession(key, id, { quiet: true })
+  crew.stamp(key, baseAgent.value)
 }
 function send() {
   const payload = {
@@ -155,13 +157,14 @@ function send() {
     // Offline first prompt: queue it as a fresh session, open that chat, and let the outbox
     // create the session and send it once the assistant is back.
     const key = `session:${crypto.randomUUID()}`
+    crew.stamp(key, baseAgent.value)
     sending.value = true
     void chat.send({ ...payload, sessionKey: key, newSession: true, agentId: mentionAgent.value })
       .then(() => navigateTo(`/c/${encodeURIComponent(key)}`))
       .finally(() => { sending.value = false })
     return
   }
-  start(async () => { await useAgentOnce(); await chat.send(payload) })
+  start(async (k) => { await useAgentOnce(k); await chat.send(payload) })
 }
 function steer() {
   const payload = {
@@ -173,13 +176,14 @@ function steer() {
   files.value.forEach((f) => URL.revokeObjectURL(f.url))
   text.value = ''
   files.value = []
-  start(async () => { await useAgentOnce(); await chat.steer(payload) })
+  start(async (k) => { await useAgentOnce(k); await chat.steer(payload) })
 }
 function voice(blob: Blob) {
   voiceState.value = 'transcribing'
   // Server transcription unavailable: switch to the browser's own dictation instead of failing.
-  start(async () => {
+  start(async (k) => {
     try {
+      await useAgentOnce(k)
       await chat.sendVoice(blob)
     } catch (e) {
       if (!sttUnavailable(e)) throw e
@@ -200,7 +204,7 @@ function command(action: string) {
 <template>
   <div class="dot-grid bg-aura relative flex h-full flex-col">
     <div class="scroll-y flex min-h-0 flex-1 flex-col justify-center py-8">
-      <ChatEmptyState :orb-state="orbState" :level="voiceLevel" :agent-name="agentName" :user-name="userName" @pick="pick">
+      <ChatEmptyState :orb-state="orbState" :level="voiceLevel" :agent-name="agentName" :agent-id="baseAgent" :user-name="userName" @pick="pick">
         <template #extras>
           <div class="mt-5 flex max-w-xl flex-wrap justify-center gap-2">
             <button type="button" class="press inline-flex h-10 items-center gap-1.5 rounded-pill border border-line bg-surface/70 px-3.5 text-[13.5px] text-muted hover:border-line-strong hover:text-fg" @click="openThemed">
@@ -224,11 +228,11 @@ function command(action: string) {
         v-model:model="model"
         v-model:reasoning="reasoning"
         v-model:agentId="mentionAgent"
-        :agents="crew"
+        :agents="roster"
         :models="choices"
         :disabled="conn.status === 'unauthorized' || sending"
         :transcribing="voiceState === 'transcribing'"
-        :placeholder="`Message ${agentName}`"
+        :placeholder="`Message ${crew.byId(baseAgent)?.name || agentName}`"
         :disabled-hint="'Sign in to send'"
         autofocus
         @send="send"

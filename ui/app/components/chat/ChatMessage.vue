@@ -1,14 +1,22 @@
 <script setup lang="ts">
 import type { ChatMessage } from '~/api/chat'
+import { crewColor } from '~/utils/crew'
 
 interface Media { url: string; name?: string }
-const props = defineProps<{ msg: ChatMessage; sessionKey: string; agentEmoji?: string; canRetry?: boolean; showAvatar?: boolean; feedback?: boolean; busy?: boolean; recap?: string[] }>()
+// `agentEmoji` is still accepted from older callers but no longer drawn: the speaker is the crew avatar.
+// `agentId` defaults to whoever the crew timeline says wrote this message; `showName` marks a change of speaker.
+const props = defineProps<{ msg: ChatMessage; sessionKey: string; agentEmoji?: string; agentId?: string; canRetry?: boolean; showAvatar?: boolean; showName?: boolean; feedback?: boolean; busy?: boolean; recap?: string[] }>()
 const emit = defineEmits<{
   retry: []; rewind: []; split: []; share: []; continue: []; speak: [text?: string]; edit: [text: string]; dismiss: []
   rate: [signal: 'positive' | 'negative']; image: [url: string, all?: Media[]]; action: [text: string]
   cancelQueued: []
   quote: [text: string, kind: 'reply' | 'ask' | 'memory']
 }>()
+
+const crew = useCrew()
+const speakerId = computed(() => props.agentId || crew.attribute(props.sessionKey, props.msg.createdAt))
+const speaker = computed(() => crew.byId(speakerId.value))
+const speakerName = computed(() => speaker.value?.name || speakerId.value)
 
 const canRewind = computed(() => (props.msg.role === 'user' || props.msg.role === 'assistant') && props.msg.historyIndex !== undefined && !props.msg.streaming)
 const canSplit = canRewind
@@ -236,9 +244,17 @@ function openImage(url: string, all?: Media[]) {
   <!-- assistant -->
   <div v-else ref="root" class="group flex gap-3" @contextmenu.prevent="openMenu" @pointerdown="onPressStart" @pointermove="onPressMove" @pointerup="cancelPress" @pointercancel="cancelPress">
     <div class="hidden w-8 shrink-0 pt-0.5 sm:block">
-      <span v-if="showAvatar" class="grid size-8 place-items-center rounded-pill bg-surface-2 text-lg ring-1 ring-line" aria-hidden="true">{{ agentEmoji || '✨' }}</span>
+      <UiAgentAvatar v-if="showAvatar" :id="speakerId" :name="speakerName" :size="32" accent />
     </div>
     <div class="min-w-0 flex-1">
+      <!-- phones have no gutter: a compact avatar opens the run instead -->
+      <div v-if="showName || showAvatar" :class="['mb-1 flex min-w-0 items-center gap-2', !showName && 'sm:hidden']">
+        <span v-if="showAvatar" class="flex shrink-0 sm:hidden"><UiAgentAvatar :id="speakerId" :name="speakerName" :size="22" accent /></span>
+        <template v-if="showName">
+          <span class="truncate text-[13.5px] font-semibold" :style="{ color: crewColor(speakerId) }">{{ speakerName }}</span>
+          <span v-if="speaker?.role" class="truncate text-[12px] text-faint">{{ speaker.role }}</span>
+        </template>
+      </div>
       <ChatThinking v-if="msg.reasoning" :text="msg.reasoning" :duration-ms="msg.usage?.durationMs" />
       <ChatMarkdown v-if="msg.text" :text="msg.text" :streaming="msg.streaming" @image="openImage" @action="(t) => emit('action', t)" />
       <p v-if="msg.aborted" class="mt-1 flex items-center gap-1.5 text-[13px] text-faint"><Icon name="lucide:square" class="size-3" />Stopped</p>

@@ -1,21 +1,31 @@
 <script setup lang="ts">
 import { NAV } from '~/nav'
-import { useAgents } from '~/api/agents'
+import type { CrewMember } from '~/composables/useCrew'
 import { SETTINGS_HUB } from '~/nav'
 import { SHORTCUTS, navShortcut, shortcutLabel } from '~/composables/useShortcuts'
-import CrewStack from '~/components/shell/CrewStack.vue'
 
 const route = useRoute()
 const conn = useConnection()
 const collapsed = useLocalStorage('moltis-sidebar-collapsed', false)
 const onChat = computed(() => route.path === '/' || route.path.startsWith('/c/'))
 const bottomItems = ['/agents', '/memory', '/projects', '/routines']
-const { agents: crew } = useAgents()
+const crew = useCrew()
+const roster = computed(() => [...crew.members.value, ...crew.teams.value])
 const crewOpen = ref(false)
-function openCrewChat(a: { id: string }) {
+// Who answers the open chat; a fresh chat pre-bound via `/?agent=` shows that agent instead.
+const activeAgent = computed(() => {
+  if (route.path === '/' && typeof route.query.agent === 'string') return route.query.agent
+  const key = route.path.startsWith('/c/') ? decodeURIComponent(String(route.params.key ?? '')) : 'main'
+  return crew.sessionAgentId(key)
+})
+function startWith(id: string) {
   crewOpen.value = false
-  navigateTo({ path: '/', query: { agent: a.id } })
+  navigateTo({ path: '/', query: { agent: id } })
 }
+const crewGroups = computed(() => [
+  { label: 'People', items: crew.members.value },
+  { label: 'Teams', items: crew.teams.value },
+].filter((g) => g.items.length) as { label: string; items: CrewMember[] }[])
 const bottom = bottomItems.map((p) => NAV.find((n) => n.to === p)!).filter(Boolean)
 const memory = NAV.find((n) => n.to === '/memory')!
 
@@ -91,8 +101,8 @@ onMounted(() => window.addEventListener('moltis:toggle-sidebar', () => { collaps
       <div v-if="!collapsed" class="flex items-center gap-2">
         <UiButton variant="solid" icon="lucide:square-pen" to="/" block :title="shortcutLabel(SHORTCUTS.newChat)">New chat</UiButton>
         <UiTooltip text="Create with the crew" side="bottom">
-          <button type="button" class="press grid size-10 shrink-0 place-items-center rounded-2xl border border-line bg-surface-2 hover:border-accent" aria-label="Create with the crew" @click="crewOpen = true">
-            <CrewStack :agents="crew" :size="24" />
+          <button type="button" class="press grid size-11 shrink-0 place-items-center rounded-full border border-line bg-surface-2 hover:border-accent" aria-label="Create with the crew" @click="crewOpen = true">
+            <CrewCluster :agents="roster" :active-id="activeAgent" :size="40" />
           </button>
         </UiTooltip>
       </div>
@@ -100,14 +110,27 @@ onMounted(() => window.addEventListener('moltis:toggle-sidebar', () => { collaps
         <UiIconButton icon="lucide:square-pen" label="New chat" variant="solid" to="/" class="mx-auto" />
       </UiTooltip>
     </div>
-    <UiSheet v-model:open="crewOpen" side="right" title="Create with your crew" description="Pick who answers this new chat, or make a new crew member.">
-      <div class="flex flex-col gap-1.5">
-        <button v-for="a in crew" :key="a.id" type="button" class="press flex items-center gap-3 rounded-2xl border border-line bg-surface-2/60 p-3 text-left hover:border-accent" @click="openCrewChat(a)">
-          <UiAgentAvatar :id="a.id" :name="a.name" :size="36" />
-          <span class="min-w-0"><span class="block text-[14px] font-medium text-fg">{{ a.name }}</span><span class="block truncate text-[12px] text-faint">{{ a.description || 'Crew member' }}</span></span>
-          <Icon name="lucide:arrow-right" class="ml-auto size-4 text-faint" />
-        </button>
-        <UiEmpty v-if="!crew.length" icon="lucide:users-round" title="No crew yet" text="Create personas with their own voice and tools." />
+    <UiSheet v-model:open="crewOpen" side="right" title="Your crew" description="Pick who answers a new chat.">
+      <div class="flex flex-col gap-4">
+        <section v-for="g in crewGroups" :key="g.label" :aria-label="g.label">
+          <h3 v-if="crewGroups.length > 1" class="px-1 pb-1.5 text-[13px] font-medium text-muted">{{ g.label }}</h3>
+          <ul class="flex flex-col gap-1">
+            <li v-for="m in g.items" :key="m.id">
+              <button type="button" class="press flex w-full items-center gap-3 rounded-2xl border border-line bg-surface-2/60 p-3 text-left hover:border-accent/60" :aria-current="m.id === activeAgent ? 'true' : undefined" @click="startWith(m.id)">
+                <UiAgentAvatar :id="m.id" :name="m.name" :size="36" :accent="m.id === activeAgent" />
+                <span class="min-w-0 flex-1">
+                  <span class="block truncate text-[14px] font-medium text-fg">{{ m.name }}</span>
+                  <span class="block truncate text-[12px] text-faint">{{ m.role || (m.team ? `${m.team.members.length} members` : 'Crew member') }}</span>
+                </span>
+                <span v-if="m.caps.length" class="flex shrink-0 items-center gap-1 text-faint">
+                  <Icon v-for="c in m.caps.slice(0, 4)" :key="c.key" :name="c.icon" class="size-3.5" aria-hidden="true" />
+                  <span class="sr-only">{{ m.caps.map((c) => c.label).join(', ') }}</span>
+                </span>
+              </button>
+            </li>
+          </ul>
+        </section>
+        <UiEmpty v-if="!roster.length" icon="lucide:users-round" title="No crew yet" text="Create personas with their own voice, tools and teams." />
         <UiButton variant="soft" icon="lucide:users-round" to="/agents" block @click="crewOpen = false">Manage crew</UiButton>
       </div>
     </UiSheet>

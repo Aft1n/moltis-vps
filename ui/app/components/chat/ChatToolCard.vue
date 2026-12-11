@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // A friendly, collapsible card for one tool call: what the assistant did, at a glance.
 import type { ChatToolCall } from '~/api/chat'
+import { crewColor } from '~/utils/crew'
 
 interface ToolResult {
   stdout?: string; stderr?: string; exit_code?: number; screenshot?: string; document_ref?: string; filename?: string
@@ -38,6 +39,16 @@ const meta = computed(() => {
   return { icon: hit?.[1] ?? 'lucide:wrench', label: hit?.[2] ?? `Used ${n.replace(/[_-]+/g, ' ')}` }
 })
 const running = computed(() => props.tool.status === 'running')
+// spawn_agent = a crew member was handed part of the job: show who and what, not a generic tool row.
+const crew = useCrew()
+const delegate = computed(() => {
+  if (props.tool.name !== 'spawn_agent') return null
+  const a = props.tool.args ?? {}
+  const id = typeof a.preset === 'string' ? a.preset : ''
+  const member = crew.byId(id)
+  const task = typeof a.task === 'string' ? a.task.replace(/\s+/g, ' ').trim() : ''
+  return { id: id || 'crew-member', known: !!member, name: member?.name || id || 'Crew member', task: task.length > 90 ? `${task.slice(0, 90)}…` : task }
+})
 // store summary looks like "Ran `ls -la`": split into text/code parts for display
 const title = computed(() => (props.tool.summary || meta.value.label).split('`').map((part, i) => ({ part, code: i % 2 === 1 })))
 const summary = computed(() => {
@@ -80,16 +91,25 @@ const hasDetails = computed(() => !!(props.reasoning || argsJson.value || result
       class="flex min-h-12 w-full items-center gap-3 px-3 py-2 text-left disabled:cursor-default"
       @click="open = !open"
     >
-      <span :class="['grid size-8 shrink-0 place-items-center rounded-xl', failed ? 'bg-danger-soft text-danger' : running ? 'bg-accent-soft text-accent' : 'bg-surface-3 text-muted']">
+      <span v-if="delegate" class="relative shrink-0">
+        <UiAgentAvatar :id="delegate.id" :name="delegate.name" :size="32" :accent="delegate.known" :busy="running" />
+        <span v-if="running" class="absolute -right-1 -bottom-1 grid size-4 place-items-center rounded-full bg-surface text-accent" aria-hidden="true"><UiSpinner :size="10" /></span>
+        <span v-else-if="failed" class="absolute -right-1 -bottom-1 grid size-4 place-items-center rounded-full bg-surface text-danger" aria-hidden="true"><Icon name="lucide:circle-alert" class="size-3" /></span>
+      </span>
+      <span v-else :class="['grid size-8 shrink-0 place-items-center rounded-xl', failed ? 'bg-danger-soft text-danger' : running ? 'bg-accent-soft text-accent' : 'bg-surface-3 text-muted']">
         <UiSpinner v-if="running" :size="15" />
         <Icon v-else :name="failed ? 'lucide:circle-alert' : meta.icon" class="size-4" aria-hidden="true" />
       </span>
       <span class="min-w-0 flex-1">
-        <span class="block text-sm font-medium text-fg">
+        <span v-if="delegate" class="line-clamp-2 text-sm font-medium text-fg">
+          <span :style="delegate.known ? { color: crewColor(delegate.id) } : undefined">{{ delegate.name }}</span><span v-if="delegate.task" class="font-normal text-muted"> · {{ delegate.task }}</span><span v-if="running" class="text-muted">…</span>
+          <span v-if="failed" class="font-normal text-danger"> · didn't work</span>
+        </span>
+        <span v-else class="block text-sm font-medium text-fg">
           <template v-for="(t, i) in title" :key="i"><code v-if="t.code" class="rounded-md bg-surface-3 px-1 font-mono text-[12.5px]">{{ t.part.length > 70 ? `${t.part.slice(0, 70)}…` : t.part }}</code><template v-else>{{ t.part }}</template></template><span v-if="running" class="text-muted">…</span>
           <span v-if="failed" class="font-normal text-danger"> · didn't work</span>
         </span>
-        <span v-if="summary" class="block truncate font-mono text-[12px] text-faint">{{ summary }}</span>
+        <span v-if="summary && !delegate" class="block truncate font-mono text-[12px] text-faint">{{ summary }}</span>
       </span>
       <Icon v-if="hasDetails" name="lucide:chevron-down" :class="['size-4 shrink-0 text-faint transition-transform duration-300', open && 'rotate-180']" aria-hidden="true" />
     </button>

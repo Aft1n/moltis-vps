@@ -1,6 +1,6 @@
 <script setup lang="ts">
-// Canvas: the agent side panel. The chat header toggles it; ≥768px a drawer slides over the
-// scroll area, below that a full-height bottom sheet opens.
+// The chat's side panel: a flush, square column. The chat header toggles it; ≥768px it slides in on the
+// right at full height (the page pads its content), below that a full-height pane slides over the chat.
 import type { ChatMessage } from '~/api/chat'
 import { BROWSER_OPEN_EVENT, useBrowserHandoff, type BrowserHandoffRequest } from '~/composables/useBrowserHandoff'
 
@@ -101,7 +101,7 @@ function onKey(e: KeyboardEvent) {
     return
   }
   if (e.key !== 'Tab' || desktop.value || !panel.value) return
-  // aria-modal on the phone sheet: keep Tab inside it.
+  // aria-modal on the phone pane: keep Tab inside it.
   const items = [...panel.value.querySelectorAll<HTMLElement>('a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])')].filter((n) => n.offsetParent !== null)
   if (!items.length) return
   const first = items[0]!
@@ -117,12 +117,10 @@ function onKey(e: KeyboardEvent) {
 onMounted(() => window.addEventListener('keydown', onKey))
 onUnmounted(() => window.removeEventListener('keydown', onKey))
 
-// Swipe-down on the sheet's grip.
-const drag = reactive({ y: 0, active: false, start: 0, t: 0 })
 const kbInset = ref(0)
 function syncViewport() {
   const vv = window.visualViewport
-  // iOS does not resize the layout viewport for the keyboard: lift the sheet above it.
+  // iOS does not resize the layout viewport for the keyboard: lift the pane above it.
   kbInset.value = vv ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0
 }
 onMounted(() => {
@@ -134,44 +132,25 @@ onUnmounted(() => {
   window.visualViewport?.removeEventListener('resize', syncViewport)
   window.visualViewport?.removeEventListener('scroll', syncViewport)
 })
-function down(e: PointerEvent) {
-  if (desktop.value) return
-  drag.active = true
-  drag.start = e.clientY
-  drag.t = performance.now()
-  ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
-}
-function move(e: PointerEvent) {
-  if (!drag.active) return
-  const dy = e.clientY - drag.start
-  drag.y = dy > 0 ? dy : dy / 6
-}
-function up() {
-  if (!drag.active) return
-  const v = drag.y / Math.max(1, performance.now() - drag.t)
-  drag.active = false
-  if (drag.y > 110 || v > 0.6) open.value = false
-  drag.y = 0
-}
-
 defineExpose({ show })
 </script>
 
 <template>
-  <!-- Desktop: the drawer, over the scroll area only (the page pads its content). -->
+  <!-- Desktop: flush column on the right edge, full height of the chat page. -->
   <Transition name="dock">
     <section
       v-if="open && desktop"
       id="canvas-dock"
       ref="panel"
       role="dialog"
-      aria-label="Canvas"
+      aria-label="Chat panel"
       tabindex="-1"
-      class="absolute top-12 right-0 bottom-0 z-40 flex max-w-[92vw] flex-col overflow-hidden rounded-l-3xl border border-r-0 border-line glass shadow-lift outline-none"
+      class="absolute inset-y-0 right-0 z-40 flex max-w-[92vw] flex-col overflow-hidden border-l border-line bg-surface outline-none"
       :style="{ width: `${width}px` }"
     >
       <div
-        class="absolute inset-y-0 left-0 z-10 w-1.5 cursor-col-resize touch-none hover:bg-accent/30"
+        class="absolute inset-y-0 left-0 z-10 w-1.5 cursor-col-resize touch-none transition-colors hover:bg-accent/30"
+        :class="resizing ? 'bg-accent/40' : ''"
         aria-hidden="true"
         @pointerdown="startResize"
         @pointermove="moveResize"
@@ -191,36 +170,22 @@ defineExpose({ show })
     </section>
   </Transition>
 
-  <!-- Phone: scrim + bottom sheet. -->
+  <!-- Phone: scrim + full-height pane from the right. -->
   <Transition name="fade">
     <div v-if="open && !desktop" class="fixed inset-0 z-40 bg-scrim" aria-hidden="true" @click="open = false" />
   </Transition>
-  <Transition name="sheet">
+  <Transition name="dock">
     <section
       v-if="open && !desktop"
       id="canvas-dock"
       ref="panel"
       role="dialog"
       aria-modal="true"
-      aria-label="Canvas"
+      aria-label="Chat panel"
       tabindex="-1"
-      class="fixed inset-x-0 top-[env(safe-area-inset-top)] bottom-0 z-50 flex flex-col overflow-hidden rounded-t-3xl border-t border-line glass shadow-lift outline-none"
-      :style="{
-        transform: drag.y ? `translateY(${drag.y}px)` : undefined,
-        transition: drag.active ? 'none' : undefined,
-        bottom: kbInset ? `${kbInset}px` : undefined,
-      }"
+      class="fixed top-0 right-0 bottom-0 z-50 flex w-full max-w-md flex-col overflow-hidden border-l border-line bg-surface pt-[env(safe-area-inset-top)] outline-none"
+      :style="kbInset ? { bottom: `${kbInset}px` } : undefined"
     >
-      <div
-        class="flex shrink-0 cursor-grab touch-none justify-center pt-2.5 pb-1 active:cursor-grabbing"
-        aria-hidden="true"
-        @pointerdown="down"
-        @pointermove="move"
-        @pointerup="up"
-        @pointercancel="up"
-      >
-        <span class="h-1.5 w-11 rounded-pill bg-line-strong" />
-      </div>
       <SideChatSidePanel
         class="min-h-0 flex-1"
         :messages="messages"
@@ -232,19 +197,16 @@ defineExpose({ show })
         @image="(url, all) => emit('image', url, all)"
         @close="open = false"
       />
-      <div class="shrink-0 pb-safe" />
     </section>
   </Transition>
 </template>
 
 <style scoped>
-.dock-enter-active { transition: transform 0.5s var(--ease-spring), opacity 0.2s var(--ease-out); }
-.dock-leave-active { transition: transform 0.22s var(--ease-out), opacity 0.15s var(--ease-out); }
-.dock-enter-from, .dock-leave-to { transform: translateX(calc(100% + 1rem)); opacity: 0.5; }
-.sheet-enter-active { transition: transform 0.5s var(--ease-spring); }
-.sheet-leave-active { transition: transform 0.25s var(--ease-out); }
-.sheet-enter-from, .sheet-leave-to { transform: translateY(100%); }
+.dock-enter-active { transition: transform 0.38s var(--ease-out); }
+.dock-leave-active { transition: transform 0.22s var(--ease-out); }
+.dock-enter-from, .dock-leave-to { transform: translateX(100%); }
 @media (prefers-reduced-motion: reduce) {
-  .dock-enter-from, .dock-leave-to, .sheet-enter-from, .sheet-leave-to { transform: none; }
+  .dock-enter-active, .dock-leave-active { transition: opacity 0.15s linear; }
+  .dock-enter-from, .dock-leave-to { transform: none; opacity: 0; }
 }
 </style>

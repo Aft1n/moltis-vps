@@ -16,6 +16,8 @@ const props = withDefaults(defineProps<{
   /** Shown instead of the placeholder while the composer is disabled (offline, connecting). */
   disabledHint?: string
   autofocus?: boolean
+  /** The open chat; the agent switcher rebinds it directly. Absent on the new-chat entry. */
+  sessionKey?: string
 }>(), { models: () => [], placeholder: 'Ask anything', disabledHint: 'Waiting for connection…' })
 
 const text = defineModel<string>({ default: '' })
@@ -111,7 +113,10 @@ function refreshMention() {
   const m = before.match(/@([\w -]{0,24})$/)
   mentionQuery.value = m ? (m[1] ?? '') : null
 }
-const agentName = computed(() => (props.agents ?? []).find((a) => a.id === agent.value)?.name || '')
+const crew = useCrew()
+const agentName = computed(() => crew.byId(agent.value)?.name || (props.agents ?? []).find((a) => a.id === agent.value)?.name || '')
+// The chat was rebound (switcher or a sent mention): a pending one-shot mention is spent.
+watch(() => props.sessionKey && crew.sessionAgentId(props.sessionKey), () => { agent.value = '' })
 function pickAgent(a: { id: string; name: string }) {
   const el = document.activeElement as HTMLTextAreaElement | null
   const before = el ? el.value.slice(0, el.selectionStart ?? 0) : ''
@@ -255,9 +260,9 @@ defineExpose({ focus: () => area.value?.focus(), addFiles, dictate: () => voice.
         </div>
       </TransitionGroup>
       <div v-if="agentName" class="flex items-center px-3 pt-2">
-        <span class="flex items-center gap-1.5 rounded-pill bg-accent-soft px-2.5 py-1 text-[12px] font-medium text-accent">
-          <Icon name="lucide:at-sign" class="size-3.5" aria-hidden="true" />{{ agentName }}
-          <button type="button" class="press grid size-4 place-items-center rounded-full hover:bg-accent/20" :aria-label="`Stop mentioning ${agentName}`" @click="clearAgent"><Icon name="lucide:x" class="size-3" /></button>
+        <span class="flex items-center gap-1.5 rounded-pill bg-accent-soft py-0.5 pr-1.5 pl-0.5 text-[12px] font-medium text-accent">
+          <UiAgentAvatar :id="agent" :name="agentName" :size="20" accent />Asking {{ agentName }} this time
+          <button type="button" class="press grid size-5 place-items-center rounded-full hover:bg-accent/20" :aria-label="`Stop asking ${agentName}`" @click="clearAgent"><Icon name="lucide:x" class="size-3" /></button>
         </span>
       </div>
       <p v-if="visionWarning" class="flex items-center gap-1.5 px-4 pt-2 text-[12px] text-warning">
@@ -291,7 +296,7 @@ defineExpose({ focus: () => area.value?.focus(), addFiles, dictate: () => voice.
         </UiMenu>
         <button
           type="button"
-          :class="['press flex h-9 min-w-0 max-w-[45vw] items-center gap-1.5 rounded-pill px-3 text-[13px] font-medium text-muted hover:bg-surface-2 hover:text-fg sm:max-w-56', recording && 'max-sm:hidden']"
+          :class="['press flex h-9 min-w-0 max-w-[42vw] items-center gap-1.5 rounded-pill px-3 text-[13px] font-medium text-muted hover:bg-surface-2 hover:text-fg sm:max-w-56', recording && 'max-sm:hidden']"
           :aria-label="`Model: ${modelLabel}. Change model`"
           @click="modelOpen = true"
         >
@@ -300,6 +305,12 @@ defineExpose({ focus: () => area.value?.focus(), addFiles, dictate: () => voice.
           <Icon v-if="reasoning" name="lucide:brain" class="size-3.5 shrink-0 text-accent" aria-label="Reasoning on" />
           <Icon name="lucide:chevron-down" class="size-3.5 shrink-0 opacity-60" aria-hidden="true" />
         </button>
+        <ChatAgentSwitcher
+          :session-key="sessionKey"
+          :model-value="sessionKey ? undefined : agent"
+          :class="recording && 'max-sm:hidden'"
+          @update:model-value="agent = $event"
+        />
         <!-- while recording the pill owns the free space, so the spacer must not compete for it -->
         <div :class="[recording ? 'hidden' : 'min-w-0 flex-1']" />
         <UiTooltip text="Talk without watching the chat" side="top">

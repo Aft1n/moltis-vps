@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import { useAgents, csvList, type AgentPersona, type AgentPreset, type ModePreset, type PresetInput } from '~/api/agents'
+import { csvList, type AgentPersona, type AgentPreset, type ModePreset, type PresetInput } from '~/api/agents'
 import { useSessions } from '~/api/sessions'
 import { errMsg } from '~/api/shared'
 import type { AgentAvatar } from '~/composables/useAgentAvatars'
+import { useCrew, type CrewMember } from '~/composables/useCrew'
+import { capabilitiesOf, parseSoul, EMPTY_PRESET, TEAM_MODES, type CrewMeta } from '~/utils/crew'
 import { tomlErrorIn } from '~/components/agents/toml'
+import { ROLE_TEMPLATES, type RoleTemplate } from '~/components/agents/RoleTemplates'
 import AgentAvatarPicker from '~/components/agents/AgentAvatarPicker.vue'
-
+import ConnectionPicker from '~/components/agents/ConnectionPicker.vue'
 const toast = useToast()
 const { get: getAvatar, set: setAvatar, reset: resetAvatar } = useAgentAvatars()
 
@@ -32,42 +35,64 @@ onMounted(() => {
 })
 const modeFor = (id: string) => localModes.value[modeAssign.value[id] ?? '']
 const seeding = ref(false)
-const STARTERS = [
-  { id: 'muse', name: 'Muse', emoji: '🎨', soul: 'You are Muse, a creative partner. You think in images, metaphors and tasteful design references; you write copy that sounds human and you sketch visual directions before code.' },
-  { id: 'scout', name: 'Scout', emoji: '🔎', soul: 'You are Scout, a researcher. You search, verify and cite. You summarise findings as short briefs with links, and you flag uncertainty instead of guessing.' },
-  { id: 'forge', name: 'Forge', emoji: '🛠️', soul: 'You are Forge, a builder. You plan changes, run commands carefully, prefer existing patterns and verify your work before saying it is done.' },
-  { id: 'coach', name: 'Coach', emoji: '🎯', soul: 'You are Coach, a planner and accountability partner. You turn vague goals into weekly steps, ask for the one next action and keep tone warm but direct.' },
-]
+// The starter crew: the first four role templates, each with its own soul, starters and tool policy.
+const STARTERS = ROLE_TEMPLATES.slice(0, 4)
+// The server always lists `main`, so a non-empty roster means it has loaded; seed only a roster that is just `main`.
 onMounted(() => {
-  setTimeout(() => {
+  let done = false
+  watch(agents, (list) => {
+    if (done || !list.length) return
+    done = true
     try {
       if (localStorage.getItem('moltis-crew-seeded')) return
-      if (agents.value.length <= 1) addStarterCrew().finally(() => localStorage.setItem('moltis-crew-seeded', '1'))
+      if (list.length === 1) addStarterCrew().then(() => localStorage.setItem('moltis-crew-seeded', '1'))
     } catch { /* private mode */ }
-  }, 400)
+  }, { immediate: true })
 })
 async function addStarterCrew() {
   seeding.value = true
   try {
-    for (const m of STARTERS) {
-      if (agents.value.some((a) => a.id === m.id)) continue
-      await create({ id: m.id, name: m.name, emoji: m.emoji })
-      await saveSoul(m.id, m.soul).catch(() => {})
+    for (const t of STARTERS) {
+      if (agents.value.some((a) => a.id === t.id)) continue
+      await create({ id: t.id, name: t.agentName, theme: t.role })
+      await updatePreset(templatePreset(t)).catch(() => {})
+      await saveProfile(t.id, t.soul, { role: t.role, starters: t.starters }).catch(() => {})
     }
     toast.success('Starter crew added', 'Four personas are ready to pick in chat.')
   } catch (e) { toast.error("Couldn't add the starter crew", errMsg(e)) }
   finally { seeding.value = false }
 }
+function templatePreset(t: RoleTemplate): PresetInput {
+  const fields: PresetInput = {
+    id: t.id,
+    tools_allow: t.toolsAllow ?? [],
+    tools_deny: t.toolsDeny ?? [],
+    mcp_mode: t.mcpMode ?? 'all',
+    mcp_servers: [],
+    sandbox_mode: t.sandbox || null,
+  }
+  if (t.skillsAllow?.length) fields.skills_allow = t.skillsAllow
+  return fields
+}
+const templateCaps = (t: RoleTemplate) => capabilitiesOf({
+  ...EMPTY_PRESET, toolsAllow: t.toolsAllow ?? [], toolsDeny: t.toolsDeny ?? [], sandbox: t.sandbox ?? '',
+}, null, 2)
 const { confirm } = useConfirm()
 const chat = useChatStore()
 const sessionApi = useSessions()
 const {
   agents, presets, modes, defaultId, loading, error, refresh,
-  create, update, remove, setDefault, identity, saveSoul, setSession,
+  create, update, remove, setDefault, identity, setSession,
   duplicate, preset, createPreset, updatePreset, savePresetToml, removePreset, revertPreset, createFromPreset,
-} = useAgents()
+  byId, teams, saveProfile,
+} = useCrew()
+const route = useRoute()
 
-const tab = ref<'all' | 'rare' | 'modes'>('all')
+const tab = ref<'all' | 'teams' | 'rare' | 'modes'>('all')
+/** Chat agents shown on the All tab: everyone except team leads (they live under Teams). */
+const memberAgents = computed(() => agents.value.filter((a) => !byId(a.id)?.team))
+/** Capability chips for a card; the model is shown on its own line. */
+const chipsOf = (id: string) => (byId(id)?.caps ?? []).filter((c) => c.key !== 'model')
 
 interface AgentDraft {
   id: string
@@ -77,13 +102,19 @@ interface AgentDraft {
   avatar: AgentAvatar | null
   modeId: string
   theme: string
+  /** Prompt text only; the crew metadata block lives in `meta`. */
   soul: string
+  role: string
+  starters: string[]
+  meta: CrewMeta
+  /** New member: still choosing a role template. */
+  picking: boolean
   model: string
   toolsAllow: string
   toolsDeny: string
   delegateOnly: boolean
   mcpMode: 'all' | 'allow' | 'deny'
-  mcpServers: string
+  mcpServers: string[]
   sandboxMode: string
   skillsAllow: string
   skillsDeny: string
@@ -113,8 +144,9 @@ interface PresetDraft {
 function blankAgent(overrides: Partial<AgentDraft> = {}): AgentDraft {
   return {
     id: '', isNew: true, name: '', emoji: '', avatar: null, modeId: '', theme: '', soul: '',
+    role: '', starters: [], meta: {}, picking: false,
     model: '', toolsAllow: '', toolsDeny: '', delegateOnly: false,
-    mcpMode: 'all', mcpServers: '', sandboxMode: '', skillsAllow: '', skillsDeny: '',
+    mcpMode: 'all', mcpServers: [], sandboxMode: '', skillsAllow: '', skillsDeny: '',
     toml: '', tomlGenerated: false, advanced: false, tomlDirty: false,
     ...overrides,
   }
@@ -170,36 +202,56 @@ const truncatedContext = (a: AgentPersona) =>
 let editToken = 0
 
 function openNew() {
-  const draft = blankAgent()
   const token = ++editToken
-  editing.value = draft
+  editing.value = blankAgent({ picking: true })
+  const draft = editing.value
   formError.value = ''
   tomlError.value = ''
   detailLoading.value = true
   identity('main')
-    .then((i) => { if (token === editToken) draft.soul = i.soul ?? '' })
+    // Blank starts from the main soul's text; a picked template already filled it.
+    .then((i) => { if (token === editToken && !draft.soul) draft.soul = parseSoul(i.soul).text })
     .catch(() => { /* a fresh agent can start without a soul */ })
     .finally(() => { if (token === editToken) detailLoading.value = false })
 }
 
+function pickTemplate(t: RoleTemplate | null) {
+  const d = editing.value
+  if (!d) return
+  d.picking = false
+  if (!t) return
+  let id = t.id
+  for (let n = 2; agents.value.some((a) => a.id === id); n++) id = `${t.id}-${n}`
+  Object.assign(d, {
+    id, name: t.agentName, role: t.role, soul: t.soul, starters: [...t.starters],
+    toolsAllow: (t.toolsAllow ?? []).join(', '), toolsDeny: (t.toolsDeny ?? []).join(', '),
+    mcpMode: t.mcpMode ?? 'all', mcpServers: [], skillsAllow: (t.skillsAllow ?? []).join(', '), sandboxMode: t.sandbox ?? '',
+  })
+}
+
 async function openEdit(a: AgentPersona) {
-  const draft = blankAgent({
+  const token = ++editToken
+  editing.value = blankAgent({
     id: a.id, isNew: false, name: a.name, emoji: a.emoji ?? '', avatar: getAvatar(a.id) ?? null,
     modeId: modeAssign.value[a.id] ?? '', theme: a.theme ?? '',
   })
-  const token = ++editToken
-  editing.value = draft
+  const draft = editing.value
   formError.value = ''
   tomlError.value = ''
   detailLoading.value = true
   try {
     const [ident, detail] = await Promise.all([identity(a.id), preset(a.id)])
     if (token !== editToken) return
-    draft.soul = ident.soul ?? ''
+    // Only the prompt text is editable; the metadata block is kept and recombined on save.
+    const { text, meta } = parseSoul(ident.soul)
+    draft.soul = text
+    draft.meta = meta
+    draft.role = meta.role ?? ''
+    draft.starters = [...(meta.starters ?? [])]
     const fields = detail.fields
     draft.model = fields?.model ?? ''
     draft.mcpMode = (fields?.mcp?.mode as AgentDraft['mcpMode']) ?? 'all'
-    draft.mcpServers = (fields?.mcp?.servers ?? []).join(', ')
+    draft.mcpServers = [...(fields?.mcp?.servers ?? [])]
     draft.sandboxMode = fields?.sandbox?.mode ?? ''
     draft.skillsAllow = (fields?.skills?.allow ?? []).join(', ')
     draft.skillsDeny = (fields?.skills?.deny ?? []).join(', ')
@@ -233,7 +285,7 @@ function buildAgentToml(d: AgentDraft): string {
     if (deny.length) lines.push(`deny = ${arr(deny)}`)
   }
   if (d.mcpMode !== 'all') {
-    lines.push('', '[mcp]', `${d.mcpMode === 'allow' ? 'allow_servers' : 'deny_servers'} = ${arr(csvList(d.mcpServers))}`)
+    lines.push('', '[mcp]', `${d.mcpMode === 'allow' ? 'allow_servers' : 'deny_servers'} = ${arr(d.mcpServers)}`)
   }
   if (d.sandboxMode) lines.push('', '[sandbox]', `mode = ${q(d.sandboxMode)}`)
   const skAllow = csvList(d.skillsAllow)
@@ -253,7 +305,7 @@ function buildAgentToml(d: AgentDraft): string {
 function capabilitiesConfigured(d: AgentDraft) {
   return !!(
     d.model.trim() || d.toolsAllow.trim() || d.toolsDeny.trim() || d.delegateOnly
-    || d.mcpMode !== 'all' || d.mcpServers.trim() || d.sandboxMode
+    || d.mcpMode !== 'all' || d.mcpServers.length || d.sandboxMode
     || d.skillsAllow.trim() || d.skillsDeny.trim()
   )
 }
@@ -288,7 +340,7 @@ async function saveAgent() {
         tools_deny: csvList(d.toolsDeny),
         delegate_only: d.delegateOnly,
         mcp_mode: d.mcpMode,
-        mcp_servers: csvList(d.mcpServers),
+        mcp_servers: d.mcpServers,
         sandbox_mode: d.sandboxMode || null,
         skills_deny: csvList(d.skillsDeny),
       }
@@ -300,7 +352,8 @@ async function saveAgent() {
     const mode = d.modeId ? localModes.value[d.modeId] : undefined
     const modePrompt = mode?.prompt.trim()
     const soul = modePrompt && !d.soul.includes(modePrompt) ? `${d.soul.trim()}\n\n${modePrompt}` : d.soul
-    await saveSoul(id, soul)
+    // Recombine with the metadata block (keeps fields like `team`); also refreshes the card.
+    await saveProfile(id, soul, { ...d.meta, role: d.role, starters: d.starters })
     const assigned = { ...modeAssign.value }
     if (mode) assigned[id] = mode.id
     else delete assigned[id]
@@ -414,6 +467,37 @@ async function deleteLocalMode(m: LocalMode) {
   persistModes()
   toast.success('Deleted')
 }
+
+async function deleteTeam(t: CrewMember) {
+  if (!await confirm({
+    title: `Delete ${t.name}?`,
+    text: 'The team is removed. Its members stay in your crew; chats with the team move to the default agent.',
+    confirmLabel: 'Delete',
+    danger: true,
+  })) return
+  try {
+    await remove(t.id)
+    toast.success('Team deleted')
+  } catch (e) {
+    toast.error("Couldn't delete", errMsg(e))
+  }
+}
+
+// ── Teams ──────────────────────────────────────────────────
+const teamOpen = ref(false)
+const teamEditId = ref<string | undefined>()
+function openTeam(id?: string) {
+  teamEditId.value = id
+  teamOpen.value = true
+}
+onMounted(() => {
+  if (route.query.team === 'new') {
+    tab.value = 'teams'
+    openTeam()
+  }
+})
+const teamMembers = (t: CrewMember) => (t.team?.members ?? []).map((id) => byId(id) ?? { id, name: id })
+const teamMode = (t: CrewMember) => TEAM_MODES.find((m) => m.value === t.team?.mode)
 
 async function startChat(a: AgentPersona) {
   busyAgent.value = a.id
@@ -561,13 +645,15 @@ async function revertPresetToBuiltin(p: AgentPreset) {
     <template #actions>
       <UiIconButton icon="lucide:refresh-cw" label="Refresh" :loading="loading" @click="refresh()" />
       <UiButton v-if="tab === 'all'" variant="solid" icon="lucide:plus" @click="openNew">New crew member</UiButton>
+      <UiButton v-else-if="tab === 'teams'" variant="solid" icon="lucide:plus" @click="openTeam()">New team</UiButton>
       <UiButton v-else-if="tab === 'rare'" variant="solid" icon="lucide:plus" @click="openPresetNew">New sub-agent</UiButton>
     </template>
     <template #tabs>
       <UiTabs
         v-model="tab"
         :tabs="[
-          { value: 'all', label: 'All', icon: 'lucide:users-round', count: agents.length },
+          { value: 'all', label: 'All', icon: 'lucide:users-round', count: memberAgents.length },
+          { value: 'teams', label: 'Teams', icon: 'lucide:network', count: teams.length },
           { value: 'rare', label: 'Rarely used', icon: 'lucide:user-cog', count: presets.length },
           { value: 'modes', label: 'Modes', icon: 'lucide:layers', count: modes.length + Object.keys(localModes).length },
         ]"
@@ -590,12 +676,12 @@ async function revertPresetToBuiltin(p: AgentPreset) {
         <template #actions>
           <UiBadge tone="info">{{ defaultId }} is default</UiBadge>
         </template>
-        <UiEmpty v-if="!agents.length" icon="lucide:users-round" title="No crew yet" text="Add a personality to give your assistant a different voice or job.">
+        <UiEmpty v-if="!memberAgents.length" icon="lucide:users-round" title="No crew yet" text="Add a personality to give your assistant a different voice or job.">
           <template #action><UiButton variant="solid" icon="lucide:sparkles" :loading="seeding" @click="addStarterCrew">Add starter crew</UiButton></template>
         </UiEmpty>
-        <div v-else class="grid gap-3 sm:grid-cols-2">
+        <div v-else class="grid grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-2">
           <UiCard
-            v-for="(a, i) in agents"
+            v-for="(a, i) in memberAgents"
             :key="a.id"
             interactive
             :padded="false"
@@ -603,8 +689,8 @@ async function revertPresetToBuiltin(p: AgentPreset) {
             :style="{ animationDelay: `${i * 45}ms` }"
             @click="openEdit(a)"
           >
-            <div class="flex items-center gap-3.5 p-4">
-              <UiAgentAvatar :id="a.id" :name="a.name" :size="46" :ring="a.id === defaultId" />
+            <div class="flex items-start gap-3.5 p-4">
+              <UiAgentAvatar :id="a.id" :name="a.name" :size="46" accent />
               <div class="min-w-0 flex-1">
                 <div class="flex flex-wrap items-center gap-2">
                   <h3 class="truncate text-[17px] font-semibold text-fg">{{ a.name }}</h3>
@@ -612,11 +698,15 @@ async function revertPresetToBuiltin(p: AgentPreset) {
                   <UiBadge v-if="modeFor(a.id)" tone="info" icon="lucide:wand-sparkles">{{ modeFor(a.id)?.name }}</UiBadge>
                 </div>
                 <p class="mt-0.5 truncate text-[13px] text-muted">
-                  {{ a.theme || a.description || 'A friendly personality' }}
+                  {{ byId(a.id)?.role || a.theme || a.description || 'Inherits the default setup' }}
                 </p>
-                <p class="mt-1 flex items-center gap-1.5 text-xs text-faint">
+                <ul v-if="chipsOf(a.id).length" class="mt-2 flex flex-wrap gap-1.5" aria-label="What sets them apart">
+                  <li v-for="c in chipsOf(a.id)" :key="c.key"><UiBadge :icon="c.icon">{{ c.label }}</UiBadge></li>
+                </ul>
+                <p class="mt-2 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-faint">
                   <Icon name="lucide:messages-square" class="size-3.5" aria-hidden="true" />
                   {{ sessionCounts.get(a.id) || 0 }} chat{{ (sessionCounts.get(a.id) || 0) === 1 ? '' : 's' }}
+                  <span v-if="byId(a.id)?.preset.model" class="max-w-full truncate font-mono">· {{ byId(a.id)?.preset.model }}</span>
                   <span v-if="truncatedContext(a)" class="text-warning">· {{ truncatedContext(a) }} context file{{ truncatedContext(a) === 1 ? '' : 's' }} truncated</span>
                 </p>
               </div>
@@ -631,6 +721,40 @@ async function revertPresetToBuiltin(p: AgentPreset) {
                     ...(a.id === 'main' ? [] : [{ label: 'Delete', icon: 'lucide:trash-2', danger: true, onSelect: () => deleteAgent(a) }]),
                   ]"
                 />
+              </div>
+            </div>
+          </UiCard>
+        </div>
+      </UiSection>
+
+      <UiSection
+        v-else-if="tab === 'teams'"
+        title="Teams"
+        description="A lead plus members who split, debate or hand off work between them."
+      >
+        <UiEmpty v-if="!teams.length" icon="lucide:network" title="No teams yet" text="A team puts several crew members on one chat: the lead hands parts of the job to the others and gives you one answer.">
+          <template #action><UiButton variant="solid" icon="lucide:plus" @click="openTeam()">New team</UiButton></template>
+        </UiEmpty>
+        <div v-else class="grid grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-2">
+          <UiCard v-for="(t, i) in teams" :key="t.id" :padded="false" class="animate-fade-up" :style="{ animationDelay: `${i * 45}ms` }">
+            <div class="flex flex-col gap-3 p-4">
+              <div class="flex items-center gap-3">
+                <div class="flex shrink-0 items-center -space-x-2.5">
+                  <UiAgentAvatar v-for="m in teamMembers(t).slice(0, 4)" :id="m.id" :key="m.id" :name="m.name" :size="34" ring />
+                  <span v-if="teamMembers(t).length > 4" class="grid size-[34px] place-items-center rounded-full bg-surface-3 text-[11px] font-semibold text-muted ring-2 ring-surface">+{{ teamMembers(t).length - 4 }}</span>
+                </div>
+                <div class="min-w-0 flex-1">
+                  <h3 class="truncate text-[17px] font-semibold text-fg">{{ t.name }}</h3>
+                  <p class="truncate text-xs text-faint">{{ teamMembers(t).map((m) => m.name).join(', ') }}</p>
+                </div>
+              </div>
+              <p v-if="t.team?.goal || t.role" class="line-clamp-2 text-[13px] text-muted">{{ t.team?.goal || t.role }}</p>
+              <div class="flex flex-wrap items-center gap-2">
+                <UiBadge v-if="teamMode(t)" tone="info" :icon="teamMode(t)?.icon">{{ teamMode(t)?.label }}</UiBadge>
+                <span class="flex-1" />
+                <UiIconButton icon="lucide:trash-2" :label="`Delete ${t.name}`" size="sm" variant="ghost" @click="deleteTeam(t)" />
+                <UiButton size="sm" variant="ghost" icon="lucide:pencil" @click="openTeam(t.id)">Edit</UiButton>
+                <UiButton size="sm" variant="soft" icon="lucide:message-circle" @click="navigateTo({ path: '/', query: { agent: t.id } })">Chat with team</UiButton>
               </div>
             </div>
           </UiCard>
@@ -737,7 +861,39 @@ async function revertPresetToBuiltin(p: AgentPreset) {
 
     <!-- Agent create / edit -->
     <UiSheet v-model:open="agentOpen" :title="editing && !editing.isNew ? `Edit ${editing.name}` : 'New crew member'" description="A personality with its own chats, memory and tools.">
-      <form v-if="editing" id="agent-form" class="flex flex-col gap-5" @submit.prevent="saveAgent">
+      <div v-if="editing?.picking" class="flex flex-col gap-3">
+        <p class="text-[13px] text-muted">Start from a role — you can change everything on the next step.</p>
+        <div class="grid gap-2 sm:grid-cols-2">
+          <button
+            v-for="t in ROLE_TEMPLATES"
+            :key="t.id"
+            type="button"
+            class="press flex items-start gap-3 rounded-2xl border border-line bg-surface-2 p-3 text-left transition-colors hover:border-line-strong focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+            @click="pickTemplate(t)"
+          >
+            <UiAgentAvatar :id="t.id" :name="t.agentName" :size="38" accent />
+            <span class="min-w-0 flex-1">
+              <span class="block text-[15px] font-semibold text-fg">{{ t.name }}</span>
+              <span class="block truncate text-[13px] text-muted">{{ t.role }}</span>
+              <span class="mt-2 flex flex-wrap gap-1.5">
+                <UiBadge v-for="c in templateCaps(t)" :key="c.key" :icon="c.icon">{{ c.label }}</UiBadge>
+              </span>
+            </span>
+          </button>
+          <button
+            type="button"
+            class="press flex items-center gap-3 rounded-2xl border border-dashed border-line-strong p-3 text-left transition-colors hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+            @click="pickTemplate(null)"
+          >
+            <span class="grid size-[38px] shrink-0 place-items-center rounded-full bg-surface-3 text-muted"><Icon name="lucide:plus" class="size-4" aria-hidden="true" /></span>
+            <span class="min-w-0">
+              <span class="block text-[15px] font-semibold text-fg">Blank</span>
+              <span class="block text-[13px] text-muted">Start from your main soul, all tools</span>
+            </span>
+          </button>
+        </div>
+      </div>
+      <form v-else-if="editing" id="agent-form" class="flex flex-col gap-5" @submit.prevent="saveAgent">
         <div class="flex items-center gap-3 rounded-2xl border border-line bg-surface-2 p-3">
           <UiAgentAvatar :id="editing.id || 'new-crew'" :name="editing.name" :size="64" :seed="previewAvatar.seed" :style="previewAvatar.style" />
           <div class="min-w-0">
@@ -745,7 +901,7 @@ async function revertPresetToBuiltin(p: AgentPreset) {
               <p class="truncate text-[15px] font-semibold text-fg">{{ editing.name || 'New crew member' }}</p>
               <UiBadge v-if="modeFor(editing.id)" tone="info" icon="lucide:wand-sparkles">{{ modeFor(editing.id)?.name }}</UiBadge>
             </div>
-            <p class="truncate text-[13px] text-muted">{{ editing.theme || 'How they look in lists and chat' }}</p>
+            <p class="truncate text-[13px] text-muted">{{ editing.role || editing.theme || 'How they look in lists and chat' }}</p>
           </div>
         </div>
 
@@ -770,6 +926,9 @@ async function revertPresetToBuiltin(p: AgentPreset) {
           <UiField label="Id" hint="Lowercase letters, numbers and dashes. Can't change later.">
             <UiInput v-model="editing.id" :disabled="!editing.isNew" placeholder="scout" class="font-mono" />
           </UiField>
+          <UiField label="Role" hint="What are they for? One short line shown on their card and in chat.">
+            <UiInput v-model="editing.role" placeholder="Finds, verifies and cites" maxlength="80" />
+          </UiField>
           <UiField label="Vibe" hint="A few words their prompt picks up on">
             <UiInput v-model="editing.theme" placeholder="curious, methodical, dry humour" />
           </UiField>
@@ -780,6 +939,15 @@ async function revertPresetToBuiltin(p: AgentPreset) {
           <UiField v-else label="Soul">
             <UiTextarea v-model="editing.soul" :rows="7" autoresize placeholder="You are Scout — you dig until the answer is solid…" />
           </UiField>
+          <fieldset class="flex flex-col gap-1.5">
+            <legend class="mb-1.5 text-sm font-medium text-fg">Starter prompts</legend>
+            <div v-for="(s, i) in editing.starters" :key="i" class="flex items-center gap-2">
+              <UiInput :model-value="s" :aria-label="`Starter prompt ${i + 1}`" placeholder="Compare the top three options for…" class="flex-1" @update:model-value="(v) => editing && (editing.starters[i] = String(v ?? ''))" />
+              <UiIconButton icon="lucide:x" :label="`Remove starter prompt ${i + 1}`" size="sm" variant="ghost" @click="editing.starters.splice(i, 1)" />
+            </div>
+            <UiButton v-if="editing.starters.length < 4" variant="ghost" size="sm" icon="lucide:plus" class="self-start" @click="editing.starters.push('')">Add starter</UiButton>
+            <p class="text-[13px] leading-snug text-faint">Up to 4. Shown on an empty chat with them.</p>
+          </fieldset>
         </UiSection>
 
         <UiSection title="Model & tools" description="Leave empty to inherit the chat's model and normal tool access.">
@@ -795,14 +963,9 @@ async function revertPresetToBuiltin(p: AgentPreset) {
             </UiField>
           </div>
           <UiSwitch v-model="editing.delegateOnly" label="Delegate only" description="Restrict to delegation and session tools." />
-          <div class="grid gap-4 sm:grid-cols-2">
-            <UiField label="MCP servers">
-              <UiSelect v-model="editing.mcpMode" :options="[{ value: 'all', label: 'All servers' }, { value: 'allow', label: 'Only these' }, { value: 'deny', label: 'Except these' }]" />
-            </UiField>
-            <UiField v-if="editing.mcpMode !== 'all'" label="Server names" hint="Comma-separated">
-              <UiInput v-model="editing.mcpServers" placeholder="github, memory" class="font-mono" />
-            </UiField>
-          </div>
+          <UiField label="Connected apps" hint="MCP servers they can use.">
+            <ConnectionPicker v-model:mode="editing.mcpMode" v-model:servers="editing.mcpServers" />
+          </UiField>
           <div class="grid gap-4 sm:grid-cols-2">
             <UiField label="Sandbox">
               <UiSelect v-model="editing.sandboxMode" :options="[{ value: '', label: 'Use global setting' }, { value: 'off', label: 'Never sandbox' }, { value: 'all', label: 'Always sandbox' }, { value: 'non-main', label: 'Sandbox non-main' }]" />
@@ -837,7 +1000,7 @@ async function revertPresetToBuiltin(p: AgentPreset) {
       </form>
       <template #footer>
         <UiButton variant="ghost" @click="editing = null">Cancel</UiButton>
-        <UiButton variant="solid" type="submit" form="agent-form" :loading="saving">Save</UiButton>
+        <UiButton v-if="!editing?.picking" variant="solid" type="submit" form="agent-form" :loading="saving">Save</UiButton>
       </template>
     </UiSheet>
 
@@ -949,5 +1112,8 @@ async function revertPresetToBuiltin(p: AgentPreset) {
       <UiCode v-if="viewingMode" :code="viewingMode.prompt || '(empty prompt)'" lang="text" wrap max-height="24rem" />
       <template #footer><UiButton @click="viewingMode = null">Close</UiButton></template>
     </UiDialog>
+
+    <!-- Team create / edit -->
+    <AgentsTeamSheet v-model:open="teamOpen" :team-id="teamEditId" @saved="tab = 'teams'" />
   </UiPage>
 </template>

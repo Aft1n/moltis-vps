@@ -10,7 +10,7 @@ export interface NavItem {
 
 export const NAV: NavItem[] = [
   { to: '/', label: 'Chat', icon: 'lucide:message-circle', hint: 'Talk to your assistant' },
-  { to: '/agents', label: 'Crew', icon: 'lucide:users-round', hint: 'Personas and specialised agents' },
+  { to: '/agents', label: 'Crew', icon: 'lucide:users-round', hint: 'Personas, tools and teams' },
   { to: '/skills', label: 'Skills', icon: 'lucide:sparkles', hint: 'Things your assistant knows how to do' },
   { to: '/memory', label: 'Memory', icon: 'lucide:brain', hint: 'What your assistant remembers' },
   { to: '/routines', label: 'Routines', icon: 'lucide:alarm-clock', hint: 'Scheduled tasks and heartbeats' },

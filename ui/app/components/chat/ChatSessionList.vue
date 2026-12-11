@@ -40,7 +40,14 @@ watch(debounced, async (q) => {
 
 // `main` lives in the pinned Assistant card above, never in the dated list.
 const isBtwSession = (s: { label: string | null }) => (s.label || '').startsWith('↳ btw · ') || (s.label || '').startsWith('↳ Elaborate · ') || (s.label || '').startsWith('↳ Elaborate')
-const visible = computed(() => sessions.value.filter((s) => s.archived === showArchived.value && s.kind !== 'main' && !isBtwSession(s)))
+const crew = useCrew()
+const agentIdOf = (s: SessionItem) => s.agentId || s.agent_id || crew.defaultId.value
+const agentName = (id: string) => crew.byId(id)?.name || id
+// Filter chips only exist when the loaded chats involve more than one agent; nothing is persisted.
+const agentFilter = ref<string | null>(null)
+const sessionAgents = computed(() => [...new Set(sessions.value.filter((s) => s.kind !== 'main' && !isBtwSession(s)).map(agentIdOf))])
+const filtering = computed(() => (sessionAgents.value.length > 1 && agentFilter.value) || null)
+const visible = computed(() => sessions.value.filter((s) => s.archived === showArchived.value && s.kind !== 'main' && !isBtwSession(s) && (!filtering.value || agentIdOf(s) === filtering.value)))
 const archivedCount = computed(() => sessions.value.filter((s) => s.archived && s.kind !== 'main' && !isBtwSession(s)).length)
 const groups = computed(() => groupByDate(visible.value))
 
@@ -431,6 +438,19 @@ function rel(ts: number) {
     <div class="shrink-0 px-3 pb-2">
       <UiInput ref="searchInput" v-model="query" icon="lucide:search" placeholder="Search chats" clearable aria-label="Search chats" class="!h-10" />
     </div>
+    <div v-if="sessionAgents.length > 1 && !query.trim()" class="flex shrink-0 items-center gap-1.5 overflow-x-auto px-3 pb-2" role="group" aria-label="Show chats with">
+      <UiTooltip v-for="id in sessionAgents" :key="id" :text="agentFilter === id ? `${agentName(id)} · show all` : agentName(id)" side="bottom">
+        <button
+          type="button"
+          :aria-pressed="agentFilter === id"
+          :aria-label="agentName(id)"
+          :class="['press grid size-8 shrink-0 place-items-center rounded-full transition-opacity', agentFilter && agentFilter !== id ? 'opacity-45 hover:opacity-80' : '']"
+          @click="agentFilter = agentFilter === id ? null : id"
+        >
+          <UiAgentAvatar :id="id" :name="agentName(id)" :size="24" :accent="agentFilter === id" />
+        </button>
+      </UiTooltip>
+    </div>
 
     <ChatDefaultChatCard @navigate="emit('navigate')" />
     <div v-if="stale && online" class="flex shrink-0 items-start gap-1.5 px-3 pb-1 text-[11px] leading-tight text-faint" role="status" aria-live="polite">
@@ -503,6 +523,7 @@ function rel(ts: number) {
                 <span class="min-w-0 flex-1">
                   <span class="flex min-w-0 items-center gap-1.5">
                     <span v-if="s.unread && !s.replying" class="size-1.5 shrink-0 rounded-full bg-accent" aria-label="Unread" />
+                    <UiAgentAvatar v-if="agentIdOf(s) !== crew.defaultId.value" :id="agentIdOf(s)" :name="agentName(agentIdOf(s))" :size="16" />
                     <span class="min-w-0 truncate text-sm font-semibold text-fg">{{ s.title }}</span>
                   </span>
                   <span v-if="s.replying" class="mt-0.5 flex items-center gap-1.5 text-[12px] text-accent"><UiDots :count="3" label="Replying" />replying</span>

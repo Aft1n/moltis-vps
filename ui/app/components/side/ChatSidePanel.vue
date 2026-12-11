@@ -1,6 +1,7 @@
 <script setup lang="ts">
-// Canvas: this chat's artifacts, sources and device-local sidechats as one contextual panel.
-// No feed, no timestamps — artifacts, one folded sources row, then sidechats.
+// The chat's side panel: Overview (who answers, what is going on), Crew, Artifacts, Threads (sidechats)
+// and Plans (project + recurring). Detail views (artifact, live browser, a sidechat) replace the tabs
+// with a back header to the tab they came from.
 import type { ChatMessage } from '~/api/chat'
 import { fetchHistory } from '~/api/chat'
 import { errMsg } from '~/api/shared'
@@ -9,7 +10,7 @@ import { deriveActivity, deriveArtifacts, type SideArtifact } from '~/utils/acti
 import { parseModelId } from '~/api/models'
 import { useSessions } from '~/api/sessions'
 import { useProjects } from '~/api/projects'
-import { useAgents } from '~/api/agents'
+import { formatWhen, type CronJob } from '~/api/routines'
 import { useBrowserHandoff } from '~/composables/useBrowserHandoff'
 import { chatMedia } from '~/utils/media'
 
@@ -32,41 +33,43 @@ const toast = useToast()
 const { confirm } = useConfirm()
 const sessions = useSessions()
 const { projects, refresh: refreshProjects } = useProjects()
-const { agents, setSession: setSessionAgent } = useAgents()
+const crew = useCrew()
 
 const session = computed(() => sessions.sessions.value.find((s) => s.key === props.sessionKey) || null)
-type Tab = 'chat' | 'crew' | 'tasks' | 'projects' | 'canvas'
+type Tab = 'overview' | 'crew' | 'artifacts' | 'threads' | 'plans'
 const TABS = [
-  { value: 'chat', label: 'Chat', icon: 'lucide:message-circle' },
+  { value: 'overview', label: 'Overview', icon: 'lucide:panel-right' },
   { value: 'crew', label: 'Crew', icon: 'lucide:users-round' },
-  { value: 'tasks', label: 'Tasks', icon: 'lucide:alarm-clock' },
-  { value: 'projects', label: 'Projects', icon: 'lucide:folder-kanban' },
-  { value: 'canvas', label: 'Canvas', icon: 'lucide:layout-grid' },
+  { value: 'artifacts', label: 'Artifacts', icon: 'lucide:layout-grid' },
+  { value: 'threads', label: 'Threads', icon: 'lucide:messages-square' },
+  { value: 'plans', label: 'Plans', icon: 'lucide:calendar-clock' },
 ] as const
-const tab = ref<Tab>((localStorage.getItem('moltis:canvas-tab') as Tab) || 'chat')
-watch(tab, (v) => { try { localStorage.setItem('moltis:canvas-tab', v) } catch { /* private mode */ } })
+const TAB_KEY = 'moltis:canvas-tab'
+// Values stored by the earlier five-tab layout map onto the new tabs.
+const LEGACY_TAB: Record<string, Tab> = { chat: 'overview', canvas: 'artifacts', tasks: 'plans', projects: 'plans' }
+function storedTab(): Tab {
+  let v = ''
+  try { v = localStorage.getItem(TAB_KEY) || '' } catch { /* private mode */ }
+  return LEGACY_TAB[v] ?? (TABS.some((t) => t.value === v) ? (v as Tab) : 'overview')
+}
+const tab = ref<Tab>(storedTab())
+watch(tab, (v) => { try { localStorage.setItem(TAB_KEY, v) } catch { /* private mode */ } }, { immediate: true })
 const tabBar = useTemplateRef<HTMLElement>('tabBar')
 function onTabKey(e: KeyboardEvent) {
-  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
-  e.preventDefault()
   const i = TABS.findIndex((t) => t.value === tab.value)
-  const next = TABS[(i + (e.key === 'ArrowRight' ? 1 : -1) + TABS.length) % TABS.length]!
+  const to = e.key === 'ArrowRight' ? i + 1 : e.key === 'ArrowLeft' ? i - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? TABS.length - 1 : null
+  if (to === null) return
+  e.preventDefault()
+  const next = TABS[(to + TABS.length) % TABS.length]!
   tab.value = next.value
   nextTick(() => tabBar.value?.querySelector<HTMLElement>(`[data-tab="${next.value}"]`)?.focus())
 }
-async function pickCrew(id: string) {
-  try {
-    await setSessionAgent(props.sessionKey, id)
-    await sessions.refresh({ silent: true })
-    toast.success('Crew switched', 'This chat is now answered by ' + (agents.value.find((a) => a.id === id)?.name || id))
-  } catch (e) {
-    toast.error("Couldn't switch crew member", errMsg(e))
-  }
-}
+const agent = computed(() => crew.sessionAgent(props.sessionKey) ?? null)
+const crewLoading = crew.loading
 const chatTitle = computed(() => session.value?.title || 'Canvas')
 const project = computed(() => projects.value.find((p) => p.id === (session.value?.projectId ?? '')) || null)
 const modelChip = computed(() => {
-  const id = session.value?.model || ''
+  const id = session.value?.model || agent.value?.preset.model || ''
   if (!id) return ''
   const parsed = parseModelId(id)
   return parsed.name || id
@@ -118,6 +121,7 @@ const handoff = useBrowserHandoff()
 // switch back to the pane even though the address string did not change.
 watch(() => props.browser, (request) => {
   if (!request?.url) return
+  tab.value = 'artifacts'
   browserPane.value = true
   artifactDetail.value = null
   selectedId.value = ''
@@ -293,6 +297,7 @@ async function send(thread: BtwThread, q: string) {
 
 function openThread(t: BtwThread) {
   if (t.serverKey) void hydrateServerThread(t)
+  tab.value = 'threads'
   browserPane.value = false
   artifactDetail.value = null
   selectedId.value = t.id
@@ -301,13 +306,14 @@ function openThread(t: BtwThread) {
 }
 function newSidechat(q = '') {
   const t = newThread()
+  tab.value = 'threads'
   browserPane.value = false
   artifactDetail.value = null
   selectedId.value = t.id
   if (q.trim()) void send(t, q)
   else nextTick(() => threadInput.value?.focus())
 }
-function backToCanvas() {
+function back() {
   selectedId.value = ''
   browserPane.value = false
   artifactDetail.value = null
@@ -421,8 +427,6 @@ const mediaItems = computed<MediaItem[]>(() => {
   return rows.sort((a, b) => (b.at ?? 0) - (a.at ?? 0))
 })
 const mediaCount = computed(() => mediaItems.value.length)
-const mediaOpen = ref(false)
-const visibleMedia = computed(() => (mediaOpen.value ? mediaItems.value : mediaItems.value.slice(0, 4)))
 const genVariant = ref<'native' | 'a2ui'>('native')
 onMounted(() => {
   try { genVariant.value = localStorage.getItem('moltis-genui') === 'a2ui' ? 'a2ui' : 'native' }
@@ -435,7 +439,7 @@ function artifactLabel(a: SideArtifact) {
   return title ? `${type} · ${title}` : `${type}${a.blocks.length > 1 ? ` +${a.blocks.length - 1}` : ''}`
 }
 // Screenshots, tool artifacts and gallery items from the whole chat, deduped: a swipe can
-// reach every image in the conversation, not just the four the Canvas stream keeps.
+// reach every image in the conversation, not just the screenshots the activity stream keeps.
 const allShots = computed(() => {
   const full = chatMedia(props.messages)
   return full.length ? full : screenshots.value.map((s) => ({ url: s.url, name: s.title }))
@@ -447,7 +451,14 @@ function onBubbleImage(url: string, all?: { url: string; name?: string }[]) {
   emit('image', url, all?.length ? all : allShots.value)
 }
 function openMedia(item: MediaItem) {
+  tab.value = 'artifacts'
   artifactDetail.value = item
+}
+function openBrowser() {
+  tab.value = 'artifacts'
+  selectedId.value = ''
+  artifactDetail.value = null
+  browserPane.value = true
 }
 const detailTitle = computed(() => {
   const d = artifactDetail.value
@@ -478,6 +489,19 @@ const unreadCount = computed(() => threads.value.filter((t) => unread(t)).length
 const busy = computed(() => props.status.thinking || props.status.replying)
 const busyLabel = computed(() => (props.status.thinking ? 'Thinking…' : 'Working…'))
 
+// ── plans (reported by SideChatInfo, which owns the routines) ──
+const jobs = shallowRef<CronJob[]>([])
+const nextJob = computed(() => jobs.value
+  .filter((j) => j.enabled && (j.state?.nextRunAtMs ?? 0) > 0)
+  .sort((a, b) => a.state!.nextRunAtMs! - b.state!.nextRunAtMs!)[0] ?? null)
+const plansValue = computed(() => {
+  const j = nextJob.value
+  if (j) return `${j.name} · ${formatWhen(j.state!.nextRunAtMs)}`
+  return jobs.value.length ? `${jobs.value.length} scheduled` : 'Nothing scheduled'
+})
+const tabCount = (t: Tab) => (t === 'artifacts' ? mediaCount.value : t === 'threads' ? threads.value.length : t === 'plans' ? jobs.value.length : 0)
+const detailBack = computed(() => (selected.value && !browserPane.value && !artifactDetail.value ? 'Threads' : 'Artifacts'))
+
 const threadInput = useTemplateRef<{ focus: () => void }>('threadInput')
 const threadScroll = useTemplateRef<HTMLElement>('threadScroll')
 watch(() => selected.value?.messages.length, () => {
@@ -487,16 +511,17 @@ watch(() => selected.value?.messages.length, () => {
 </script>
 
 <template>
-  <div class="flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden bg-surface/40">
-    <!-- Sticky context header + section tabs -->
+  <div class="flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden bg-surface">
+    <!-- Title + underline tab strip -->
     <header v-if="!selected && !browserPane && !artifactDetail" class="shrink-0 border-b border-line">
-      <div class="flex items-center gap-2 px-3 py-2.5">
+      <div class="flex h-12 items-center gap-2 pr-2 pl-4">
         <h2 class="min-w-0 flex-1 truncate text-[15px] font-semibold tracking-tight text-fg">{{ chatTitle }}</h2>
         <UiIconButton icon="lucide:x" label="Close side panel" size="sm" @click="emit('close')" />
       </div>
-      <div ref="tabBar" role="tablist" aria-label="Side panel sections" class="flex w-full min-w-0 gap-1 px-2 pb-2" @keydown="onTabKey">
+      <div ref="tabBar" role="tablist" aria-label="Side panel sections" class="flex w-full min-w-0" @keydown="onTabKey">
         <button
           v-for="t in TABS"
+          :id="`tab-${t.value}`"
           :key="t.value"
           :data-tab="t.value"
           type="button"
@@ -504,72 +529,56 @@ watch(() => selected.value?.messages.length, () => {
           :aria-selected="tab === t.value"
           :aria-controls="`panel-${t.value}`"
           :tabindex="tab === t.value ? 0 : -1"
-          :aria-label="t.value === 'canvas' && mediaCount ? `${t.label} (${mediaCount})` : t.label"
-          :title="t.label"
+          :aria-label="`${t.label}${tabCount(t.value) ? ` (${tabCount(t.value)})` : ''}${t.value === 'threads' && unreadCount ? ', unread replies' : ''}`"
           :class="[
-            'press flex min-h-11 min-w-0 flex-1 basis-0 items-center justify-center gap-1.5 rounded-pill px-1.5 py-1 text-[11.5px] font-medium transition-colors min-[430px]:flex-none min-[430px]:basis-auto min-[430px]:justify-start min-[430px]:px-2.5',
-            tab === t.value ? 'bg-accent-soft text-accent' : 'text-muted hover:bg-surface-2 hover:text-fg',
+            'relative flex min-h-12 min-w-0 flex-1 basis-0 flex-col items-center justify-center gap-1 px-0.5 pt-1.5 pb-2 text-[11.5px] font-medium transition-colors focus-visible:bg-surface-2 focus-visible:outline-none',
+            tab === t.value ? 'text-fg' : 'text-faint hover:text-muted',
           ]"
           @click="tab = t.value"
         >
-          <Icon :name="t.icon" class="size-4 shrink-0" aria-hidden="true" />
-          <span class="hidden truncate min-[430px]:inline">{{ t.label }}</span>
-          <span v-if="t.value === 'canvas' && mediaCount" class="shrink-0 rounded-md bg-surface-3 px-1 text-[10px] tabular-nums text-faint">{{ mediaCount }}</span>
-          <span v-else-if="t.value === 'canvas' && unreadCount" class="size-1.5 shrink-0 rounded-pill bg-accent"><span class="sr-only">Unread sidechats</span></span>
+          <span class="relative">
+            <Icon :name="t.icon" class="size-4" :class="tab === t.value ? 'text-accent' : ''" aria-hidden="true" />
+            <span v-if="t.value === 'threads' && unreadCount" class="absolute -top-0.5 -right-0.5 size-1.5 rounded-pill bg-accent ring-2 ring-surface" aria-hidden="true" />
+          </span>
+          <span class="flex max-w-full min-w-0 items-baseline gap-1">
+            <span class="truncate">{{ t.label }}</span>
+            <span v-if="tabCount(t.value)" class="shrink-0 text-[10.5px] tabular-nums text-faint" aria-hidden="true">{{ tabCount(t.value) }}</span>
+          </span>
+          <span v-if="tab === t.value" class="absolute inset-x-2 -bottom-px h-0.5 bg-accent" aria-hidden="true" />
         </button>
       </div>
     </header>
 
-    <!-- Artifact detail header -->
-    <header v-else-if="artifactDetail" class="flex items-center gap-1.5 border-b border-line px-2 py-2.5">
-      <button type="button" class="press -ml-0.5 flex shrink-0 items-center gap-1 rounded-pill px-2 py-1 text-[13px] font-medium text-muted hover:bg-surface-2 hover:text-fg" aria-label="Back to Canvas" @click="backToCanvas">
+    <!-- Detail header: ‹ Artifacts / Threads, then what is open -->
+    <header v-else class="flex h-12 shrink-0 items-center gap-1.5 border-b border-line pr-2 pl-2">
+      <button type="button" class="press flex shrink-0 items-center gap-0.5 rounded-md px-1.5 py-1 text-[13px] font-medium text-muted hover:bg-surface-2 hover:text-fg" :aria-label="`Back to ${detailBack}`" @click="back">
         <Icon name="lucide:chevron-left" class="size-4" aria-hidden="true" />
-        Canvas
+        {{ detailBack }}
       </button>
       <span class="shrink-0 text-faint" aria-hidden="true">/</span>
-      <h2 class="min-w-0 flex-1 truncate text-[14px] font-semibold text-fg">Artifact</h2>
-      <UiIconButton icon="lucide:x" label="Close Canvas" size="sm" @click="emit('close')" />
-    </header>
-
-    <!-- Browser header: ‹ Canvas / page -->
-    <header v-else-if="browserPane" class="flex items-center gap-1.5 border-b border-line px-2 py-2.5">
-      <button type="button" class="press -ml-0.5 flex shrink-0 items-center gap-1 rounded-pill px-2 py-1 text-[13px] font-medium text-muted hover:bg-surface-2 hover:text-fg" aria-label="Back to Canvas" @click="backToCanvas">
-        <Icon name="lucide:chevron-left" class="size-4" aria-hidden="true" />
-        Canvas
-      </button>
-      <span class="shrink-0 text-faint" aria-hidden="true">/</span>
-      <h2 class="min-w-0 flex-1 truncate text-[14px] font-semibold text-fg">{{ browser?.title || 'Browser' }}</h2>
-      <UiIconButton icon="lucide:x" label="Close Canvas" size="sm" @click="emit('close')" />
-    </header>
-
-    <!-- Sidechat header: ‹ Canvas / title -->
-    <header v-else class="flex items-center gap-1.5 border-b border-line px-2 py-2.5">
-      <button type="button" class="press -ml-0.5 flex shrink-0 items-center gap-1 rounded-pill px-2 py-1 text-[13px] font-medium text-muted hover:bg-surface-2 hover:text-fg" aria-label="Back to Canvas" @click="backToCanvas">
-        <Icon name="lucide:chevron-left" class="size-4" aria-hidden="true" />
-        Canvas
-      </button>
-      <span class="shrink-0 text-faint" aria-hidden="true">/</span>
-      <h2 class="min-w-0 flex-1 truncate text-[14px] font-semibold text-fg">{{ selected ? titleOf(selected) : '' }}</h2>
-      <UiMenu :items="threadMenu" label="Sidechat options">
+      <h2 class="min-w-0 flex-1 truncate text-[14px] font-semibold text-fg">
+        {{ artifactDetail ? 'Artifact' : browserPane ? (browser?.title || 'Browser') : selected ? titleOf(selected) : '' }}
+      </h2>
+      <UiMenu v-if="selected && !artifactDetail && !browserPane" :items="threadMenu" label="Sidechat options">
         <template #trigger>
           <UiIconButton icon="lucide:ellipsis" label="Sidechat options" size="sm" />
         </template>
       </UiMenu>
-      <UiIconButton icon="lucide:x" label="Close Canvas" size="sm" @click="emit('close')" />
+      <UiIconButton icon="lucide:x" label="Close side panel" size="sm" @click="emit('close')" />
     </header>
 
     <!-- Artifact detail -->
     <div v-if="artifactDetail" class="flex min-h-0 flex-1 flex-col">
-      <div class="scroll-y min-h-0 flex-1 p-3">
+      <div class="scroll-y min-h-0 flex-1 px-4 py-3">
         <p class="mb-2 truncate text-[12px] text-faint">{{ detailTitle }}</p>
-        <div v-if="artifactDetail.kind === 'shot'" class="overflow-hidden rounded-2xl border border-line bg-surface-2">
+        <div v-if="artifactDetail.kind === 'shot'" class="overflow-hidden rounded-md border border-line bg-surface-2">
           <img :src="artifactDetail.url" :alt="artifactDetail.title || 'Screenshot'" class="block w-full bg-surface-3 object-contain" loading="lazy" decoding="async">
         </div>
-        <div v-else class="rounded-2xl border border-line bg-surface p-2">
+        <div v-else class="rounded-md border border-line bg-surface p-2">
           <ChatGenUi :blocks="artifactDetail.artifact.blocks" :variant="genVariant" @image="(u) => openImage(u)" @action="(t) => emit('action', t)" />
         </div>
       </div>
-      <div class="flex shrink-0 flex-wrap items-center gap-2 border-t border-line px-3 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))]">
+      <div class="flex shrink-0 flex-wrap items-center gap-2 border-t border-line px-4 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))]">
         <UiButton v-if="artifactDetail.kind === 'shot'" variant="soft" size="sm" icon="lucide:maximize-2" @click="openImage(artifactDetail.url)">Open image</UiButton>
         <UiButton v-if="artifactDetail.kind === 'artifact'" variant="soft" size="sm" icon="lucide:copy" @click="copyJson(artifactDetail.artifact.raw)">Copy JSON</UiButton>
         <a
@@ -585,7 +594,7 @@ watch(() => selected.value?.messages.length, () => {
     </div>
 
     <!-- Browser pane -->
-    <div v-if="browserPane" class="scroll-y min-h-0 flex-1 px-3 py-3">
+    <div v-if="browserPane && !artifactDetail" class="scroll-y min-h-0 flex-1 px-4 py-3">
       <BrowserControl
         v-if="browser"
         :session-key="sessionKey"
@@ -593,209 +602,229 @@ watch(() => selected.value?.messages.length, () => {
         :url="browser.url"
         @session="(id: string) => { handoff.state.sessionId = id }"
         @continue="(e) => emit('action', e.message)"
-        @done="(digest) => { emit('action', digest); backToCanvas() }"
+        @done="(digest) => { emit('action', digest); back() }"
       />
     </div>
 
-    <!-- Chat: context, sources, counts -->
-    <div v-show="!selected && !browserPane && !artifactDetail && tab === 'chat'" id="panel-chat" role="tabpanel" class="scroll-y min-h-0 flex-1 px-3 py-3">
-      <div class="flex flex-col gap-2.5">
-        <div v-if="busy" class="flex items-center gap-2 rounded-xl border border-accent/30 bg-accent-soft/30 px-2.5 py-2">
-          <UiSpinner :size="14" />
-          <span class="text-[12px] font-medium text-fg">{{ busyLabel }}</span>
+    <!-- Overview: who answers, what is going on, where things are -->
+    <div v-show="!selected && !browserPane && !artifactDetail && tab === 'overview'" id="panel-overview" role="tabpanel" aria-labelledby="tab-overview" class="scroll-y min-h-0 flex-1">
+      <div v-if="busy" role="status" class="flex items-center gap-2.5 border-b border-line bg-accent-soft/30 px-4 py-2.5">
+        <UiAgentAvatar v-if="agent" :id="agent.id" :name="agent.name" :size="22" accent busy />
+        <span class="min-w-0 flex-1 truncate text-[13px] text-fg">
+          <span v-if="agent" class="font-medium">{{ agent.name }} · </span><span class="text-muted">{{ busyLabel }}</span>
+        </span>
+        <UiSpinner :size="14" />
+      </div>
+
+      <section class="border-b border-line px-4 py-3.5" aria-labelledby="overview-agent">
+        <h3 id="overview-agent" class="text-[13px] font-semibold text-fg">On this chat</h3>
+        <div v-if="agent" class="mt-3 flex min-w-0 items-center gap-3">
+          <UiAgentAvatar :id="agent.id" :name="agent.name" :size="40" accent />
+          <div class="min-w-0 flex-1">
+            <p class="truncate text-[14px] font-medium" :style="{ color: agent.color }">{{ agent.name }}</p>
+            <p v-if="agent.role" class="line-clamp-2 text-[12px] text-faint">{{ agent.role }}</p>
+          </div>
+          <UiButton size="sm" variant="soft" icon="lucide:arrow-left-right" @click="tab = 'crew'">Switch</UiButton>
         </div>
-        <div class="flex min-w-0 flex-wrap items-center gap-1.5 px-1">
-          <UiBadge v-if="project" tone="accent" icon="lucide:folder-kanban">{{ project.label }}</UiBadge>
-          <UiBadge v-if="modelChip" tone="neutral" icon="lucide:cpu" class="max-w-[11rem]">{{ modelChip }}</UiBadge>
+        <UiSkeleton v-else-if="crewLoading" class="mt-3 h-10 w-full" />
+        <div v-else class="mt-2 flex items-center gap-3">
+          <p class="min-w-0 flex-1 text-[12px] text-faint">No crew member is set for this chat yet.</p>
+          <UiButton size="sm" variant="soft" icon="lucide:users-round" @click="tab = 'crew'">Pick one</UiButton>
         </div>
-        <!-- One folded sources row -->
-        <section class="overflow-hidden rounded-xl border border-line bg-surface-2/40">
+        <div v-if="(agent && agent.caps.length) || modelChip || project" class="mt-3 flex min-w-0 flex-wrap gap-1.5">
+          <button
+            v-if="project"
+            type="button"
+            class="press inline-flex h-6 max-w-full min-w-0 items-center gap-1 rounded-md bg-accent-soft px-2 text-[12px] text-accent"
+            :aria-label="`Project ${project.label}, open Plans`"
+            @click="tab = 'plans'"
+          >
+            <Icon name="lucide:folder-kanban" class="size-3.5 shrink-0" aria-hidden="true" />
+            <span class="truncate">{{ project.label }}</span>
+          </button>
+          <span v-if="modelChip" class="inline-flex h-6 max-w-[12rem] min-w-0 items-center gap-1 rounded-md bg-surface-2 px-2 text-[12px] text-muted">
+            <Icon name="lucide:cpu" class="size-3.5 shrink-0" aria-hidden="true" />
+            <span class="truncate">{{ modelChip }}</span>
+          </span>
+          <template v-if="agent">
+            <span v-for="c in agent.caps" :key="c.key" class="inline-flex h-6 max-w-full min-w-0 items-center gap-1 rounded-md bg-surface-2 px-2 text-[12px] text-muted">
+              <Icon :name="c.icon" class="size-3.5 shrink-0" aria-hidden="true" />
+              <span class="truncate">{{ c.label }}</span>
+            </span>
+          </template>
+        </div>
+      </section>
+
+      <ul class="divide-y divide-line border-b border-line">
+        <li>
+          <button type="button" class="press flex w-full min-w-0 items-center gap-3 px-4 py-2.5 text-left hover:bg-surface-2" @click="tab = 'artifacts'">
+            <Icon name="lucide:layout-grid" class="size-4 shrink-0 text-faint" aria-hidden="true" />
+            <span class="min-w-0 flex-1 text-[13px] text-fg">Artifacts</span>
+            <span class="shrink-0 text-[12px] tabular-nums text-faint">{{ mediaCount }}</span>
+            <Icon name="lucide:chevron-right" class="size-3.5 shrink-0 text-faint" aria-hidden="true" />
+          </button>
+        </li>
+        <li>
+          <button type="button" class="press flex w-full min-w-0 items-center gap-3 px-4 py-2.5 text-left hover:bg-surface-2" @click="tab = 'threads'">
+            <Icon name="lucide:messages-square" class="size-4 shrink-0 text-faint" aria-hidden="true" />
+            <span class="min-w-0 flex-1 text-[13px] text-fg">Threads</span>
+            <span v-if="unreadCount" class="size-1.5 shrink-0 rounded-pill bg-accent"><span class="sr-only">{{ unreadCount }} unread</span></span>
+            <span class="shrink-0 text-[12px] tabular-nums text-faint">{{ threads.length }}</span>
+            <Icon name="lucide:chevron-right" class="size-3.5 shrink-0 text-faint" aria-hidden="true" />
+          </button>
+        </li>
+        <li>
           <button
             type="button"
-            class="press flex w-full min-w-0 items-center gap-2 px-2.5 py-2 text-left"
+            class="press flex w-full min-w-0 items-center gap-3 px-4 py-2.5 text-left hover:bg-surface-2"
             :aria-expanded="sourcesOpen"
             aria-controls="canvas-sources"
             @click="sourcesOpen = !sourcesOpen"
           >
-            <Icon name="lucide:globe" class="size-3.5 shrink-0 text-faint" aria-hidden="true" />
-            <span class="min-w-0 flex-1 truncate text-[12.5px] font-medium text-fg">
-              Sources <span class="font-normal text-faint">· {{ sources.length }} · {{ siteCount }} site{{ siteCount === 1 ? '' : 's' }}</span>
-            </span>
+            <Icon name="lucide:globe" class="size-4 shrink-0 text-faint" aria-hidden="true" />
+            <span class="min-w-0 flex-1 text-[13px] text-fg">Sources</span>
+            <span class="min-w-0 truncate text-[12px] tabular-nums text-faint">{{ sources.length }}<template v-if="sources.length"> · {{ siteCount }} site{{ siteCount === 1 ? '' : 's' }}</template></span>
             <Icon :name="sourcesOpen ? 'lucide:chevron-up' : 'lucide:chevron-down'" class="size-3.5 shrink-0 text-faint" aria-hidden="true" />
           </button>
-          <div v-if="sourcesOpen" id="canvas-sources" class="scroll-y max-h-64 border-t border-line p-2">
+          <div v-if="sourcesOpen" id="canvas-sources" class="border-t border-line">
             <SideSourceGroups :sources="sources" />
           </div>
-        </section>
-
-        <div class="grid grid-cols-2 gap-1.5">
-          <button type="button" class="press flex min-w-0 flex-col gap-0.5 rounded-xl border border-line bg-surface-2/40 px-2.5 py-2 text-left hover:border-line-strong" @click="tab = 'canvas'">
-            <span class="text-[10px] font-semibold tracking-wider text-faint uppercase">Artifacts</span>
-            <span class="truncate text-[13px] text-fg">{{ mediaCount }} item{{ mediaCount === 1 ? '' : 's' }}</span>
+        </li>
+        <li>
+          <button type="button" class="press flex w-full min-w-0 items-center gap-3 px-4 py-2.5 text-left hover:bg-surface-2" @click="tab = 'plans'">
+            <Icon name="lucide:calendar-clock" class="size-4 shrink-0 text-faint" aria-hidden="true" />
+            <span class="shrink-0 text-[13px] text-fg">Plans</span>
+            <span class="min-w-0 flex-1 truncate text-right text-[12px] text-faint">{{ plansValue }}</span>
+            <Icon name="lucide:chevron-right" class="size-3.5 shrink-0 text-faint" aria-hidden="true" />
           </button>
-          <button type="button" class="press flex min-w-0 flex-col gap-0.5 rounded-xl border border-line bg-surface-2/40 px-2.5 py-2 text-left hover:border-line-strong" @click="tab = 'canvas'">
-            <span class="text-[10px] font-semibold tracking-wider text-faint uppercase">Sidechats</span>
-            <span class="truncate text-[13px] text-fg">{{ threads.length }} thread{{ threads.length === 1 ? '' : 's' }}{{ unreadCount ? ` · ${unreadCount} unread` : '' }}</span>
-          </button>
-        </div>
-        <p class="px-1 text-[10.5px] text-faint">Sources, artifacts and sidechats update as the agent works.</p>
-      </div>
+        </li>
+      </ul>
     </div>
 
     <!-- Crew -->
-    <div v-show="!selected && !browserPane && !artifactDetail && tab === 'crew'" id="panel-crew" role="tabpanel" class="scroll-y min-h-0 flex-1 px-3 py-3">
-      <div class="flex flex-col gap-2">
-        <p class="px-1 text-[10.5px] font-semibold tracking-wider text-faint uppercase">Who answers this chat</p>
-        <div class="flex flex-col gap-1.5">
-          <button
-            v-for="a in agents"
-            :key="a.id"
-            type="button"
-            class="press flex min-w-0 items-center gap-2.5 rounded-xl border px-2.5 py-2 text-left transition-colors"
-            :class="a.id === (session?.agentId || 'main') ? 'border-accent/40 bg-accent-soft/40' : 'border-line bg-surface-2/40 hover:border-line-strong'"
-            :aria-pressed="a.id === (session?.agentId || 'main')"
-            @click="pickCrew(a.id)"
-          >
-            <UiAvatar :emoji="a.emoji || '🤖'" :size="30" />
-            <span class="min-w-0 flex-1">
-              <span class="block truncate text-[13px] font-medium text-fg">{{ a.name }}</span>
-              <span v-if="a.description" class="block truncate text-[10.5px] text-faint">{{ a.description }}</span>
-            </span>
-            <Icon v-if="a.id === (session?.agentId || 'main')" name="lucide:check" class="size-4 shrink-0 text-accent" aria-hidden="true" />
-          </button>
-        </div>
-        <UiButton to="/agents" variant="soft" icon="lucide:users-round" block>Manage crew</UiButton>
+    <div v-show="!selected && !browserPane && !artifactDetail && tab === 'crew'" id="panel-crew" role="tabpanel" aria-labelledby="tab-crew" class="scroll-y min-h-0 flex-1">
+      <SideCrew :session-key="sessionKey" :messages="messages" />
+    </div>
+
+    <!-- Artifacts: live browser, screenshots and cards -->
+    <div v-show="!selected && !browserPane && !artifactDetail && tab === 'artifacts'" id="panel-artifacts" role="tabpanel" aria-labelledby="tab-artifacts" class="scroll-y min-h-0 flex-1">
+      <button
+        v-if="browser?.url"
+        type="button"
+        class="press flex w-full min-w-0 items-center gap-3 border-b border-line px-4 py-2.5 text-left hover:bg-surface-2"
+        @click="openBrowser"
+      >
+        <Icon name="lucide:app-window" class="size-4 shrink-0 text-accent" aria-hidden="true" />
+        <span class="min-w-0 flex-1">
+          <span class="block truncate text-[13px] text-fg">Live browser</span>
+          <span class="block truncate text-[12px] text-faint">{{ browser.title || browser.url }}</span>
+        </span>
+        <Icon name="lucide:chevron-right" class="size-3.5 shrink-0 text-faint" aria-hidden="true" />
+      </button>
+      <div v-if="mediaCount" class="grid grid-cols-2 gap-2 p-4 min-[480px]:grid-cols-3">
+        <button
+          v-for="item in mediaItems"
+          :key="item.key"
+          type="button"
+          class="press relative aspect-[16/10] min-w-0 overflow-hidden rounded-md border border-line bg-surface-3 text-left hover:border-line-strong"
+          :aria-label="item.kind === 'shot' ? `Open screenshot ${item.title || ''}` : `Open artifact ${artifactLabel(item.artifact)}`"
+          @click="openMedia(item)"
+        >
+          <img v-if="item.kind === 'shot'" :src="item.url" :alt="item.title || 'Screenshot'" class="absolute inset-0 size-full object-cover" loading="lazy" decoding="async">
+          <span v-else class="flex size-full flex-col justify-between bg-surface-2 p-2">
+            <Icon name="lucide:square-dashed-mouse-pointer" class="size-4 text-accent" aria-hidden="true" />
+            <span class="line-clamp-2 text-[11.5px] leading-snug text-fg">{{ artifactLabel(item.artifact) }}</span>
+          </span>
+        </button>
       </div>
+      <UiEmpty
+        v-else-if="!browser?.url"
+        compact
+        icon="lucide:layout-grid"
+        title="No artifacts yet"
+        text="Screenshots, cards and tables the agent makes in this chat collect here."
+      />
     </div>
 
-    <!-- Tasks -->
-    <div v-show="!selected && !browserPane && !artifactDetail && tab === 'tasks'" id="panel-tasks" role="tabpanel" class="min-h-0 flex-1">
-      <SideChatInfo :session-key="sessionKey" :last-prompt="lastPrompt" section="tasks" />
-    </div>
-
-    <!-- Projects -->
-    <div v-show="!selected && !browserPane && !artifactDetail && tab === 'projects'" id="panel-projects" role="tabpanel" class="min-h-0 flex-1">
-      <SideChatInfo :session-key="sessionKey" section="project" />
-    </div>
-
-    <!-- Canvas: artifacts and sidechats -->
-    <div v-show="!selected && !browserPane && !artifactDetail && tab === 'canvas'" id="panel-canvas" role="tabpanel" class="flex min-h-0 flex-1 flex-col">
-      <div class="scroll-y min-h-0 flex-1 px-3 py-3">
-        <div class="flex flex-col gap-2.5">
-          <div v-if="busy" class="flex items-center gap-2 rounded-xl border border-accent/30 bg-accent-soft/30 px-2.5 py-2">
-            <UiSpinner :size="14" />
-            <span class="text-[12px] font-medium text-fg">{{ busyLabel }}</span>
+    <!-- Threads: sidechats -->
+    <div v-show="!selected && !browserPane && !artifactDetail && tab === 'threads'" id="panel-threads" role="tabpanel" aria-labelledby="tab-threads" class="flex min-h-0 flex-1 flex-col">
+      <div class="scroll-y min-h-0 flex-1">
+        <template v-if="orderedThreads.length">
+          <div class="flex items-center gap-2 pt-2 pr-2 pb-1 pl-4">
+            <p class="min-w-0 flex-1 truncate text-[12px] text-faint">{{ syncOn ? 'Synced to your account' : 'On this device only' }}</p>
+            <UiMenu :items="[{ label: 'Clear all sidechats', icon: 'lucide:eraser', danger: true, onSelect: clearAll }]" label="Sidechat list options">
+              <template #trigger>
+                <UiIconButton icon="lucide:ellipsis" label="Sidechat list options" size="sm" />
+              </template>
+            </UiMenu>
           </div>
-
-          <!-- Artifacts hero -->
-          <section class="flex flex-col gap-1.5">
-            <div class="flex items-center gap-2 px-1">
-              <h3 class="min-w-0 flex-1 truncate text-[10.5px] font-semibold tracking-wider text-faint uppercase">
-                Artifacts <span class="tabular-nums text-faint">· {{ mediaCount }}</span>
-              </h3>
+          <ul class="divide-y divide-line border-y border-line">
+            <li v-for="t in orderedThreads" :key="t.id" class="relative">
               <button
-                v-if="mediaCount > 4"
                 type="button"
-                class="press rounded-pill px-1.5 py-0.5 text-[10.5px] font-semibold text-accent hover:bg-surface-3"
-                @click="mediaOpen = !mediaOpen"
+                class="press flex w-full min-w-0 flex-col gap-0.5 py-2.5 pr-11 pl-4 text-left hover:bg-surface-2"
+                :aria-label="`Open sidechat ${titleOf(t)}${unread(t) ? ', unread reply' : ''}`"
+                @click="openThread(t)"
               >
-                {{ mediaOpen ? 'Show latest' : `Show all (${mediaCount})` }}
-              </button>
-            </div>
-            <div v-if="mediaCount" class="grid grid-cols-2 gap-2 md:grid-cols-3" :class="mediaOpen && mediaCount > 8 ? 'max-h-72 scroll-y overflow-y-auto pr-1' : ''">
-              <button
-                v-for="item in visibleMedia"
-                :key="item.key"
-                type="button"
-                class="press relative aspect-[16/10] min-w-0 overflow-hidden rounded-xl border border-line bg-surface-3 text-left"
-                :aria-label="item.kind === 'shot' ? `Open screenshot ${item.title || ''}` : `Open artifact ${artifactLabel(item.artifact)}`"
-                @click="openMedia(item)"
-              >
-                <img v-if="item.kind === 'shot'" :src="item.url" :alt="item.title || 'Screenshot'" class="absolute inset-0 size-full object-cover" loading="lazy" decoding="async">
-                <span v-else class="flex size-full flex-col justify-between bg-surface-2 p-2">
-                  <Icon name="lucide:square-dashed-mouse-pointer" class="size-4 text-accent" aria-hidden="true" />
-                  <span class="line-clamp-2 text-[10.5px] leading-snug text-fg">{{ artifactLabel(item.artifact) }}</span>
+                <span class="flex min-w-0 items-center gap-2">
+                  <span class="min-w-0 flex-1 truncate text-[13px] text-fg" :class="unread(t) ? 'font-semibold' : 'font-medium'">{{ titleOf(t) }}</span>
+                  <span v-if="unread(t)" class="size-1.5 shrink-0 rounded-pill bg-accent" aria-hidden="true" />
+                  <span class="shrink-0 text-[12px] tabular-nums text-faint">{{ when(t.updatedAt) }}</span>
+                </span>
+                <span class="flex min-w-0 items-center gap-1.5 text-[12px] text-faint">
+                  <Icon :name="t.serverKey ? 'lucide:cloud' : 'lucide:hard-drive'" class="size-3 shrink-0" aria-hidden="true" />
+                  <span class="sr-only">{{ t.serverKey ? 'Synced' : 'Local' }}</span>
+                  <span class="min-w-0 truncate">{{ snippetOf(t) }}</span>
                 </span>
               </button>
-            </div>
-            <p v-else class="rounded-xl border border-dashed border-line px-2.5 py-2 text-center text-[11px] text-faint">
-              No artifacts yet — screenshots and cards appear here.
-            </p>
-          </section>
-
-          <!-- Sidechats: primary interactive area -->
-          <section class="flex flex-col gap-1.5">
-            <div class="flex items-center gap-2 px-1">
-              <h3 class="min-w-0 flex-1 truncate text-[10.5px] font-semibold tracking-wider text-faint uppercase">
-                Sidechats <span class="tabular-nums text-faint">· {{ threads.length }}</span>
-              </h3>
-              <UiMenu v-if="threads.length" :items="[{ label: 'Clear all sidechats', icon: 'lucide:eraser', danger: true, onSelect: clearAll }]" label="Sidechat list options">
+              <UiMenu :items="cardMenu(t)" :label="`Options for ${titleOf(t)}`">
                 <template #trigger>
-                  <UiIconButton icon="lucide:ellipsis" label="Sidechat list options" size="sm" />
+                  <button
+                    type="button"
+                    class="press absolute top-1/2 right-2 grid size-8 -translate-y-1/2 place-items-center rounded-md text-faint hover:bg-surface-3 hover:text-fg"
+                    :aria-label="`Options for ${titleOf(t)}`"
+                  >
+                    <Icon name="lucide:ellipsis-vertical" class="size-4" aria-hidden="true" />
+                  </button>
                 </template>
               </UiMenu>
-            </div>
-
-            <div v-if="orderedThreads.length" class="flex flex-col gap-1.5">
-              <div v-for="t in orderedThreads" :key="t.id" class="relative">
-                <button
-                  type="button"
-                  class="press flex w-full min-w-0 flex-col gap-0.5 rounded-xl border border-line bg-surface-2/50 py-2 pl-2.5 pr-9 text-left transition-colors hover:border-line-strong hover:bg-surface-3"
-                  :aria-label="`Open sidechat ${titleOf(t)}`"
-                  @click="openThread(t)"
-                >
-                  <span class="flex min-w-0 items-center gap-2">
-                    <span class="min-w-0 flex-1 truncate text-[13px] font-medium text-fg">{{ titleOf(t) }}</span>
-                    <span class="flex shrink-0 items-center gap-1 rounded-md bg-surface-3 px-1.5 py-0.5 text-[9.5px] font-semibold tracking-wide text-faint uppercase">
-                      <Icon :name="t.serverKey ? 'lucide:cloud' : 'lucide:hard-drive'" class="size-2.5" aria-hidden="true" />
-                      {{ t.serverKey ? 'Synced' : 'Local' }}
-                    </span>
-                    <span v-if="unread(t)" class="size-1.5 shrink-0 rounded-pill bg-accent"><span class="sr-only">Unread</span></span>
-                    <span class="shrink-0 text-[10.5px] tabular-nums text-faint">{{ when(t.updatedAt) }}</span>
-                  </span>
-                  <span class="min-w-0 truncate text-[11.5px] text-faint">{{ snippetOf(t) }}</span>
-                </button>
-                <UiMenu :items="cardMenu(t)" :label="`Options for ${titleOf(t)}`">
-                  <template #trigger>
-                    <button
-                      type="button"
-                      class="press absolute top-1 right-1 grid size-7 place-items-center rounded-pill text-faint hover:bg-surface-3 hover:text-fg"
-                      :aria-label="`Options for ${titleOf(t)}`"
-                    >
-                      <Icon name="lucide:ellipsis-vertical" class="size-3.5" aria-hidden="true" />
-                    </button>
-                  </template>
-                </UiMenu>
-              </div>
-            </div>
-            <p v-else class="rounded-xl border border-dashed border-line px-2.5 py-2 text-center text-[11px] text-faint">
-              No sidechats yet — start one below.
-            </p>
-          </section>
-        </div>
+            </li>
+          </ul>
+        </template>
+        <UiEmpty
+          v-else
+          compact
+          icon="lucide:message-circle-question"
+          title="No threads yet"
+          text="Ask something on the side. Threads never touch the main conversation."
+        />
       </div>
 
-      <div class="shrink-0 border-t border-line px-3 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))]">
+      <div class="shrink-0 border-t border-line px-4 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))]">
         <form class="flex items-center gap-2" @submit.prevent="startNewFromInput">
           <UiInput
             v-model="newText"
             placeholder="Start a sidechat…"
             icon="lucide:message-circle-question"
+            aria-label="Start a sidechat"
             class="min-w-0 flex-1"
           />
-          <UiButton type="submit" size="sm" variant="soft" icon="lucide:plus">
-            New sidechat
-          </UiButton>
+          <UiButton type="submit" size="sm" variant="soft" icon="lucide:plus">New</UiButton>
         </form>
-        <p class="mt-1.5 px-1 text-[10.5px] text-faint">{{ syncOn ? 'New sidechats are saved to your account' : 'Saved on this device only' }} · ephemeral replies</p>
+        <p class="mt-1.5 text-[12px] text-faint">{{ syncOn ? 'New sidechats are saved to your account' : 'Saved on this device only' }} · ephemeral replies</p>
       </div>
     </div>
 
-    <!-- Sidechat inside the dock -->
-    <div v-if="selected" class="flex min-h-0 flex-1 flex-col">
+    <!-- Plans: project, then recurring tasks and reminders -->
+    <div v-show="!selected && !browserPane && !artifactDetail && tab === 'plans'" id="panel-plans" role="tabpanel" aria-labelledby="tab-plans" class="min-h-0 flex-1">
+      <SideChatInfo :session-key="sessionKey" :last-prompt="lastPrompt" @jobs="jobs = $event" />
+    </div>
+
+    <!-- Sidechat thread -->
+    <div v-if="selected && !browserPane && !artifactDetail" class="flex min-h-0 flex-1 flex-col">
       <div ref="threadScroll" class="scroll-y min-h-0 flex-1">
-        <div class="flex flex-col gap-2 px-3 py-3">
-          <details v-if="selected.context" class="rounded-xl border border-line bg-surface-2/40 px-3 py-2">
+        <div class="flex flex-col gap-2 px-4 py-3">
+          <details v-if="selected.context" class="rounded-md border border-line bg-surface-2/40 px-3 py-2">
             <summary class="flex cursor-pointer list-none items-center gap-2 text-[12px] font-medium text-muted">
               <Icon name="lucide:quote" class="size-3.5 text-accent" aria-hidden="true" />
               Context · selected text
@@ -823,13 +852,14 @@ watch(() => selected.value?.messages.length, () => {
         </div>
       </div>
 
-      <div class="shrink-0 border-t border-line px-3 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))]">
+      <div class="shrink-0 border-t border-line px-4 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))]">
         <form class="flex items-center gap-2" @submit.prevent="sendFromComposer">
           <UiInput
             ref="threadInput"
             v-model="threadText"
             :placeholder="asking ? 'Waiting for an answer…' : 'Ask on the side…'"
             icon="lucide:message-circle-question"
+            aria-label="Ask on the side"
             :disabled="asking"
             class="min-w-0 flex-1"
           />
@@ -837,8 +867,8 @@ watch(() => selected.value?.messages.length, () => {
             Ask
           </UiButton>
         </form>
-        <div class="mt-1.5 flex items-center justify-between gap-2 px-1">
-          <span class="min-w-0 truncate text-[10.5px] text-faint">Not saved · ephemeral</span>
+        <div class="mt-1.5 flex items-center justify-between gap-2">
+          <span class="min-w-0 truncate text-[12px] text-faint">Not saved · ephemeral</span>
           <UiBadge icon="lucide:eye-off">not in history</UiBadge>
         </div>
       </div>
