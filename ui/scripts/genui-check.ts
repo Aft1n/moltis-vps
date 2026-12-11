@@ -18,6 +18,17 @@ add('smart quotes', "{\u201cblocks\u201d:[{\u201ctype\u201d:\u201ccallout\u201d,
 add('truncated array', '{"blocks":[{"type":"stat","label":"A","value":1}', 1)
 add('malicious html string stays text', JSON.stringify({ blocks: [{ type: 'callout', text: '<img src=x onerror=alert(1)>' }] }), 1)
 add('unrepairable garbage', 'not json at all {{{', 0)
+// New action / display cards: each parses when its required data is present.
+add('confirm', JSON.stringify({ blocks: [{ type: 'confirm', title: 'Delete 3 chats', tone: 'danger', danger: true, pairs: [{ k: 'Chats', v: '3' }] }] }), 1)
+add('draft', JSON.stringify({ blocks: [{ type: 'draft', title: 'Email Sam', draftKind: 'email', to: 'sam@example.com', subject: 'Launch', text: 'Hi Sam' }] }), 1)
+add('form', JSON.stringify({ blocks: [{ type: 'form', title: 'Book', fields: [{ name: 'date', label: 'Date', type: 'date', options: [{ value: '1', label: 'One' }] }, { name: 'notes', label: 'Notes', type: 'colour-picker' }] }] }), 1)
+add('poll', JSON.stringify({ blocks: [{ type: 'poll', title: 'Which day?', options: [{ label: 'Tue', hint: 'afternoon' }, { label: 'Wed' }] }] }), 1)
+add('event', JSON.stringify({ blocks: [{ type: 'event', title: 'Review', at: '2026-10-15T15:00', attendees: ['Sam'], url: 'https://example.com/e' }] }), 1)
+add('product', JSON.stringify({ blocks: [{ type: 'product', title: 'Bag', price: '€45', rating: 4.6, image: 'https://example.com/bag.jpg' }] }), 1)
+add('weather', JSON.stringify({ blocks: [{ type: 'weather', title: 'Paphos', value: '27', unit: 'c', days: [{ label: 'Tue', hi: '26', lo: 18 }] }] }), 1)
+add('contact', JSON.stringify({ blocks: [{ type: 'contact', title: 'Nadia', email: 'n@example.com', url: 'https://example.com/n' }] }), 1)
+add('new card with trailing comma', '{"blocks":[{"type":"confirm","title":"Delete 3 chats",},]}', 1)
+add('new card with unquoted keys', "{blocks:[{type:'poll',title:'Which day?',options:[{label:'Tue'},{label:'Wed'}]}]}", 1)
 
 let failed = 0
 let repaired = 0
@@ -36,7 +47,40 @@ const malicious = parseGenUi(JSON.stringify({ blocks: [{ type: 'callout', text: 
 const literal = malicious[0]?.text === '<img src=x onerror=alert(1)>'
 console.log(`${literal ? 'ok  ' : 'FAIL'} malicious string kept as literal text`)
 if (unknown.length !== 0 || !literal) failed += 1
-console.log(`\n${cases.length - failed}/${cases.length} cases passed, ${repaired} repaired`)
+
+// New cards: required data, caps and URL sanitising. A card with no required data must vanish.
+let checks = 0
+const check = (ok: boolean, label: string) => {
+  checks += 1
+  if (!ok) failed += 1
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${label}`)
+}
+const one = (block: Record<string, unknown>) => parseGenUi(JSON.stringify({ blocks: [block] }))[0]
+check([
+  { type: 'confirm', text: 'no title' },
+  { type: 'draft', title: 'No body' },
+  { type: 'form', title: 'No fields', fields: [{ label: 'Date' }] },
+  { type: 'poll', title: 'One option', options: [{ label: 'Only' }] },
+  { type: 'event', title: 'No time' },
+  { type: 'product', price: '€1' },
+  { type: 'weather', title: 'Paphos' },
+  { type: 'contact', email: 'n@example.com' },
+].every((b) => parseGenUi(JSON.stringify({ blocks: [b] })).length === 0), 'new cards without required data are dropped')
+const jsUrl = one({ type: 'product', title: 'Bag', url: 'javascript:alert(1)', image: 'http://example.com/a.png' })
+check(jsUrl?.url === undefined, 'javascript: URL dropped')
+check(jsUrl?.image === undefined, 'non-https image dropped')
+check(one({ type: 'contact', title: 'Nadia', url: 'https://example.com/n' })?.url === 'https://example.com/n', 'https link kept')
+check(one({ type: 'event', title: 'Review', at: '15:00', url: 'data:text/html,<script>' })?.url === undefined, 'data: URL dropped')
+const capped = one({ type: 'draft', title: 'T'.repeat(300), text: 'x'.repeat(5000) })
+check(capped?.title?.length === 120, 'title capped at 120')
+check(capped?.text?.length === 4000, 'draft body capped at 4000')
+const cappedForm = one({ type: 'form', title: 'F', fields: Array.from({ length: 20 }, (_, i) => ({ name: `f${i}`, label: `Field ${i}`, type: i === 0 ? 'colour-picker' : 'text' })) })
+check(cappedForm?.fields?.length === 12, 'form fields capped at 12')
+check(!!cappedForm?.fields?.every((f) => f.type === 'text'), 'unknown field type falls back to text')
+const cappedPoll = one({ type: 'poll', title: 'P', options: Array.from({ length: 12 }, (_, i) => ({ label: `Option ${i}` })) })
+check(cappedPoll?.options?.length === 8, 'poll options capped at 8')
+
+console.log(`\n${cases.length + checks - failed}/${cases.length + checks} cases passed, ${repaired} repaired`)
 if (failed) process.exit(1)
 
 // Streaming: no prefix of a UI fence may ever reach markdown.

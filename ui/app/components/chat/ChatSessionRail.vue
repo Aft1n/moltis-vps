@@ -2,6 +2,7 @@
 // Folded-sidebar chat list: one soft round avatar per recent chat, tooltip shows the title.
 // Keeps the collapsed rail useful instead of empty space.
 import { useSessions } from '~/api/sessions'
+import { useBotFilter, botScope } from '~/composables/useBotFilter'
 const emit = defineEmits<{ navigate: [] }>()
 const { sessions, loading, rename, archive, remove } = useSessions()
 const { confirm } = useConfirm()
@@ -29,8 +30,13 @@ async function saveRename() {
 }
 
 const activeKey = computed(() => (route.path.startsWith('/c/') ? decodeURIComponent(String(route.params.key ?? '')) : ''))
-const recent = computed(() => sessions.value.filter((s) => s.kind !== 'main').slice(0, 18))
 const crew = useCrew()
+// Only the selected bot's chats (a team includes its members').
+const { botId } = useBotFilter()
+const scope = computed(() => { const b = crew.byId(botId.value); return b ? botScope(b) : null })
+const recent = computed(() => sessions.value
+  .filter((s) => s.kind !== 'main' && (!scope.value || scope.value.includes(s.agentId || s.agent_id || crew.defaultId.value)))
+  .slice(0, 18))
 /** The chat's agent when it isn't the default one (those get their avatar instead of a letter). */
 function agentOf(s: { agentId: string | null; agent_id: string | null }) {
   const id = s.agentId || s.agent_id
@@ -41,7 +47,7 @@ const symbol = (s: { title: string }) => (s.title.trim()[0] ?? '•').toUpperCas
 
 <template>
   <div class="scroll-y flex min-h-0 flex-1 flex-col items-center gap-1.5 py-2">
-    <UiTooltip text="Launchpad" side="right">
+    <UiTooltip v-if="!scope" text="Launchpad" side="right">
       <NuxtLink
         to="/c/main"
         aria-label="Launchpad"

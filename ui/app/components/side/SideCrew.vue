@@ -1,7 +1,9 @@
 <script setup lang="ts">
 // Crew tab: who answers this chat, how each agent was used here, live delegations, and who can take over.
 import type { ChatMessage } from '~/api/chat'
+import { useSessions } from '~/api/sessions'
 import { TEAM_MODES, crewColor } from '~/utils/crew'
+import { SIDECHAT_PREFIX } from '~/utils/ephemeral'
 
 const props = defineProps<{ sessionKey: string; messages: ChatMessage[] }>()
 
@@ -37,6 +39,18 @@ function counts(u: { replies: number; tools: number; delegated: number }) {
     u.delegated && `asked ${u.delegated}×`,
   ].filter(Boolean).join(' · ')
 }
+
+// ── recent chats with the on-duty agent (lead's own only) ──
+const sessions = useSessions()
+const recent = computed(() => {
+  const id = current.value?.id
+  if (!id) return []
+  return sessions.sessions.value
+    .filter((s) => s.key !== props.sessionKey && !s.archived && s.kind !== 'cron'
+      && !(s.label || '').startsWith(SIDECHAT_PREFIX) && crew.sessionAgentId(s.key) === id)
+    .sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt))
+})
+const oneLine = (s: string | null) => (s || '').replace(/\s+/g, ' ').trim()
 
 // ── team + live delegations ──
 const team = computed(() => current.value?.team ?? null)
@@ -112,6 +126,37 @@ async function switchTo(id: string) {
             </div>
             <p v-if="brief" class="mt-2 line-clamp-2 text-[13px] leading-snug text-faint">{{ brief }}</p>
           </div>
+        </div>
+      </section>
+
+      <!-- recent chats with this agent -->
+      <section v-if="current" aria-labelledby="crew-recent" class="border-b border-line">
+        <h3 id="crew-recent" class="px-4 pt-3 pb-1 text-[13px] font-medium text-fg">
+          Recent chats with {{ current.name }} <span v-if="recent.length" class="text-faint">{{ recent.length }}</span>
+        </h3>
+        <p v-if="!recent.length" class="px-4 pb-3 text-[13px] text-muted">No other chats with {{ current.name }} yet.</p>
+        <ul v-else class="divide-y divide-line">
+          <li v-for="s in recent.slice(0, 6)" :key="s.key">
+            <NuxtLink
+              :to="`/c/${encodeURIComponent(s.key)}`"
+              class="flex min-h-11 flex-col justify-center px-4 py-2 hover:bg-surface-2 focus-visible:bg-surface-2 focus-visible:outline-none"
+            >
+              <span class="flex items-center gap-2">
+                <span class="min-w-0 flex-1 truncate text-[13px] text-fg" :class="s.unread && 'font-semibold'">{{ s.title }}</span>
+                <span v-if="s.unread" class="size-2 shrink-0 rounded-full bg-accent" aria-label="Unread" role="img" />
+                <time class="shrink-0 text-[12px] text-faint tabular-nums" :datetime="new Date(s.updatedAt || s.createdAt).toISOString()">{{ ago(s.updatedAt || s.createdAt) }}</time>
+              </span>
+              <span v-if="oneLine(s.preview) && oneLine(s.preview) !== s.title" class="truncate text-[12px] text-muted">{{ oneLine(s.preview) }}</span>
+            </NuxtLink>
+          </li>
+        </ul>
+        <div class="flex px-4 py-2">
+          <NuxtLink
+            :to="{ path: '/', query: { agent: current.id } }"
+            class="inline-flex min-h-8 items-center gap-1.5 rounded-md text-[13px] text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent"
+          >
+            <Icon name="lucide:square-pen" class="size-3.5" aria-hidden="true" />New chat with {{ current.name }}
+          </NuxtLink>
         </div>
       </section>
 

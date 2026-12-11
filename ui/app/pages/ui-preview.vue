@@ -30,6 +30,11 @@ function apply(v: 'native' | 'a2ui') {
   localStorage.setItem('moltis-genui-enabled', '1')
   toast.success('Renderer switched', v === 'native' ? 'Native widgets for future replies.' : 'A2UI mapping for future replies.')
 }
+// Answered cards (confirm, form, poll, chips) lock for good; the gallery needs a way back to fresh.
+function resetAnswered() {
+  try { localStorage.removeItem('moltis:gen-resolved') } catch { /* private mode */ }
+  location.reload()
+}
 </script>
 
 <template>
@@ -42,6 +47,10 @@ function apply(v: 'native' | 'a2ui') {
         <UiButton size="sm" variant="solid" @click="apply(variant)">Use {{ variant }} for chat</UiButton>
       </UiCard>
       <div class="flex flex-col gap-3 rounded-3xl border border-line bg-surface/50 p-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <p class="text-[12.5px] text-faint">Interactive cards lock after one answer. Resetting clears every answered card on this device, chats included.</p>
+          <UiButton size="sm" variant="soft" icon="lucide:rotate-ccw" @click="resetAnswered">Reset answered cards</UiButton>
+        </div>
         <ChatGenUi :blocks="blocks" :variant="variant" @image="openImage" @action="(t) => toast.info('Action chip', t)" />
       </div>
       <div class="rounded-3xl border border-dashed border-line p-4">

@@ -15,11 +15,27 @@
 //   skipped and the parser never throws.
 import { jsonrepair } from 'jsonrepair'
 
+/** One field of a `form` block. */
+export interface GenField {
+  name: string
+  label: string
+  type?: 'text' | 'textarea' | 'number' | 'date' | 'time' | 'select' | 'toggle' | 'chips' | 'rating'
+  placeholder?: string
+  hint?: string
+  required?: boolean
+  value?: string | number | boolean
+  options?: string[] | { value: string; label: string }[]
+}
+
 export interface GenBlock {
   type: 'stat' | 'chart' | 'table' | 'checklist' | 'timeline' | 'cards' | 'progress' | 'kv' | 'callout' | 'gallery' | 'links' | 'html'
     | 'actions' | 'choices' | 'gauge' | 'donut' | 'heatmap' | 'kanban' | 'quote' | 'audio' | 'diff' | 'map' | 'embed'
     | 'flow' | 'funnel' | 'treemap' | 'radar' | 'scatter' | 'waterfall' | 'bullet' | 'tree' | 'stepper' | 'comparison'
     | 'summary' | 'gantt' | 'matrix' | 'sessions' | 'browser' | 'handoff'
+    // Action cards (confirm / draft / form / poll): they only send a chat message, never perform the step.
+    | 'confirm' | 'draft' | 'form' | 'poll'
+    // Richer display cards.
+    | 'event' | 'product' | 'weather' | 'contact'
   title?: string
   // stat
   value?: string | number
@@ -93,6 +109,33 @@ export interface GenBlock {
   url?: string
   reason?: string
   site?: string
+  // action cards: confirm / draft / form / poll
+  confirmLabel?: string
+  confirmSend?: string
+  cancelLabel?: string
+  cancelSend?: string
+  danger?: boolean
+  draftKind?: 'email' | 'message' | 'post' | 'note'
+  to?: string
+  subject?: string
+  fields?: GenField[]
+  submitLabel?: string
+  send?: string
+  options?: string[] | { label: string; hint?: string }[]
+  multiple?: boolean
+  // display cards: event / product / weather / contact
+  at?: string
+  end?: string
+  place?: string
+  attendees?: string[]
+  price?: string
+  rating?: number
+  badge?: string
+  image?: string
+  condition?: string
+  days?: { label: string; hi: number; lo?: number; condition?: string }[]
+  email?: string
+  phone?: string
   // html artifact (only rendered when the user explicitly enabled it in Settings)
   html?: string
 }
@@ -211,7 +254,7 @@ export function parseGenUi(raw: string): GenBlock[] {
   }
 }
 
-const KNOWN: Record<string, true> = { flow: true, funnel: true, treemap: true, radar: true, scatter: true, waterfall: true, bullet: true, tree: true, stepper: true, comparison: true, summary: true, gantt: true, matrix: true, sessions: true, stat: true, chart: true, table: true, checklist: true, timeline: true, cards: true, progress: true, kv: true, callout: true, gallery: true, links: true, html: true, actions: true, choices: true, gauge: true, donut: true, heatmap: true, kanban: true, quote: true, audio: true, diff: true, map: true, embed: true, browser: true, handoff: true }
+const KNOWN: Record<string, true> = { flow: true, funnel: true, treemap: true, radar: true, scatter: true, waterfall: true, bullet: true, tree: true, stepper: true, comparison: true, summary: true, gantt: true, matrix: true, sessions: true, stat: true, chart: true, table: true, checklist: true, timeline: true, cards: true, progress: true, kv: true, callout: true, gallery: true, links: true, html: true, actions: true, choices: true, gauge: true, donut: true, heatmap: true, kanban: true, quote: true, audio: true, diff: true, map: true, embed: true, browser: true, handoff: true, confirm: true, draft: true, form: true, poll: true, event: true, product: true, weather: true, contact: true }
 /** Cheap numeric coercion: accepts 60.1, "60.1" and " 60.1 "; anything else is undefined. */
 function finite(v: unknown): number | undefined {
   if (typeof v === 'number') return Number.isFinite(v) ? v : undefined
@@ -230,6 +273,209 @@ const list = (v: unknown): AnyBlock[] | undefined => (Array.isArray(v) ? (v as A
 function entries(v: unknown): AnyBlock[] | undefined {
   const arr = list(v)
   return arr?.map((r) => obj(r) ?? {})
+}
+
+// ── Action / display cards ──────────────────────────────────────────────────
+// Interaction only produces a chat message; nothing here performs the action. Every string is capped
+// and every URL is http(s)-validated, so a card can never carry a scripting URL or a novel-length body.
+
+/** Trimmed, length-capped string; empty becomes undefined so renderers can use their defaults. */
+function clip(v: unknown, max: number): string | undefined {
+  const s = str(v).trim()
+  return s ? s.slice(0, max) : undefined
+}
+/** Copy the named string fields into `to`, capped, only when present. */
+function copyCapped(from: AnyBlock, to: AnyBlock, caps: Record<string, number>): void {
+  for (const [key, max] of Object.entries(caps)) {
+    const v = clip(from[key], max)
+    if (v) to[key] = v
+  }
+}
+/** http(s) URLs only; anything else (javascript:, data:, garbage) is dropped, never rendered. */
+function safeUrl(v: unknown): string | undefined {
+  const s = clip(v, 500)
+  if (!s) return undefined
+  try {
+    const u = new URL(s)
+    return u.protocol === 'https:' || u.protocol === 'http:' ? s : undefined
+  } catch {
+    return undefined
+  }
+}
+/** Images are stricter than links: https only. */
+function safeImage(v: unknown): string | undefined {
+  const s = safeUrl(v)
+  return s?.startsWith('https:') ? s : undefined
+}
+
+const TONES: Record<string, NonNullable<GenBlock['tone']>> = { accent: 'accent', success: 'success', warning: 'warning', danger: 'danger', neutral: 'neutral' }
+const DRAFT_KINDS: Record<string, NonNullable<GenBlock['draftKind']>> = { email: 'email', message: 'message', post: 'post', note: 'note' }
+const FIELD_TYPES: Record<string, GenField['type']> = {
+  text: 'text', textarea: 'textarea', number: 'number', date: 'date', time: 'time',
+  select: 'select', toggle: 'toggle', chips: 'chips', rating: 'rating',
+}
+
+/** Form fields: a valid field needs a name and a label; unknown types fall back to text. */
+function genFields(v: unknown): GenField[] | undefined {
+  const arr = list(v)
+  if (!arr) return undefined
+  const out: GenField[] = []
+  for (const raw of arr) {
+    if (out.length >= 12) break
+    const f = obj(raw)
+    if (!f) continue
+    const name = clip(alias(f, ['name', 'key', 'id']), 60)
+    const label = clip(alias(f, ['label', 'title', 'name']), 60)
+    if (!name || !label) continue
+    const type = FIELD_TYPES[str(f.type ?? 'text').toLowerCase().trim()] ?? 'text'
+    const field: GenField = { name, label, type }
+    copyCapped(f, field as unknown as AnyBlock, { placeholder: 120, hint: 200 })
+    if (f.required === true) field.required = true
+    const opts = list(f.options ?? f.choices)
+    if (opts?.length) {
+      const clean = opts.slice(0, 12).map((o) => {
+        const oo = obj(o)
+        if (!oo) return { value: clip(o, 60), label: clip(o, 60) }
+        return { value: clip(alias(oo, ['value', 'id', 'key']), 60), label: clip(alias(oo, ['label', 'title', 'name', 'value']), 60) }
+      }).filter((o): o is { value: string; label: string } => !!o.value && !!o.label)
+      if (clean.length) field.options = clean
+    }
+    const val = f.value ?? f.default
+    if (type === 'toggle') field.value = val === true || val === 'true' || val === 1 || val === '1'
+    else if (type === 'number' || type === 'rating') {
+      const n = finite(val)
+      if (n !== undefined) field.value = type === 'rating' ? Math.min(5, Math.max(0, n)) : n
+    } else if (typeof val === 'string' && val.trim() !== '') field.value = val.slice(0, 4000)
+    out.push(field)
+  }
+  return out.length ? out : undefined
+}
+
+/** Poll options: `{label, hint}` list, 8 max, strings accepted as bare labels. */
+function genOptions(v: unknown): { label: string; hint?: string }[] {
+  const arr = list(v)
+  if (!arr) return []
+  const out: { label: string; hint?: string }[] = []
+  for (const o of arr) {
+    if (out.length >= 8) break
+    const oo = obj(o)
+    const label = oo ? clip(alias(oo, ['label', 'title', 'text', 'name']), 60) : clip(o, 60)
+    if (!label) continue
+    const hint = oo ? clip(oo.hint, 120) : undefined
+    out.push(hint ? { label, hint } : { label })
+  }
+  return out
+}
+
+/** Accept the new block types only when required data is present; returns null to drop the block. */
+function sanitizeGen(b: AnyBlock, type: string): AnyBlock | null {
+  switch (type) {
+    case 'confirm': {
+      const title = clip(b.title, 120)
+      if (!title) return null
+      const o: AnyBlock = { title }
+      copyCapped(b, o, { text: 4000, confirmLabel: 60, confirmSend: 4000, cancelLabel: 60, cancelSend: 4000 })
+      const pairs = entries(alias(b, ['pairs', 'details']))?.slice(0, 12)
+        .map((p) => ({ k: clip(p.k ?? p.label, 60), v: clip(p.v ?? p.value, 500) }))
+        .filter((p): p is { k: string; v: string } => !!p.k && !!p.v)
+      if (pairs?.length) o.pairs = pairs
+      const tone = TONES[str(b.tone).toLowerCase().trim()]
+      if (tone) o.tone = tone
+      if (b.danger === true) o.danger = true
+      return o
+    }
+    case 'draft': {
+      const title = clip(b.title, 120)
+      const text = clip(alias(b, ['text', 'body', 'message', 'content']), 4000)
+      if (!title || !text) return null
+      const o: AnyBlock = { title, text }
+      copyCapped(b, o, { to: 200, subject: 200, confirmLabel: 60, confirmSend: 4000 })
+      // Headers go into a line-based message: a newline in `to`/`subject` would forge lines.
+      if (o.to) o.to = String(o.to).replace(/\s+/g, ' ')
+      if (o.subject) o.subject = String(o.subject).replace(/\s+/g, ' ')
+      const kind = DRAFT_KINDS[str(b.draftKind).toLowerCase().trim()]
+      if (kind) o.draftKind = kind
+      return o
+    }
+    case 'form': {
+      const title = clip(b.title, 120)
+      const fields = genFields(b.fields)
+      if (!title || !fields) return null
+      const o: AnyBlock = { title, fields }
+      copyCapped(b, o, { description: 4000, submitLabel: 60, send: 4000 })
+      return o
+    }
+    case 'poll': {
+      const title = clip(b.title, 120)
+      const options = genOptions(b.options ?? b.choices)
+      if (!title || options.length < 2) return null
+      const o: AnyBlock = { title, options }
+      copyCapped(b, o, { description: 4000, submitLabel: 60 })
+      if (b.multiple === true) o.multiple = true
+      return o
+    }
+    case 'event': {
+      const title = clip(b.title, 120)
+      const at = clip(alias(b, ['at', 'date', 'start', 'when', 'time']), 120)
+      if (!title || !at) return null
+      const o: AnyBlock = { title, at }
+      copyCapped(b, o, { end: 120, place: 200, text: 4000 })
+      const attendees = asArray<unknown>(b.attendees).map((a) => clip(a, 60)).filter((a): a is string => !!a).slice(0, 12)
+      if (attendees?.length) o.attendees = attendees
+      const url = safeUrl(b.url)
+      if (url) o.url = url
+      return o
+    }
+    case 'product': {
+      const title = clip(b.title, 120)
+      if (!title) return null
+      const o: AnyBlock = { title }
+      copyCapped(b, o, { text: 4000, price: 60, badge: 40, hint: 120, send: 4000 })
+      const image = safeImage(b.image)
+      if (image) o.image = image
+      const url = safeUrl(b.url)
+      if (url) o.url = url
+      const rating = finite(b.rating)
+      if (rating !== undefined) o.rating = Math.min(5, Math.max(0, rating))
+      return o
+    }
+    case 'weather': {
+      const title = clip(b.title, 120)
+      if (!title) return null
+      const num = finite(b.value)
+      const value = num ?? clip(b.value, 60)
+      if (value === undefined) return null
+      const o: AnyBlock = { title, value }
+      copyCapped(b, o, { condition: 60, hint: 120 })
+      const unit = str(b.unit).toUpperCase().trim()
+      if (unit === 'C' || unit === 'F') o.unit = unit
+      const days: NonNullable<GenBlock['days']> = []
+      for (const d of list(b.days)?.slice(0, 12) ?? []) {
+        const dd = obj(d) ?? {}
+        const label = clip(dd.label ?? dd.day ?? dd.name, 60)
+        const hi = finite(dd.hi ?? dd.high ?? dd.max)
+        if (!label || hi === undefined) continue
+        const lo = finite(dd.lo ?? dd.low ?? dd.min)
+        const condition = clip(dd.condition, 60)
+        days.push({ label, hi, ...(lo !== undefined ? { lo } : {}), ...(condition ? { condition } : {}) })
+      }
+      if (days.length) o.days = days
+      return o
+    }
+    case 'contact': {
+      const title = clip(alias(b, ['title', 'name']), 120)
+      if (!title) return null
+      const o: AnyBlock = { title }
+      copyCapped(b, o, { text: 4000, email: 200, phone: 60 })
+      const url = safeUrl(b.url)
+      if (url) o.url = url
+      const image = safeImage(b.image)
+      if (image) o.image = image
+      return o
+    }
+    default:
+      return b
+  }
 }
 
 /** Canonicalize the field spellings models actually emit (latitude/longitude, headers/data, items/tasks…). */
@@ -319,7 +565,10 @@ function normalizeBlocks(blocks: AnyBlock[]): GenBlock[] {
     // `handoff` is the agent-friendly alias for the browser card.
     if (type === 'handoff') type = 'browser'
     if (!KNOWN[type]) continue
-    out.push({ ...(normalizeBlock(b, type as GenBlock['type']) as unknown as GenBlock), type: type as GenBlock['type'] })
+    // New action/display cards are validated (required data, caps, http(s) URLs) before they render.
+    const clean = sanitizeGen(b, type)
+    if (!clean) continue
+    out.push({ ...(normalizeBlock(clean, type as GenBlock['type']) as unknown as GenBlock), type: type as GenBlock['type'] })
   }
   return out
 }

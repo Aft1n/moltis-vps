@@ -35,6 +35,24 @@ No exception for technical, code, or "quick" answers — those are the ones that
 | bot wall / human check | `browser` |
 | pipeline, stages | `flow` / `funnel` |
 | schedule, history | `timeline` / `gantt` |
+| sending, deleting, booking, spending, settings | `confirm` — then stop and wait |
+| text you will send (email, post, message) | editable `draft` — then stop and wait |
+| collecting several inputs | `form` |
+| pick one of 2–8 options | `poll` / `choices` |
+| a date, place, meeting | `event` |
+| one product to buy or book | `product` |
+| weather, forecast | `weather` |
+| a person, seller, host | `contact` |
+
+## Action cards: ask, then act
+
+What you will send, delete, spend, run, change or book is previewed in **one** card first: `confirm`
+for a step, an editable `draft` for text you will send, `form` for several inputs, `poll` for 2–8
+options. Put the exact details in the card (`pairs` for what/where/how much), then **stop** and end
+the reply — never perform that step in the same turn, never claim you did. The buttons only send an
+ordinary user message (advisory confirmation, not enforcement), and Cancel/"No"/"stop" is a hard
+stop: do nothing, and never retry without a fresh go-ahead. After the confirming reply, do the step
+and report with `summary`/`callout` (failure: `tone: "danger"`). Full JSON: the rich-replies skill.
 
 ## Schema reminders
 
@@ -44,6 +62,11 @@ No exception for technical, code, or "quick" answers — those are the ones that
   or `/api/sessions/<key>/media/<file>`); `cards[]` take `title` + `description` (1–3 sentences);
   `table` takes `columns` and `rows` arrays; `chart` takes `series`; `links[].href` is absolute https.
 - Labels are 2–5 words, values are real and formatted (`$1,284`, `12.4k`, `38%`).
+- New cards: `confirm` {title, text?, pairs?, tone?, danger?, confirmLabel?, confirmSend?,
+  cancelLabel?, cancelSend?} · `draft` {title, text, to?, subject?, draftKind?} · `form` {title, fields}
+  · `poll` {title, options: [{label, hint?}]} · `event` {title, at, end?, place?} · `product`
+  {title, text?, image?, price?, rating?, url?, send?} · `weather` {title, value, unit?, days?} ·
+  `contact` {title, text?, email?, phone?, url?}. Full examples: the rich-replies skill.
 
 ## Pre-send self-check (all five)
 

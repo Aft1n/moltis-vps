@@ -4,6 +4,15 @@
 import type { GenBlock, GenTreeNode } from '~/utils/genui'
 import { useSessions } from '~/api/sessions'
 import { normalizeBrowserUrl } from '~/utils/browser'
+import { genBlockId, useGenResolved } from '~/composables/useGenResolved'
+import GenConfirm from '~/components/chat/gen/GenConfirm.vue'
+import GenDraft from '~/components/chat/gen/GenDraft.vue'
+import GenForm from '~/components/chat/gen/GenForm.vue'
+import GenPoll from '~/components/chat/gen/GenPoll.vue'
+import GenEvent from '~/components/chat/gen/GenEvent.vue'
+import GenProduct from '~/components/chat/gen/GenProduct.vue'
+import GenWeather from '~/components/chat/gen/GenWeather.vue'
+import GenContact from '~/components/chat/gen/GenContact.vue'
 
 const { sessions } = useSessions()
 const router = useRouter()
@@ -135,20 +144,22 @@ async function copyBrowserLink(b: GenBlock) {
 }
 
 
-const toneClass: Record<string, string> = {
-  accent: 'border-accent/40 bg-accent-soft text-accent',
-  success: 'border-success/40 bg-success-soft text-success',
-  warning: 'border-warning/40 bg-warning-soft text-warning',
-  danger: 'border-danger/40 bg-danger-soft text-danger',
-  neutral: 'border-line bg-surface-2 text-muted',
+const calloutBorder: Record<string, string> = {
+  accent: 'border-accent/40',
+  success: 'border-success/40',
+  warning: 'border-warning/40',
+  danger: 'border-danger/40',
+  neutral: 'border-line',
 }
 const toneIcons: Record<string, string> = {
+  accent: 'lucide:lightbulb',
   success: 'lucide:check-circle-2',
   warning: 'lucide:alert-triangle',
   danger: 'lucide:x-circle',
   neutral: 'lucide:info',
 }
 const toneChips: Record<string, string> = {
+  accent: 'bg-accent-soft text-accent',
   success: 'bg-success-soft text-success',
   warning: 'bg-warning-soft text-warning',
   danger: 'bg-danger-soft text-danger',
@@ -242,6 +253,26 @@ function safeBlock(b: GenBlock): GenBlock {
   return o as unknown as GenBlock
 }
 const blocks = computed(() => props.blocks.map(safeBlock))
+
+// Answered-card memory is keyed per chat, so the same card in two chats stays independent.
+const route = useRoute()
+const chatKey = computed(() => {
+  const m = route.path.match(/^\/c\/([^/]+)/)
+  if (!m) return 'main'
+  try { return decodeURIComponent(m[1]!) } catch { return m[1]! }
+})
+const blockIds = computed(() => blocks.value.map((b) => genBlockId(chatKey.value, b)))
+const genResolved = useGenResolved()
+/** `@new …` chips start a fresh chat and stay reusable; every other chip/choice answers its card once. */
+const reusable = (send?: string) => !!send?.startsWith('@new ')
+function pick(i: number, label: string, send: string) {
+  if (reusable(send)) { emit('action', send); return }
+  const id = blockIds.value[i]!
+  if (genResolved.get(id)) return
+  genResolved.resolve(id, { label, outcome: 'done' })
+  emit('action', send)
+}
+const pickedLabel = (i: number) => genResolved.get(blockIds.value[i]!)?.label
 
 interface FlowCell { label: string; kind: string; out: { label: string; hint: string }[] }
 function flowLayers(b: GenBlock): FlowCell[][] {
@@ -535,7 +566,7 @@ function matrixDots(b: GenBlock) {
     })
 }
 
-const donutTotal = computed(() => (blocks.value.flatMap((b) => b.segments ?? []).reduce((n, seg) => n + (seg.value || 0), 0)))
+const segTotal = (segments: { value: number }[]) => segments.reduce((n, seg) => n + (seg.value || 0), 0)
 function donutArcs(segments: { label: string; value: number; color?: string }[]) {
   const total = segments.reduce((n, s) => n + (s.value || 0), 0) || 1
   let at = 0
@@ -546,14 +577,16 @@ function donutArcs(segments: { label: string; value: number; color?: string }[])
     return arc
   })
 }
-function heatLevel(v: number | null | undefined) {
-  if (v == null) return 'bg-surface-2'
-  if (v <= 0) return 'bg-surface-2'
-  if (v < 25) return 'bg-accent/20'
-  if (v < 50) return 'bg-accent/40'
-  if (v < 75) return 'bg-accent/65'
+// Levels are relative to the block's own peak, so small counts (0–9) still show contrast.
+function heatLevel(v: number | null | undefined, max: number) {
+  if (v == null || v <= 0) return 'bg-surface-3'
+  const f = v / Math.max(1, max)
+  if (f < 0.25) return 'bg-accent/20'
+  if (f < 0.5) return 'bg-accent/40'
+  if (f < 0.75) return 'bg-accent/65'
   return 'bg-accent'
 }
+const heatMax = (b: GenBlock) => Math.max(0, ...(b.cells ?? []).map((c) => Number(c.value) || 0))
 function osmSrc(b: GenBlock) {
   const zoom = b.zoom ?? 12
   if (typeof b.lat === 'number' && typeof b.lon === 'number') {
@@ -625,20 +658,21 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
   <div :class="['flex flex-col', variant === 'a2ui' ? 'gap-2' : 'gap-2.5']">
     <template v-for="(b, i) in blocks" :key="i">
       <!-- stat tiles -->
-      <div v-if="b.type === 'stat'" class="flex items-end gap-3 rounded-2xl border border-line bg-surface-2/60 px-4 py-3">
-        <div class="min-w-0">
-          <p class="text-[12px] font-medium tracking-wide text-muted uppercase">{{ b.label || b.title }}</p>
-          <p class="mt-0.5 text-2xl font-semibold tracking-tight text-fg tabular-nums">{{ b.value }}</p>
-          <p v-if="b.hint" class="mt-0.5 text-[12px] text-faint">{{ b.hint }}</p>
+      <div v-if="b.type === 'stat'" class="rounded-2xl border border-line bg-surface-2/50 px-4 py-3.5">
+        <div class="flex items-center justify-between gap-3">
+          <p class="min-w-0 truncate text-[13px] text-muted">{{ b.label || b.title }}</p>
+          <span v-if="typeof b.trend === 'number'" :class="['inline-flex h-6 shrink-0 items-center gap-1 rounded-pill px-2 text-[12px] font-medium tabular-nums', b.trend >= 0 ? 'bg-success-soft text-success' : 'bg-danger-soft text-danger']">
+            <Icon :name="b.trend >= 0 ? 'lucide:trending-up' : 'lucide:trending-down'" class="size-3.5" aria-hidden="true" />
+            <span class="sr-only">{{ b.trend >= 0 ? 'Up' : 'Down' }}</span>{{ Math.abs(b.trend) }}%
+          </span>
         </div>
-        <UiBadge v-if="typeof b.trend === 'number'" :tone="b.trend >= 0 ? 'success' : 'danger'" class="mb-1 ml-auto">
-          {{ b.trend >= 0 ? '↑' : '↓' }} {{ Math.abs(b.trend) }}%
-        </UiBadge>
+        <p class="mt-1 text-[28px] leading-tight font-semibold tracking-tight text-fg tabular-nums">{{ b.value }}<span v-if="b.unit" class="ml-1 text-[14px] font-normal text-muted">{{ b.unit }}</span></p>
+        <p v-if="b.hint" class="mt-0.5 text-[12px] text-faint">{{ b.hint }}</p>
       </div>
 
       <!-- charts: line / bar / spark, inline SVG -->
-      <UiCard v-else-if="b.type === 'chart'" class="p-4">
-        <p v-if="b.title" class="mb-2 text-[13px] font-medium text-fg">{{ b.title }}</p>
+      <div v-else-if="b.type === 'chart'" class="rounded-2xl border border-line bg-surface-2/50 p-4">
+        <p v-if="b.title" class="mb-3 text-[14px] font-medium text-fg">{{ b.title }}</p>
         <svg viewBox="0 0 320 120" class="h-32 w-full" role="img" :aria-label="b.title || 'chart'" preserveAspectRatio="none">
           <line v-for="g in [0, 0.5, 1]" :key="g" x1="0" :y1="8 + g * 96" x2="320" :y2="8 + g * 96" stroke="var(--c-line)" stroke-width="1" />
           <template v-if="b.kind === 'area'">
@@ -649,30 +683,31 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
           </template>
           <template v-else>
             <template v-for="(s, si) in b.series || []" :key="si">
-              <path v-if="b.kind !== 'bar'" :d="chartPath(s.values || [], 320, 96, chartScale(blocks).min, chartScale(blocks).max, b.kind).line" fill="none"
-                :stroke="s.color || colorAt(si)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" transform="translate(0 8)" />
-              <rect v-for="(bar, bi) in (b.kind === 'bar' ? chartPath(s.values || [], 320, 96, chartScale(blocks).min, chartScale(blocks).max, 'bar').bars : [])" :key="bi"
+              <!-- Scale per chart: a shared scale flattened small series next to big ones. -->
+              <path v-if="b.kind !== 'bar'" :d="chartPath(s.values || [], 320, 96, chartScale([b]).min, chartScale([b]).max, b.kind).line" fill="none"
+                :stroke="s.color || colorAt(si)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" transform="translate(0 8)" />
+              <rect v-for="(bar, bi) in (b.kind === 'bar' ? chartPath(s.values || [], 320, 96, chartScale([b]).min, chartScale([b]).max, 'bar').bars : [])" :key="bi"
                 :x="bar.x" :y="bar.y + 8" :width="bar.w" :height="bar.h" rx="2" :fill="s.color || colorAt(si)" opacity="0.85" />
             </template>
           </template>
         </svg>
-        <div class="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-faint">
-          <span v-for="(s, si) in b.series || []" :key="si" class="flex items-center gap-1.5">
-            <span class="size-2 rounded-full" :style="{ background: s.color || colorAt(si) }" />
-            {{ s.label }}<template v-if="b.unit"> · {{ b.unit }}</template>
-          </span>
-        </div>
-        <div v-if="b.labels?.length" class="mt-1 flex justify-between text-[10px] text-faint">
+        <div v-if="b.labels?.length" class="mt-1 flex justify-between text-[11px] text-faint tabular-nums">
           <span>{{ b.labels[0] }}</span><span>{{ b.labels.at(-1) }}</span>
         </div>
-      </UiCard>
+        <div class="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[12px] text-muted">
+          <span v-for="(s, si) in b.series || []" :key="si" class="flex items-center gap-1.5">
+            <span class="size-2 rounded-full" :style="{ background: s.color || colorAt(si) }" />
+            {{ s.label }}<template v-if="b.unit"><span class="text-faint"> · {{ b.unit }}</span></template>
+          </span>
+        </div>
+      </div>
 
       <!-- table -->
       <GenTable v-else-if="b.type === 'table'" :block="b" expandable class="my-0" @expand="expandedTable = b" />
 
       <!-- checklist -->
-      <UiCard v-else-if="b.type === 'checklist'" class="p-4">
-        <p v-if="b.title" class="mb-2 text-[13px] font-medium text-fg">{{ b.title }}</p>
+      <div v-else-if="b.type === 'checklist'" class="rounded-2xl border border-line bg-surface-2/50 p-4">
+        <p v-if="b.title" class="mb-3 text-[14px] font-medium text-fg">{{ b.title }}</p>
         <ul class="flex flex-col gap-2">
           <li v-for="(it, ii) in b.items || []" :key="ii" class="flex items-start gap-2.5 text-[14px]">
             <Icon :name="it.done ? 'lucide:check-circle-2' : 'lucide:circle'" :class="['mt-0.5 size-4 shrink-0', it.done ? 'text-success' : 'text-faint']" aria-hidden="true" />
@@ -680,11 +715,11 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
               <span v-if="it.hint" class="block text-[12px] text-faint">{{ it.hint }}</span></span>
           </li>
         </ul>
-      </UiCard>
+      </div>
 
       <!-- timeline -->
-      <div v-else-if="b.type === 'timeline'" class="rounded-2xl border border-line bg-surface/60 p-4">
-        <p v-if="b.title" class="mb-3 text-[13px] font-medium text-fg">{{ b.title }}</p>
+      <div v-else-if="b.type === 'timeline'" class="rounded-2xl border border-line bg-surface-2/50 p-4">
+        <p v-if="b.title" class="mb-3 text-[14px] font-medium text-fg">{{ b.title }}</p>
         <ol class="relative flex flex-col gap-3 pl-5">
           <span class="absolute top-1 bottom-1 left-[7px] w-px bg-line" aria-hidden="true" />
           <li v-for="(ev, ei) in b.events || []" :key="ei" class="relative">
@@ -697,7 +732,7 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
 
       <!-- cards -->
       <div v-else-if="b.type === 'cards'" class="grid gap-2 sm:grid-cols-2">
-        <div v-for="(c, ci) in b.cards || []" :key="ci" class="rounded-2xl border border-line bg-surface-2/60 p-3.5 transition-colors hover:border-accent/40">
+        <div v-for="(c, ci) in b.cards || []" :key="ci" :class="['rounded-2xl border border-line bg-surface-2/50 p-3.5', c.to && 'transition-colors hover:border-accent/40 hover:bg-surface-2 active:border-accent/60']">
           <div class="flex items-start gap-3">
             <Icon v-if="c.icon" :name="c.icon" class="mt-0.5 size-4.5 shrink-0 text-accent" aria-hidden="true" />
             <div class="min-w-0 flex-1">
@@ -732,23 +767,25 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
       </div>
 
       <!-- progress -->
-      <div v-else-if="b.type === 'progress'" class="rounded-2xl border border-line bg-surface-2/60 p-4">
+      <div v-else-if="b.type === 'progress'" class="rounded-2xl border border-line bg-surface-2/50 p-4">
         <div class="mb-1.5 flex items-baseline justify-between text-[13px]"><span class="text-fg">{{ b.title || b.label }}</span><span class="font-semibold text-fg tabular-nums">{{ Math.round(b.percent ?? 0) }}%</span></div>
         <UiProgress :value="b.percent ?? 0" />
         <p v-if="b.hint" class="mt-1.5 text-[12px] text-faint">{{ b.hint }}</p>
       </div>
 
       <!-- key/value -->
-      <dl v-else-if="b.type === 'kv'" class="grid gap-x-6 gap-y-1.5 rounded-2xl border border-line bg-surface/60 p-4 text-[13px] sm:grid-cols-2">
+      <dl v-else-if="b.type === 'kv'" class="grid gap-x-6 gap-y-2 rounded-2xl border border-line bg-surface-2/50 p-4 text-[13px] sm:grid-cols-[auto_1fr]">
         <template v-for="(p, pi) in b.pairs || []" :key="pi">
-          <dt class="text-faint">{{ p.k }}</dt><dd class="text-fg sm:text-right">{{ p.v }}</dd>
+          <dt class="text-muted">{{ p.k }}</dt><dd class="text-fg tabular-nums sm:text-right">{{ p.v }}</dd>
         </template>
       </dl>
 
       <!-- callout -->
-      <div v-else-if="b.type === 'callout'" :class="['flex items-start gap-2.5 rounded-2xl border px-3.5 py-3 text-[13.5px]', toneClass[b.tone || 'neutral']]">
-        <Icon :name="toneIcon(b.tone)" class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-        <div class="min-w-0"><p v-if="b.title" class="font-semibold">{{ b.title }}</p><p class="leading-relaxed">{{ b.text }}</p></div>
+      <div v-else-if="b.type === 'callout'" :class="['flex items-start gap-3 rounded-2xl border bg-surface-2/50 p-3.5 text-[13.5px]', calloutBorder[b.tone || 'neutral'] || 'border-line']">
+        <span :class="['grid size-8 shrink-0 place-items-center rounded-xl', toneChip(b.tone)]">
+          <Icon :name="toneIcon(b.tone)" class="size-4" aria-hidden="true" />
+        </span>
+        <div class="min-w-0 pt-1"><p v-if="b.title" class="text-[14px] font-medium text-fg">{{ b.title }}</p><p :class="['leading-relaxed', b.title ? 'mt-0.5 text-muted' : 'text-fg']">{{ b.text }}</p></div>
       </div>
 
       <!-- gallery: two per row on phones so a thumb stays legible, whole image never cropped -->
@@ -779,73 +816,89 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
         </a>
       </div>
 
-      <!-- quick actions: chips that send a message when clicked -->
-      <div v-else-if="b.type === 'actions'" class="flex flex-wrap gap-2">
+      <!-- quick actions: chips that send a message once; the picked chip stays marked -->
+      <div v-else-if="b.type === 'actions'" class="flex flex-wrap gap-2" role="group" :aria-label="pickedLabel(i) ? `Answered: ${pickedLabel(i)}` : 'Quick replies'">
         <button v-for="(a, ai) in b.actions || []" :key="ai" type="button"
-          class="press flex items-center gap-1.5 rounded-pill border border-line bg-surface-2/70 px-3.5 py-2 text-[13px] font-medium text-fg transition-colors hover:border-accent hover:bg-accent-soft"
+          :disabled="!!pickedLabel(i) && !reusable(a.send)"
+          :class="['flex items-center gap-1.5 rounded-pill border px-3.5 py-2 text-[13px] font-medium transition-colors',
+            pickedLabel(i) === a.label && !reusable(a.send) ? 'border-accent bg-accent-soft text-fg'
+            : pickedLabel(i) && !reusable(a.send) ? 'cursor-default border-line bg-surface-2/50 text-faint opacity-60'
+            : 'press border-line bg-surface-2/70 text-fg hover:border-accent hover:bg-accent-soft']"
           :title="a.label"
           :aria-label="`Send: ${a.label}`"
-          @click="emit('action', a.send || a.label)">
-          <Icon :name="a.icon || 'lucide:arrow-right'" class="size-3.5 text-accent" aria-hidden="true" />{{ a.label }}
+          :aria-pressed="pickedLabel(i) === a.label && !reusable(a.send) ? true : undefined"
+          @click="pick(i, a.label, a.send || a.label)">
+          <Icon :name="pickedLabel(i) === a.label && !reusable(a.send) ? 'lucide:check' : a.icon || 'lucide:arrow-right'" class="size-3.5 text-accent" aria-hidden="true" />{{ a.label }}
         </button>
       </div>
 
-      <!-- choices: expressive clickable cards -->
-      <div v-else-if="b.type === 'choices'" class="grid gap-2 sm:grid-cols-2">
+      <!-- choices: expressive clickable cards, answered once -->
+      <div v-else-if="b.type === 'choices'" class="grid gap-2 sm:grid-cols-2" role="group" :aria-label="pickedLabel(i) ? `Answered: ${pickedLabel(i)}` : 'Choices'">
         <button v-for="(c, ci) in b.choices || []" :key="ci" type="button"
-          class="press flex items-start gap-3 rounded-2xl border border-line bg-surface/70 p-3.5 text-left transition-colors hover:border-accent hover:bg-accent-soft/40"
+          :disabled="!!pickedLabel(i)"
+          :class="['flex items-start gap-3 rounded-2xl border p-3.5 text-left transition-colors',
+            pickedLabel(i) === c.title ? 'border-accent bg-accent-soft/40'
+            : pickedLabel(i) ? 'cursor-default border-line bg-surface-2/50 opacity-50'
+            : 'press border-line bg-surface-2/50 hover:border-accent hover:bg-accent-soft/40']"
           :title="c.title"
           :aria-label="c.text ? `${c.title} — ${c.text}` : c.title"
-          @click="emit('action', c.send || c.title)">
-          <Icon :name="c.icon || 'lucide:circle-dot'" class="mt-0.5 size-4.5 shrink-0 text-accent" aria-hidden="true" />
+          :aria-pressed="pickedLabel(i) === c.title ? true : undefined"
+          @click="pick(i, c.title, c.send || c.title)">
+          <Icon :name="pickedLabel(i) === c.title ? 'lucide:check-circle-2' : c.icon || 'lucide:circle-dot'" class="mt-0.5 size-4.5 shrink-0 text-accent" aria-hidden="true" />
           <span class="min-w-0"><span class="block text-[14px] font-medium text-fg">{{ c.title }}</span>
             <span v-if="c.text" class="mt-0.5 block text-[12.5px] leading-relaxed text-muted">{{ c.text }}</span></span>
         </button>
       </div>
 
       <!-- gauge: one value against a range -->
-      <div v-else-if="b.type === 'gauge'" class="rounded-2xl border border-line bg-surface-2/60 p-4">
-        <svg viewBox="0 0 200 110" class="h-28 w-full" role="img" :aria-label="b.title || 'gauge'">
-          <path d="M20,100 A80,80 0 0 1 180,100" fill="none" stroke="var(--c-line)" stroke-width="10" />
-          <path d="M20,100 A80,80 0 0 1 180,100" fill="none" stroke="var(--c-accent)" stroke-width="10"
-            :stroke-dasharray="`${(Math.min(1, Math.max(1/((b.max ?? 100)/(b.value as number ?? 0)) , 0)) * Math.PI * 80).toFixed(1)} 999`" />
+      <div v-else-if="b.type === 'gauge'" class="rounded-2xl border border-line bg-surface-2/50 p-4">
+        <p v-if="b.title" class="text-[14px] font-medium text-fg">{{ b.title }}</p>
+        <svg viewBox="0 0 200 110" class="mx-auto mt-2 h-28 w-full max-w-64" role="img" :aria-label="`${b.title || 'Gauge'}: ${b.value}${b.max ? ` of ${b.max}` : ''}`">
+          <path d="M20,100 A80,80 0 0 1 180,100" fill="none" stroke="var(--c-surface-3)" stroke-width="10" stroke-linecap="round" />
+          <path d="M20,100 A80,80 0 0 1 180,100" fill="none" stroke="var(--c-accent)" stroke-width="10" stroke-linecap="round"
+            :stroke-dasharray="`${(Math.min(1, Math.max(0, Number(b.value) / Number(b.max ?? 100) || 0)) * Math.PI * 80).toFixed(1)} 999`" />
         </svg>
-        <p class="-mt-2 text-center text-xl font-semibold text-fg tabular-nums">{{ b.value }}</p>
-        <p class="text-center text-[12px] text-faint">{{ b.title }}<template v-if="b.max"> · of {{ b.max }}</template></p>
+        <p class="-mt-3 text-center text-2xl font-semibold tracking-tight text-fg tabular-nums">{{ b.value }}</p>
+        <p v-if="b.max" class="text-center text-[12px] text-faint tabular-nums">of {{ b.max }}</p>
       </div>
 
       <!-- donut -->
-      <UiCard v-else-if="b.type === 'donut'" class="p-4">
+      <div v-else-if="b.type === 'donut'" class="rounded-2xl border border-line bg-surface-2/50 p-4">
+        <p v-if="b.title" class="mb-3 text-[14px] font-medium text-fg">{{ b.title }}</p>
         <div class="flex items-center gap-5">
           <svg viewBox="0 0 100 100" class="size-28 shrink-0" role="img" :aria-label="b.title || 'donut'">
             <circle cx="50" cy="50" r="40" fill="none" stroke="var(--c-surface-3)" stroke-width="14" />
             <circle v-for="(arc, ai) in donutArcs(b.segments || [])" :key="ai" cx="50" cy="50" r="40" fill="none" :stroke="arc.color" stroke-width="14"
               :stroke-dasharray="`${(arc.sweep / 360) * 251.3} 251.3`" :transform="`rotate(${arc.start - 90} 50 50)`" />
-            <text x="50" y="54" text-anchor="middle" class="fill-current text-fg" font-size="16" font-weight="600">{{ donutTotal }}</text>
+            <text x="50" y="55" text-anchor="middle" fill="var(--c-fg)" font-size="16" font-weight="600" style="font-variant-numeric: tabular-nums">{{ segTotal(b.segments || []) }}</text>
           </svg>
-          <ul class="flex min-w-0 flex-col gap-1.5 text-[13px]">
+          <ul class="flex min-w-0 flex-1 flex-col gap-1.5 text-[13px]">
             <li v-for="(arc, ai) in donutArcs(b.segments || [])" :key="ai" class="flex items-center gap-2">
-              <span class="size-2.5 rounded-full" :style="{ background: arc.color }" /><span class="truncate text-fg">{{ arc.label }}</span>
-              <span class="ml-auto pl-2 text-faint tabular-nums">{{ Math.round((arc.value / donutTotal) * 100) }}%</span>
+              <span class="size-2.5 shrink-0 rounded-full" :style="{ background: arc.color }" /><span class="truncate text-fg">{{ arc.label }}</span>
+              <span class="ml-auto pl-2 text-faint tabular-nums">{{ Math.round((arc.value / (segTotal(b.segments || []) || 1)) * 100) }}%</span>
             </li>
           </ul>
         </div>
-        <p v-if="b.title" class="mt-2 text-[13px] font-medium text-fg">{{ b.title }}</p>
-      </UiCard>
+      </div>
 
-      <!-- heatmap: weeks × weekdays -->
-      <UiCard v-else-if="b.type === 'heatmap'" class="p-4">
-        <div class="flex justify-between"><p class="text-[13px] font-medium text-fg">{{ b.title }}</p><span class="text-[11px] text-faint">less → more</span></div>
-        <div class="mt-2 grid grid-cols-7 gap-1">
-          <span v-for="d in ['M','T','W','T','F','S','S']" :key="d" class="text-center text-[10px] text-faint">{{ d }}</span>
-          <span v-for="(cell, ci) in b.cells || []" :key="ci" :class="['aspect-square rounded-[4px]', heatLevel(cell.value)]" :title="cell.value == null ? 'No data' : String(cell.value)" />
+      <!-- heatmap: weeks × weekdays, fixed-size cells so wide screens don't blow them up -->
+      <div v-else-if="b.type === 'heatmap'" class="rounded-2xl border border-line bg-surface-2/50 p-4">
+        <p v-if="b.title" class="mb-3 text-[14px] font-medium text-fg">{{ b.title }}</p>
+        <div class="grid w-max grid-cols-[repeat(7,1.5rem)] gap-1">
+          <span v-for="(d, di) in ['M','T','W','T','F','S','S']" :key="di" class="text-center text-[10px] text-faint" aria-hidden="true">{{ d }}</span>
+          <span v-for="(cell, ci) in b.cells || []" :key="ci" :class="['size-6 rounded-md', heatLevel(cell.value, heatMax(b))]" :title="cell.value == null ? 'No data' : String(cell.value)" />
         </div>
-      </UiCard>
+        <div class="mt-3 flex items-center gap-1 text-[11px] text-faint" aria-hidden="true">
+          <span class="mr-1">Less</span>
+          <span v-for="lvl in ['bg-surface-3', 'bg-accent/20', 'bg-accent/40', 'bg-accent/65', 'bg-accent']" :key="lvl" :class="['size-3 rounded-[3px]', lvl]" />
+          <span class="ml-1">More</span>
+        </div>
+      </div>
 
       <!-- kanban -->
       <div v-else-if="b.type === 'kanban'" class="grid gap-2 overflow-x-auto sm:grid-cols-3">
         <div v-for="(col, ci) in kanbanColumns(b)" :key="ci" class="min-w-44 rounded-2xl border border-line bg-surface/60 p-3">
-          <p class="mb-2 flex items-center justify-between text-[12px] font-semibold tracking-wide text-faint uppercase">{{ col.title }}<span class="text-fg">{{ col.items.length }}</span></p>
+          <p class="mb-2 flex items-center justify-between text-[13px] font-medium text-fg">{{ col.title }}<span class="text-[12px] font-normal text-faint tabular-nums">{{ col.items.length }}</span></p>
           <div class="flex flex-col gap-1.5">
             <p v-for="(it, ii) in col.items" :key="ii" class="rounded-xl border border-line bg-surface-2/70 px-2.5 py-1.5 text-[12.5px] text-fg">{{ it }}</p>
           </div>
@@ -853,13 +906,13 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
       </div>
 
       <!-- flow: layered process boxes with arrows -->
-      <div v-else-if="b.type === 'flow'" class="rounded-2xl border border-line bg-surface/60 p-3">
-        <p v-if="b.title" class="mb-2 text-[13px] font-medium text-fg">{{ b.title }}</p>
+      <div v-else-if="b.type === 'flow'" class="rounded-2xl border border-line bg-surface-2/50 p-4">
+        <p v-if="b.title" class="mb-3 text-[14px] font-medium text-fg">{{ b.title }}</p>
         <div class="flex gap-2 overflow-x-auto pb-1">
           <div v-for="(layer, li) in flowLayers(b)" :key="li" class="flex min-w-36 flex-1 flex-col gap-2">
             <div v-for="(n, ni) in layer" :key="ni" class="rounded-xl border border-line bg-surface-2/70 px-2.5 py-2">
               <p class="text-[12.5px] font-medium text-fg">{{ n.label }}</p>
-              <p v-if="n.kind" class="text-[10.5px] tracking-wide text-faint uppercase">{{ n.kind }}</p>
+              <p v-if="n.kind" class="text-[11px] text-faint">{{ n.kind }}</p>
               <p v-for="(o, oi) in n.out" :key="oi" class="mt-1 flex gap-1 text-[11px] text-muted">
                 <span class="shrink-0 text-accent" aria-hidden="true">→</span>
                 <span class="min-w-0 truncate">{{ o.label }}<template v-if="o.hint"> · {{ o.hint }}</template></span>
@@ -870,8 +923,8 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
       </div>
 
       <!-- funnel: taper bars with conversion -->
-      <div v-else-if="b.type === 'funnel'" class="rounded-2xl border border-line bg-surface/60 p-4">
-        <p v-if="b.title" class="mb-2.5 text-[13px] font-medium text-fg">{{ b.title }}</p>
+      <div v-else-if="b.type === 'funnel'" class="rounded-2xl border border-line bg-surface-2/50 p-4">
+        <p v-if="b.title" class="mb-3 text-[14px] font-medium text-fg">{{ b.title }}</p>
         <div class="flex flex-col gap-1.5">
           <div v-for="(s, si) in funnelRows(b)" :key="si" class="flex items-center gap-2">
             <span class="w-20 shrink-0 truncate text-[12px] text-muted">{{ s.label }}</span>
@@ -885,8 +938,8 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
       </div>
 
       <!-- treemap: squarified area proportions -->
-      <UiCard v-else-if="b.type === 'treemap'" class="p-4">
-        <p v-if="b.title" class="mb-2 text-[13px] font-medium text-fg">{{ b.title }}</p>
+      <div v-else-if="b.type === 'treemap'" class="rounded-2xl border border-line bg-surface-2/50 p-4">
+        <p v-if="b.title" class="mb-3 text-[14px] font-medium text-fg">{{ b.title }}</p>
         <svg viewBox="0 0 320 180" class="h-44 w-full" role="img" :aria-label="b.title || 'Treemap'">
           <g v-for="(t, ti) in treemapRects(b)" :key="ti">
             <rect :x="t.x" :y="t.y" :width="Math.max(0, t.w)" :height="Math.max(0, t.h)" rx="3" :fill="t.color" fill-opacity="0.26" stroke="var(--c-bg)" stroke-width="1" />
@@ -894,22 +947,22 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
             <text v-if="t.w > 34 && t.h > 28" :x="t.x + 5" :y="t.y + 26" fill="var(--c-muted)" font-size="9">{{ t.value }}</text>
           </g>
         </svg>
-      </UiCard>
+      </div>
 
       <!-- radar: spider chart -->
-      <UiCard v-else-if="b.type === 'radar'" class="p-4">
-        <p v-if="b.title" class="mb-1 text-[13px] font-medium text-fg">{{ b.title }}</p>
+      <div v-else-if="b.type === 'radar'" class="rounded-2xl border border-line bg-surface-2/50 p-4">
+        <p v-if="b.title" class="mb-3 text-[14px] font-medium text-fg">{{ b.title }}</p>
         <svg viewBox="0 0 240 236" class="h-56 w-full" role="img" :aria-label="b.title || 'Radar'">
           <polygon v-for="(ring, ri) in radarPlot(b).rings" :key="ri" :points="ring.points" fill="none" stroke="var(--c-line)" stroke-width="1" />
           <line v-for="(ln, li) in radarPlot(b).spokes" :key="`s${li}`" :x1="ln.x1" :y1="ln.y1" :x2="ln.x2" :y2="ln.y2" stroke="var(--c-line)" stroke-width="1" />
           <polygon :points="radarPlot(b).polygon" fill="var(--c-accent)" fill-opacity="0.26" stroke="var(--c-accent)" stroke-width="2" stroke-linejoin="round" />
           <text v-for="(t, ti) in radarPlot(b).labels" :key="`t${ti}`" :x="t.x" :y="t.y" :text-anchor="t.anchor" fill="var(--c-muted)" font-size="9.5">{{ t.text }}</text>
         </svg>
-      </UiCard>
+      </div>
 
       <!-- scatter: points with axes -->
-      <UiCard v-else-if="b.type === 'scatter'" class="p-4">
-        <p v-if="b.title" class="mb-2 text-[13px] font-medium text-fg">{{ b.title }}</p>
+      <div v-else-if="b.type === 'scatter'" class="rounded-2xl border border-line bg-surface-2/50 p-4">
+        <p v-if="b.title" class="mb-3 text-[14px] font-medium text-fg">{{ b.title }}</p>
         <div class="overflow-x-auto">
           <svg viewBox="0 0 320 152" class="h-44 w-full min-w-64" role="img" :aria-label="b.title || 'Scatter'">
             <line v-for="(t, ti) in scatterPlot(b).yticks" :key="`yg${ti}`" x1="34" :y1="t.y" x2="312" :y2="t.y" stroke="var(--c-line)" stroke-width="1" />
@@ -923,11 +976,11 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
             <span class="size-2 rounded-full" :style="{ background: g.color || colorAt(gi) }" />{{ g.label }}
           </span>
         </div>
-      </UiCard>
+      </div>
 
       <!-- waterfall: cumulative change per step -->
-      <UiCard v-else-if="b.type === 'waterfall'" class="p-4">
-        <p v-if="b.title" class="mb-1 text-[13px] font-medium text-fg">{{ b.title }}</p>
+      <div v-else-if="b.type === 'waterfall'" class="rounded-2xl border border-line bg-surface-2/50 p-4">
+        <p v-if="b.title" class="mb-3 text-[14px] font-medium text-fg">{{ b.title }}</p>
         <svg viewBox="0 0 320 150" class="h-40 w-full" role="img" :aria-label="b.title || 'Waterfall'">
           <line x1="0" :y1="waterfallPlot(b).zero" x2="320" :y2="waterfallPlot(b).zero" stroke="var(--c-line)" stroke-width="1" />
           <g v-for="(bar, bi) in waterfallPlot(b).bars" :key="bi">
@@ -936,10 +989,10 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
             <text :x="bar.center" y="142" text-anchor="middle" fill="var(--c-faint)" font-size="9">{{ bar.short }}</text>
           </g>
         </svg>
-      </UiCard>
+      </div>
 
       <!-- bullet: one KPI against a target -->
-      <UiCard v-else-if="b.type === 'bullet'" class="p-4">
+      <div v-else-if="b.type === 'bullet'" class="rounded-2xl border border-line bg-surface-2/50 p-4">
         <div class="flex items-baseline justify-between gap-2">
           <p class="min-w-0 truncate text-[12px] text-muted">{{ b.title }}</p>
           <p class="shrink-0 text-[15px] font-semibold text-fg tabular-nums">{{ b.value }}<span class="text-[11px] font-normal text-faint"> / {{ b.max ?? 100 }}</span></p>
@@ -949,11 +1002,11 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
           <span v-if="typeof b.target === 'number'" class="absolute inset-y-0 w-0.5 bg-fg" :style="{ left: `${Math.min(100, (b.target / Math.max(1, Number(b.max ?? 100))) * 100)}%` }" />
         </div>
         <p v-if="b.hint" class="mt-1.5 text-[11.5px] text-faint">{{ b.hint }}<template v-if="typeof b.target === 'number'"> · target {{ b.target }}</template></p>
-      </UiCard>
+      </div>
 
       <!-- tree: indented hierarchy -->
-      <div v-else-if="b.type === 'tree'" class="rounded-2xl border border-line bg-surface/60 p-4">
-        <p v-if="b.title" class="mb-2 text-[13px] font-medium text-fg">{{ b.title }}</p>
+      <div v-else-if="b.type === 'tree'" class="rounded-2xl border border-line bg-surface-2/50 p-4">
+        <p v-if="b.title" class="mb-3 text-[14px] font-medium text-fg">{{ b.title }}</p>
         <ul class="flex flex-col gap-0.5">
           <li v-for="(r, ri) in treeRows(b.root)" :key="ri" class="flex items-center gap-1" :style="{ paddingLeft: `${r.depth * 16}px` }">
             <span v-if="r.depth" class="w-3 shrink-0 font-mono text-[11px] text-faint" aria-hidden="true">{{ r.last ? '└' : '├' }}</span>
@@ -963,8 +1016,8 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
       </div>
 
       <!-- stepper: numbered progress -->
-      <div v-else-if="b.type === 'stepper'" class="overflow-x-auto rounded-2xl border border-line bg-surface/60 p-4">
-        <p v-if="b.title" class="mb-2.5 text-[13px] font-medium text-fg">{{ b.title }}</p>
+      <div v-else-if="b.type === 'stepper'" class="overflow-x-auto rounded-2xl border border-line bg-surface-2/50 p-4">
+        <p v-if="b.title" class="mb-3 text-[14px] font-medium text-fg">{{ b.title }}</p>
         <div class="flex min-w-max items-start">
           <div v-for="(s, si) in b.steps || []" :key="si" class="flex min-w-24 flex-col items-center">
             <div class="flex w-full items-center">
@@ -980,8 +1033,8 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
       </div>
 
       <!-- comparison: two sides plus a verdict -->
-      <UiCard v-else-if="b.type === 'comparison'" class="p-4">
-        <p v-if="b.title" class="mb-2 text-[13px] font-medium text-fg">{{ b.title }}</p>
+      <div v-else-if="b.type === 'comparison'" class="rounded-2xl border border-line bg-surface-2/50 p-4">
+        <p v-if="b.title" class="mb-3 text-[14px] font-medium text-fg">{{ b.title }}</p>
         <div class="grid gap-2 sm:grid-cols-2">
           <div class="min-w-0 rounded-xl border border-line bg-surface-2/50 p-3">
             <p class="text-[13px] font-semibold text-fg">{{ b.left?.title }}</p>
@@ -1001,7 +1054,7 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
           </div>
         </div>
         <p v-if="b.verdict" class="mt-2 rounded-xl border border-accent/40 bg-accent-soft px-3 py-2 text-[12.5px] text-fg"><span class="font-semibold">Verdict:</span> {{ b.verdict }}</p>
-      </UiCard>
+      </div>
 
       <!-- summary: quiet surface card, tone icon, headline -->
       <div v-else-if="b.type === 'summary'" class="rounded-2xl border border-line bg-surface-2/50 px-3.5 py-3">
@@ -1021,8 +1074,8 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
       </div>
 
       <!-- gantt: bars on a relative timeline -->
-      <UiCard v-else-if="b.type === 'gantt'" class="p-4">
-        <p v-if="b.title" class="mb-2 text-[13px] font-medium text-fg">{{ b.title }}</p>
+      <div v-else-if="b.type === 'gantt'" class="rounded-2xl border border-line bg-surface-2/50 p-4">
+        <p v-if="b.title" class="mb-3 text-[14px] font-medium text-fg">{{ b.title }}</p>
         <div class="flex flex-col gap-1">
           <div v-for="(row, ri) in ganttPlot(b).rows" :key="ri" class="flex items-center gap-2">
             <span class="w-24 shrink-0 truncate text-[11.5px] text-muted">{{ row.label }}</span>
@@ -1033,11 +1086,11 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
           </div>
         </div>
         <div class="mt-1 flex justify-between text-[10px] text-faint"><span>{{ ganttPlot(b).startLabel }}</span><span>{{ ganttPlot(b).endLabel }}</span></div>
-      </UiCard>
+      </div>
 
       <!-- matrix: 2×2 quadrant plot -->
-      <UiCard v-else-if="b.type === 'matrix'" class="p-4">
-        <p v-if="b.title" class="mb-1 text-[13px] font-medium text-fg">{{ b.title }}</p>
+      <div v-else-if="b.type === 'matrix'" class="rounded-2xl border border-line bg-surface-2/50 p-4">
+        <p v-if="b.title" class="mb-3 text-[14px] font-medium text-fg">{{ b.title }}</p>
         <svg viewBox="0 0 240 240" class="h-60 w-full" role="img" :aria-label="b.title || 'Matrix'">
           <rect x="20" y="20" width="100" height="100" rx="6" fill="var(--c-warning-soft)" fill-opacity="0.5" />
           <rect x="120" y="20" width="100" height="100" rx="6" fill="var(--c-danger-soft)" fill-opacity="0.5" />
@@ -1052,7 +1105,7 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
           <text x="120" y="235" text-anchor="middle" fill="var(--c-faint)" font-size="9">{{ b.xAxis || 'x' }}</text>
           <text x="9" y="120" :transform="'rotate(-90 9 120)'" text-anchor="middle" fill="var(--c-faint)" font-size="9">{{ b.yAxis || 'y' }}</text>
         </svg>
-      </UiCard>
+      </div>
 
       <!-- quote: typographic mark and attribution, no stripe -->
       <blockquote v-else-if="b.type === 'quote'" class="relative rounded-2xl border border-line bg-surface-2/40 py-3 pr-4 pl-10">
@@ -1062,7 +1115,7 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
       </blockquote>
 
       <!-- audio player -->
-      <div v-else-if="b.type === 'audio' && b.src" class="rounded-2xl border border-line bg-surface-2/60 p-3">
+      <div v-else-if="b.type === 'audio' && b.src" class="rounded-2xl border border-line bg-surface-2/50 p-4">
         <p class="mb-1.5 flex items-center gap-2 text-[12.5px] text-muted"><Icon name="lucide:volume-2" class="size-4 text-accent" aria-hidden="true" />{{ b.title || 'Audio' }}</p>
         <audio :src="b.src" controls preload="metadata" class="w-full" />
       </div>
@@ -1148,7 +1201,7 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
         </div>
         <div class="max-h-64 overflow-y-auto divide-y divide-line">
           <template v-for="row in sessionRows(b)" :key="row.divider ? `${row.key}-divider` : row.key">
-          <p v-if="row.divider" class="px-3 pt-2 pb-1 text-[10.5px] font-semibold tracking-[0.08em] text-faint uppercase">Recent</p>
+          <p v-if="row.divider" class="px-3 pt-2 pb-1 text-[11.5px] font-medium text-faint">Recent chats</p>
           <div
             v-else
             class="flex items-center gap-2.5 px-3 py-2"
@@ -1178,6 +1231,16 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
         </div>
       </div>
 
+
+      <!-- action cards and rich display cards (app/components/chat/gen); string compares keep vue-tsc happy before the union lists them -->
+      <GenConfirm v-else-if="(b.type as string) === 'confirm'" :block="b" :block-id="blockIds[i]!" @action="(t: string) => emit('action', t)" />
+      <GenDraft v-else-if="(b.type as string) === 'draft'" :block="b" :block-id="blockIds[i]!" @action="(t: string) => emit('action', t)" />
+      <GenForm v-else-if="(b.type as string) === 'form'" :block="b" :block-id="blockIds[i]!" @action="(t: string) => emit('action', t)" />
+      <GenPoll v-else-if="(b.type as string) === 'poll'" :block="b" :block-id="blockIds[i]!" @action="(t: string) => emit('action', t)" />
+      <GenEvent v-else-if="(b.type as string) === 'event'" :block="b" :block-id="blockIds[i]!" @action="(t: string) => emit('action', t)" />
+      <GenProduct v-else-if="(b.type as string) === 'product'" :block="b" :block-id="blockIds[i]!" @action="(t: string) => emit('action', t)" />
+      <GenWeather v-else-if="(b.type as string) === 'weather'" :block="b" :block-id="blockIds[i]!" @action="(t: string) => emit('action', t)" />
+      <GenContact v-else-if="(b.type as string) === 'contact'" :block="b" :block-id="blockIds[i]!" @action="(t: string) => emit('action', t)" />
 
       <!-- browser handoff: a bot wall needs the human, in a real UI browser -->
       <div v-else-if="b.type === 'browser' || b.type === 'handoff'" class="overflow-hidden rounded-2xl border border-warning/40 bg-warning-soft/40">

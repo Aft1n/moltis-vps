@@ -43,6 +43,14 @@ Choose the best-fit block for the question:
 | bot wall / human check | `browser` |
 | pipeline, stages | `flow` / `funnel` |
 | schedule, history | `timeline` / `gantt` |
+| sending, deleting, booking, spending, settings | `confirm` — then stop and wait |
+| text you will send (email, post, message) | editable `draft` — then stop and wait |
+| collecting several inputs | `form` |
+| pick one of 2–8 options | `poll` / `choices` |
+| a date, place, meeting | `event` |
+| one product to buy or book | `product` |
+| weather, forecast | `weather` |
+| a person, seller, host | `contact` |
 
 ## Pre-send self-check (all five)
 
@@ -89,6 +97,33 @@ Rules:
 - Choose the smallest widget that fits.
 - For long step-by-step work prefer `checklist` or `timeline`; for numbers over time `chart`; for comparisons `table`.
 - Links must be absolute https URLs. Images must be absolute https URLs or `/api/sessions/<key>/media/<file>`.
+- New cards are validated: `title` ≤120 chars, bodies ≤4000, labels ≤60, arrays ≤12, and any URL
+  that is not http(s) is dropped — so keep card copy short and paste no novel into JSON.
+
+## Action cards: ask, stop, then act
+
+Some steps are outbound or hard to undo — sending an email/message/post, deleting anything, spending
+money, running a risky command, changing settings, booking. For those you MUST:
+
+1. Do the safe preparation (read, search, gather, write the draft) and render **one** card: `confirm`
+   for a step, an editable `draft` when the text you will send is what matters. Put the exact details
+   in the card (`pairs` for what/where/how much), not in prose.
+2. **STOP.** End the reply after the card; do not perform the step in the same turn and do not
+   pretend you did.
+3. The user answers by tapping the card (its button sends that message) or by typing a reply. A
+   tap of Cancel, or a reply like "no", "don't", "stop", "never mind", is a **hard stop**: do
+   nothing, and say plainly that nothing happened. Never retry a cancelled step later without a
+   fresh, explicit go-ahead.
+4. Only after the confirming message arrives: perform the step, then report it with `summary` or
+   `callout` — what actually happened, where it can be seen, and how to undo it.
+
+A card is a chat message, not enforcement: its buttons only send a normal user message through the
+chat (the UI performs no side effect itself), and the confirmation is advisory — the protection
+comes from you waiting for the reply. Never describe a card as a lock, a permission gate or a
+server-side check. If the step fails after confirmation, say so with `tone: "danger"`.
+
+Collecting several inputs for one step → one `form`; choosing among 2–8 options → `poll` (structured)
+or `choices` (expressive). Once answered, the card shows what was chosen and ignores further clicks.
 
 ## Sessions picker
 
@@ -231,6 +266,87 @@ Clicking a chip sends `send` (or its label) as your next message, so use it for 
   { "title": "Fast", "text": "cheap, short answers", "send": "Use the fast model" },
   { "title": "Deep", "text": "slower, more reasoning", "send": "Use the deep model" } ] } ] }
 ```
+
+### confirm — preview a step, ask before doing it
+```ui
+{ "blocks": [ { "type": "confirm", "title": "Delete 3 old chats", "tone": "danger", "danger": true,
+  "text": "This cannot be undone.", "pairs": [ { "k": "Chats", "v": "Debug build, Friday standup, Old Cyprus trip" } ],
+  "confirmLabel": "Delete 3 chats", "confirmSend": "Delete those 3 chats.", "cancelLabel": "Keep them", "cancelSend": "No, keep them" } ] }
+```
+`pairs` show exactly what will happen. `tone`: `accent` | `warning` | `danger`, plus `danger: true` for a
+destructive step. Defaults: confirmLabel **Confirm**, confirmSend **"Yes, go ahead: &lt;title&gt;"**,
+cancelLabel **Cancel**, cancelSend **"No, don't: &lt;title&gt;"**. Use for delete/send/spend/run-settings
+steps — then stop and wait for the reply.
+
+### draft — editable text you will send
+```ui
+{ "blocks": [ { "type": "draft", "title": "Email to Sam", "draftKind": "email",
+  "to": "sam@example.com", "subject": "Launch moves to 20 October",
+  "text": "Hi Sam,\n\nThe launch moves to 20 October. Nothing else changes.\n\nThanks,\nRobin",
+  "confirmLabel": "Send email" } ] }
+```
+`draftKind`: `email` | `message` | `post` | `note`. `text` is the editable body; the user's edits are
+what comes back. The reply message is `confirmSend` (default "Send it as written below.") plus `To:`,
+`Subject:` and the edited body. Never send text you did not show in the card.
+
+### form — collect several inputs at once
+```ui
+{ "blocks": [ { "type": "form", "title": "Book the viewing", "description": "Nothing is booked until you send this.",
+  "submitLabel": "Send booking request", "send": "Book the viewing with these details",
+  "fields": [
+    { "name": "date", "label": "Date", "type": "date", "value": "2026-10-14", "required": true },
+    { "name": "time", "label": "Time", "type": "time", "value": "18:30", "required": true },
+    { "name": "people", "label": "People", "type": "select", "options": ["1", "2", "3", "4"], "value": "2" },
+    { "name": "remind", "label": "Remind me the day before", "type": "toggle", "value": true },
+    { "name": "notes", "label": "Notes", "type": "textarea", "hint": "optional" } ] } ] }
+```
+`type`: `text` | `textarea` | `number` | `date` | `time` | `select` | `toggle` | `chips` | `rating`; up to
+12 fields, each needs `name` + `label`; `options` up to 12. Submit sends `send` (or the title) plus one
+`- Label: value` line per filled field (toggles say Yes/No; empty optional fields are left out).
+
+### poll — vote on 2–8 options
+```ui
+{ "blocks": [ { "type": "poll", "title": "Which day suits the review?",
+  "options": [ { "label": "Tuesday 13 Oct", "hint": "afternoon" }, { "label": "Wednesday 14 Oct" },
+               { "label": "Thursday 15 Oct", "hint": "all day" } ],
+  "multiple": false, "submitLabel": "Vote" } ] }
+```
+2–8 options; `multiple: true` allows several picks. Submit sends `title: picked labels`.
+
+### event — a date, place, meeting or invitation
+```ui
+{ "blocks": [ { "type": "event", "title": "Design review", "at": "2026-10-15T15:00", "end": "2026-10-15T16:00",
+  "place": "Room 3 · Paphos office", "text": "Walk through the paywall and the empty states.",
+  "attendees": ["Sam", "Nadia"], "url": "https://example.com/events/design-review" } ] }
+```
+`at` accepts ISO datetime or plain text ("Friday 18:00"); `end` optional.
+
+### product — one item to consider, buy or book
+```ui
+{ "blocks": [ { "type": "product", "title": "Coral Bay boat trip, half day",
+  "text": "Two swim stops, snorkels included.", "image": "https://example.com/coral-bay.jpg",
+  "price": "€45", "rating": 4.6, "badge": "4 seats left",
+  "hint": "Latchi Boats · free cancellation to 24 h", "url": "https://example.com/trips/coral-bay",
+  "send": "Show the afternoon departure instead" } ] }
+```
+`image` must be https; `rating` is 0–5; `hint` names the seller/condition; `send` adds one optional chip.
+
+### weather — now plus a short forecast
+```ui
+{ "blocks": [ { "type": "weather", "title": "Paphos", "value": 27, "unit": "C", "condition": "Clear",
+  "hint": "sea breeze after 16:00",
+  "days": [ { "label": "Tue", "hi": 26, "lo": 18, "condition": "Hazy" },
+            { "label": "Wed", "hi": 28, "lo": 20, "condition": "Sunny" } ] } ] }
+```
+`value` is the current temperature, `unit` **C** or **F**; `days` up to 12 (the card shows five).
+
+### contact — a person, host or seller
+```ui
+{ "blocks": [ { "type": "contact", "title": "Nadia Okonkwo", "text": "Bookings · Paphos property manager",
+  "email": "nadia@example.com", "phone": "+357 99 123456", "image": "https://example.com/nadia.jpg",
+  "url": "https://example.com/team/nadia" } ] }
+```
+`text` is the role/company; `url` and `image` must be absolute http(s)/https.
 
 ### gauge / donut — one number against a scale, or a split
 ```ui
@@ -393,6 +509,8 @@ Bars taper by value; each row shows conversion against the previous stage.
 - **Sections for two topics.** Two short paragraphs need no `##` headings.
 - **Invented numbers.** Guess nothing — write "not stated" or ask; estimates go in a `callout`.
 - **A text-only wall when browsing fails.** CAPTCHA, a dead link or a timeout is not the end of the answer: deliver a `table` + three `cards` + a `map` + a `callout` from what you already know or found, and say plainly what could not be checked.
+- **Acting without asking.** Never send, delete, spend, run a risky command, change a setting or book in the same turn you announce it: show `confirm` (or an editable `draft`), then stop and wait for the reply. A card is a chat message, not a lock — say so honestly.
+- **Ignoring a cancel.** "No", "don't", "stop", Cancel, or a dismissed card is a hard stop; never perform the step later without a fresh go-ahead.
 - **Bare array or nested spec.** Emit `{ "blocks": [...] }` at the top level.
 - **Asking which chat in prose.** Use a `sessions` block with a `query` instead.
 

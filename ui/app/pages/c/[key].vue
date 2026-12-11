@@ -94,6 +94,11 @@ function onBtw(e: Event) {
 }
 onMounted(() => window.addEventListener('moltis:btw', onBtw))
 onUnmounted(() => window.removeEventListener('moltis:btw', onBtw))
+// Phones keep the toggle in the top bar (ShellTopBar): it asks for a toggle and reads the open state back.
+const canvasShared = useState('moltis-canvas-open', () => false)
+watch(canvasOpen, (v) => { canvasShared.value = v }, { immediate: true })
+useEventListener(window, 'moltis:toggle-canvas', () => { canvasOpen.value = !canvasOpen.value })
+onUnmounted(() => { canvasShared.value = false })
 const projectOpen = ref(false)
 const pendingProject = ref(typeof route.query.project === 'string' ? route.query.project : '')
 const pendingProjectLabel = computed(() => projects.value.find((p) => p.id === pendingProject.value)?.label || pendingProject.value)
@@ -421,7 +426,7 @@ function openImage(url: string, all?: { url: string; name?: string }[]) {
       </UiTooltip>
       <button
         type="button"
-        class="press relative flex h-8 shrink-0 items-center gap-1.5 rounded-pill border border-line bg-surface-2/60 px-2.5 text-[12px] font-medium text-muted transition-colors hover:border-line-strong hover:text-fg"
+        class="press relative flex h-8 shrink-0 items-center gap-1.5 rounded-pill border border-line bg-surface-2/60 px-2.5 text-[12px] font-medium text-muted transition-colors hover:border-line-strong hover:text-fg max-lg:hidden"
         aria-controls="canvas-dock"
         :aria-expanded="canvasOpen"
         :aria-label="sideCount ? `Open side panel (${sideCount} artifacts)` : 'Open side panel'"

@@ -6,6 +6,7 @@ import { errMsg } from '~/api/shared'
 import { useProjects } from '~/api/projects'
 // Explicit import: directory components otherwise auto-import as ChatChatMessageMenu.
 import ChatMessageMenu from '~/components/chat/ChatMessageMenu.vue'
+import { useBotFilter, botScope } from '~/composables/useBotFilter'
 
 const emit = defineEmits<{ navigate: [] }>()
 const route = useRoute()
@@ -17,24 +18,34 @@ const online = useOnline()
 const activeKey = computed(() => (route.path.startsWith('/c/') ? decodeURIComponent(String(route.params.key ?? '')) : ''))
 const showArchived = ref(false)
 const query = ref('')
+/** The search field shows only while searching (the parent's search button or ⌘K opens it). */
+const searchOpen = defineModel<boolean>('searching', { default: false })
 const searchInput = useTemplateRef<{ focus: () => void }>('searchInput')
-onMounted(() => window.addEventListener('moltis:focus-search', () => searchInput.value?.focus()))
+watch(searchOpen, async (open) => {
+  if (!open) { query.value = ''; return }
+  await nextTick()
+  searchInput.value?.focus()
+}, { immediate: true })
+useEventListener(window, 'moltis:focus-search', () => {
+  searchOpen.value = true
+  nextTick(() => searchInput.value?.focus())
+})
 const debounced = refDebounced(query, 250)
 const hits = shallowRef<Awaited<ReturnType<typeof search>>>([])
-const searching = ref(false)
+const searchBusy = ref(false)
 
 watch(debounced, async (q) => {
   if (!q.trim()) {
     hits.value = []
     return
   }
-  searching.value = true
+  searchBusy.value = true
   try {
     hits.value = await search(q.trim(), { includeArchived: true, limit: 30 })
   } catch (e) {
     toast.error('Search failed', errMsg(e))
   } finally {
-    searching.value = false
+    searchBusy.value = false
   }
 })
 
@@ -43,12 +54,13 @@ const isBtwSession = (s: { label: string | null }) => (s.label || '').startsWith
 const crew = useCrew()
 const agentIdOf = (s: SessionItem) => s.agentId || s.agent_id || crew.defaultId.value
 const agentName = (id: string) => crew.byId(id)?.name || id
-// Filter chips only exist when the loaded chats involve more than one agent; nothing is persisted.
-const agentFilter = ref<string | null>(null)
-const sessionAgents = computed(() => [...new Set(sessions.value.filter((s) => s.kind !== 'main' && !isBtwSession(s)).map(agentIdOf))])
-const filtering = computed(() => (sessionAgents.value.length > 1 && agentFilter.value) || null)
-const visible = computed(() => sessions.value.filter((s) => s.archived === showArchived.value && s.kind !== 'main' && !isBtwSession(s) && (!filtering.value || agentIdOf(s) === filtering.value)))
-const archivedCount = computed(() => sessions.value.filter((s) => s.archived && s.kind !== 'main' && !isBtwSession(s)).length)
+// The sidebar bots row filters the list to one bot (a team also shows its members' chats).
+const { botId } = useBotFilter()
+const bot = computed(() => crew.byId(botId.value))
+const scope = computed(() => (bot.value ? botScope(bot.value) : null))
+const inScope = (s: SessionItem) => !scope.value || scope.value.includes(agentIdOf(s))
+const visible = computed(() => sessions.value.filter((s) => s.archived === showArchived.value && s.kind !== 'main' && !isBtwSession(s) && inScope(s)))
+const archivedCount = computed(() => sessions.value.filter((s) => s.archived && s.kind !== 'main' && !isBtwSession(s) && inScope(s)).length)
 const groups = computed(() => groupByDate(visible.value))
 
 function go(key: string) {
@@ -435,24 +447,12 @@ function rel(ts: number) {
       </div>
     </div>
 
-    <div class="shrink-0 px-3 pb-2">
-      <UiInput ref="searchInput" v-model="query" icon="lucide:search" placeholder="Search chats" clearable aria-label="Search chats" class="!h-10" />
-    </div>
-    <div v-if="sessionAgents.length > 1 && !query.trim()" class="flex shrink-0 items-center gap-1.5 overflow-x-auto px-3 pb-2" role="group" aria-label="Show chats with">
-      <UiTooltip v-for="id in sessionAgents" :key="id" :text="agentFilter === id ? `${agentName(id)} · show all` : agentName(id)" side="bottom">
-        <button
-          type="button"
-          :aria-pressed="agentFilter === id"
-          :aria-label="agentName(id)"
-          :class="['press grid size-8 shrink-0 place-items-center rounded-full transition-opacity', agentFilter && agentFilter !== id ? 'opacity-45 hover:opacity-80' : '']"
-          @click="agentFilter = agentFilter === id ? null : id"
-        >
-          <UiAgentAvatar :id="id" :name="agentName(id)" :size="24" :accent="agentFilter === id" />
-        </button>
-      </UiTooltip>
+    <div v-if="searchOpen" class="flex shrink-0 items-center gap-1 px-3 pb-2">
+      <UiInput ref="searchInput" v-model="query" icon="lucide:search" placeholder="Search chats" aria-label="Search chats" autofocus class="!h-10 min-w-0 flex-1" @keydown.esc.stop="searchOpen = false" />
+      <UiIconButton icon="lucide:x" label="Close search" size="sm" @click="searchOpen = false" />
     </div>
 
-    <ChatDefaultChatCard @navigate="emit('navigate')" />
+    <ChatDefaultChatCard v-if="!bot" @navigate="emit('navigate')" />
     <div v-if="stale && online" class="flex shrink-0 items-start gap-1.5 px-3 pb-1 text-[11px] leading-tight text-faint" role="status" aria-live="polite">
       <Icon name="lucide:history" class="mt-px size-3" aria-hidden="true" />
       <span class="flex flex-col"><strong class="font-semibold text-muted">Saved</strong><span>updating…</span></span>
@@ -461,7 +461,7 @@ function rel(ts: number) {
     <div class="scroll-y min-h-0 flex-1 px-2 pb-3">
       <!-- search results -->
       <template v-if="query.trim()">
-        <div v-if="searching" class="flex flex-col gap-2 px-1 pt-1">
+        <div v-if="searchBusy" class="flex flex-col gap-2 px-1 pt-1">
           <UiSkeleton v-for="i in 4" :key="i" class="h-14" />
         </div>
         <UiEmpty v-else-if="!hits.length && debounced.trim()" compact icon="lucide:search-x" title="Nothing found" text="Try other words." />
@@ -490,6 +490,11 @@ function rel(ts: number) {
           <p class="text-sm text-muted">Couldn't load your chats.</p>
           <UiButton size="sm" variant="ghost" icon="lucide:rotate-ccw" class="mt-2" @click="refresh()">Retry</UiButton>
         </div>
+        <UiEmpty v-else-if="!visible.length && bot && !showArchived" compact icon="lucide:message-circle-dashed" :title="`No chats with ${bot.name} yet`">
+          <template #action>
+            <UiButton size="sm" variant="soft" icon="lucide:square-pen" :to="`/?agent=${encodeURIComponent(bot.id)}`" @click="emit('navigate')">Start one</UiButton>
+          </template>
+        </UiEmpty>
         <UiEmpty v-else-if="!visible.length" compact :icon="showArchived ? 'lucide:archive' : 'lucide:message-circle-dashed'" :title="showArchived ? 'No archived chats' : 'No chats yet'" :text="showArchived ? undefined : 'Say hi and it will show up here.'" />
 
         <section v-for="g in groups" :key="g.label" class="mb-2">
