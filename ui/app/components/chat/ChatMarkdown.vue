@@ -44,13 +44,19 @@ const props = defineProps<{ text: string; streaming?: boolean }>()
 const genEnabled = ref(true)
 const genVariant = ref<'native' | 'a2ui'>('native')
 const tick = ref(0)
-interface Segment { kind: 'md' | 'ui' | 'ui-error'; html?: string; blocks?: GenBlock[]; raw?: string }
+interface Segment { kind: 'md' | 'ui' | 'ui-error' | 'ui-loading'; html?: string; blocks?: GenBlock[]; raw?: string }
 const segments = computed<Segment[]>(() => {
   if (!genEnabled.value) return [{ kind: 'md', html: renderMarkdown(props.text || '') }]
   const out: Segment[] = []
-  for (const seg of splitGenUi(props.text || '')) {
+  for (const seg of splitGenUi(props.text || '', { streaming: !!props.streaming })) {
     if (seg.kind === 'md') out.push({ kind: 'md', html: renderMarkdown(seg.text) })
-    else {
+    else if (seg.kind === 'ui-loading') {
+      // While the fence is still arriving nothing of it may be shown; on a finished stream,
+      // parse/repair it (a truncated fence may still yield blocks) or fall back to the card.
+      if (props.streaming) { out.push({ kind: 'ui-loading' }); continue }
+      const blocks = parseGenUi(seg.text)
+      out.push(blocks.length ? { kind: 'ui', blocks } : { kind: 'ui-error', raw: seg.text })
+    } else {
       const blocks = parseGenUi(seg.text)
       // Never let a malformed fence leak into the prose: show a compact card instead.
       out.push(blocks.length ? { kind: 'ui', blocks } : { kind: 'ui-error', raw: seg.text })
@@ -161,6 +167,15 @@ function onError(e: Event) {
       <!-- eslint-disable-next-line vue/no-v-html -- sanitized by DOMPurify -->
       <div v-if="seg.kind === 'md'" v-html="seg.html" />
       <ChatGenUi v-else-if="seg.kind === 'ui' && seg.blocks?.length" :blocks="seg.blocks" :variant="genVariant" class="my-2" @image="(u) => emit('image', u)" @action="(t) => emit('action', t)" />
+      <div v-else-if="seg.kind === 'ui-loading'" class="my-2 rounded-2xl border border-line bg-surface-2/60 p-3.5" role="status" aria-live="polite" aria-label="Preparing visuals">
+        <p class="flex items-center gap-2 text-[12.5px] text-muted">
+          <span class="size-1.5 animate-pulse rounded-full bg-accent" aria-hidden="true" />Preparing visuals…
+        </p>
+        <span class="mt-2 flex flex-col gap-1.5" aria-hidden="true">
+          <span class="h-2 w-3/4 animate-pulse rounded-pill bg-surface-3" />
+          <span class="h-2 w-1/2 animate-pulse rounded-pill bg-surface-3" />
+        </span>
+      </div>
       <div v-else-if="seg.kind === 'ui-error'" class="my-2 flex flex-wrap items-center gap-3 rounded-2xl border border-line bg-surface-2/60 px-3.5 py-3">
         <Icon name="lucide:triangle-alert" class="size-4 shrink-0 text-warning" aria-hidden="true" />
         <span class="min-w-0 flex-1">

@@ -113,13 +113,30 @@ export interface GenUiSpec {
 export const GENUI_LANGS: Record<string, true> = { ui: true, 'moltis-ui': true, moltis_ui: true, genui: true, a2ui: true }
 
 export interface GenSegment {
-  kind: 'md' | 'ui'
-  text: string // markdown text, or raw JSON for a ui segment
+  kind: 'md' | 'ui' | 'ui-loading'
+  /** markdown text, raw JSON for a ui segment, or the partial fence while it is still arriving */
+  text: string
   lang?: string
 }
 
+/** A trailing opener that has no closing fence: english, partial language token or partial body. */
+function partialFence(tail: string, streaming: boolean): number {
+  const idx = tail.lastIndexOf('```')
+  if (idx < 0 || (idx > 0 && tail[idx - 1] !== '\n')) return -1
+  const rest = tail.slice(idx + 3)
+  const nl = rest.indexOf('\n')
+  const token = (nl >= 0 ? rest.slice(0, nl) : rest).replace(/\s+/g, '').toLowerCase()
+  const uiToken = token === ''
+    ? streaming // a bare ``` while streaming may still become a ui fence
+    : Object.keys(GENUI_LANGS).some((lang) => lang.startsWith(token))
+  if (nl < 0) return uiToken ? idx : -1
+  const body = rest.slice(nl + 1)
+  // Anyunclosed fence whose body starts as JSON may be a ui block: never expose the payload.
+  return uiToken || /^\s*[\[{]/.test(body) ? idx : -1
+}
+
 /** Split assistant text into markdown and ui-fenced segments (fences stay out of the markdown renderer). */
-export function splitGenUi(text: string): GenSegment[] {
+export function splitGenUi(text: string, opts: { streaming?: boolean } = {}): GenSegment[] {
   const out: GenSegment[] = []
   const re = /```([\w-]*)\n([\s\S]*?)(?:```|$)/g
   let last = 0
@@ -127,13 +144,25 @@ export function splitGenUi(text: string): GenSegment[] {
   while ((m = re.exec(text))) {
     const [whole, lang = '', body = ''] = m
     const closed = whole.trimEnd().endsWith('```')
-    if (!GENUI_LANGS[lang.toLowerCase()]) continue
+    const isUi = !!GENUI_LANGS[lang.toLowerCase()]
+    const looksJson = /^\s*[\[{]/.test(body)
     if (m.index > last) out.push({ kind: 'md', text: text.slice(last, m.index) })
-    // While streaming, an unclosed ui block stays hidden: the components appear when complete.
-    if (closed) out.push({ kind: 'ui', text: body, lang })
+    if (isUi) out.push(closed ? { kind: 'ui', text: body, lang } : { kind: 'ui-loading', text: body, lang })
+    else if (closed) out.push({ kind: 'md', text: whole }) // a real code fence renders as code
+    else if (looksJson) out.push({ kind: 'ui-loading', text: body, lang }) // may be UI: hide the payload
+    else out.push({ kind: 'md', text: whole })
     last = m.index + whole.length
   }
-  if (last < text.length) out.push({ kind: 'md', text: text.slice(last) })
+  const tail = text.slice(last)
+  if (tail) {
+    const cut = partialFence(tail, !!opts.streaming)
+    if (cut >= 0) {
+      if (cut > 0) out.push({ kind: 'md', text: tail.slice(0, cut) })
+      out.push({ kind: 'ui-loading', text: tail.slice(cut) })
+    } else {
+      out.push({ kind: 'md', text: tail })
+    }
+  }
   return out
 }
 
