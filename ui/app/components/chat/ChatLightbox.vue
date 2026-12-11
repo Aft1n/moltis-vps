@@ -55,7 +55,9 @@ function dist() {
   return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0
 }
 function down(e: PointerEvent) {
-  ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+  // Capture keeps the tracking outside the stage, but a synthetic pointer (tests, CDP touch)
+  // has no active pointer to capture and throws; the drag must start anyway.
+  try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId) } catch { /* no active pointer */ }
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
   animating.value = false
   last = { x: e.clientX, y: e.clientY }
@@ -87,6 +89,7 @@ function move(e: PointerEvent) {
   last = { x: e.clientX, y: e.clientY }
 }
 function up(e: PointerEvent) {
+  if (!pointers.has(e.pointerId)) return
   pointers.delete(e.pointerId)
   animating.value = true
   if (pointers.size < 2) pinchStart = 0
@@ -116,6 +119,17 @@ function up(e: PointerEvent) {
     lastTap = 0
   } else lastTap = now
 }
+// If capture failed and the finger leaves the stage, the window still sees the release.
+function endOutside(e: PointerEvent) { if (pointers.has(e.pointerId)) up(e) }
+onMounted(() => {
+  window.addEventListener('pointerup', endOutside, true)
+  window.addEventListener('pointercancel', endOutside, true)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('pointerup', endOutside, true)
+  window.removeEventListener('pointercancel', endOutside, true)
+})
+
 function wheel(e: WheelEvent) {
   e.preventDefault()
   view.scale = Math.min(6, Math.max(1, view.scale * (e.deltaY < 0 ? 1.12 : 0.89)))
@@ -135,6 +149,9 @@ function dot(i: number) {
 }
 onKeyStroke('ArrowRight', () => open.value && go(1))
 onKeyStroke('ArrowLeft', () => open.value && go(-1))
+// UiOverlay's Escape only fires while focus is inside its panel; a click on a thumbnail can
+// leave focus on the page, so the viewer listens at the window too.
+onKeyStroke('Escape', () => { if (open.value) open.value = false })
 </script>
 
 <template>
