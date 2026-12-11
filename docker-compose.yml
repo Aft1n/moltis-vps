@@ -291,6 +291,8 @@ services:
         }
         CADDY
         exec caddy run --config /tmp/Caddyfile --adapter caddyfile
+    volumes:
+      - ui-site:/srv
 
 volumes:
   ui-site:
