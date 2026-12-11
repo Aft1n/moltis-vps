@@ -8,6 +8,7 @@ import { useModels, parseModelId, withReasoning } from '~/api/models'
 import { useSessions } from '~/api/sessions'
 import { errMsg } from '~/api/shared'
 import { deriveActivity, deriveArtifacts } from '~/utils/activity'
+import { rewindPlan } from '~/utils/rewind'
 import { chatMedia, mediaList } from '~/utils/media'
 
 const route = useRoute()
@@ -238,6 +239,24 @@ async function forkFrom(m: ChatMessage) {
     await navigateTo(`/c/${encodeURIComponent(k)}`)
   })
 }
+async function rewindTo(m: ChatMessage) {
+  const plan = rewindPlan(m, chat.view.total ?? session.value?.messageCount ?? null)
+  if (!plan) return
+  const busy = status.value.replying
+  const later = `${plan.dropped} later message${plan.dropped === 1 ? '' : 's'}`
+  if (!await confirm({
+    title: 'Rewind to here?',
+    text: `Opens a new branch that ends at this message. ${later} won't be carried over; this chat and its messages stay as they are.${busy ? ' The running reply stops first.' : ''}`,
+    confirmLabel: busy ? 'Stop & rewind' : 'Rewind to branch',
+    danger: true,
+  })) return
+  run("Couldn't rewind", async () => {
+    const k = await chat.rewindTo(m, `${title.value.slice(0, 50)} (rewind)`)
+    toast.success('Rewound', 'New branch opened at this message. The original chat is unchanged.')
+    await navigateTo(`/c/${encodeURIComponent(k)}`)
+    nextTick(() => window.dispatchEvent(new CustomEvent('moltis:focus-composer')))
+  })
+}
 async function shareChat(visibility: 'public' | 'private' = 'public') {
   run("Couldn't share", async () => {
     const res = await sessions.share(key.value, visibility)
@@ -454,6 +473,7 @@ function openImage(url: string, all?: { url: string; name?: string }[]) {
       @continue="run(`Couldn't continue`, () => chat.continueRun())"
       @share="shareChat()"
       @fork="forkFrom"
+      @rewind="rewindTo"
       @speak="(m, t) => run(`Couldn't read it aloud`, () => chat.voiceIt(m, t))"
       @rate="(m, s) => run(`Couldn't save feedback`, () => chat.rate(m, s))"
       @edit="edit"

@@ -24,6 +24,7 @@ import { ChainFailover, modelParts, orderChain, readChain, retryThroughChain, ty
 import { useOutbox } from '~/stores/outbox'
 import { shouldQueueSend, type OutboxFile, type OutboxItem, type OutboxOutcome } from '~/utils/outbox'
 import { dedupeAgainstServer, findOutboxBubble, markOutboxSent, outboxBubble } from '~/utils/outboxMessages'
+import { rewindPoint } from '~/utils/rewind'
 
 const MODEL_KEY = 'molt-ui:model'
 const MAX_UPLOAD = 25 * 1024 * 1024
@@ -1006,6 +1007,16 @@ export const useChatStore = defineStore('chat', () => {
     return res.sessionKey
   }
 
+  /** Rewind to `msg` by forking there (this message kept); stops a running reply first, returns the branch key. */
+  async function rewindTo(msg: ChatMessage, label?: string): Promise<string> {
+    const key = activeKey.value
+    const forkPoint = rewindPoint(msg)
+    if (forkPoint === null) throw new Error('Rewind needs a completed user or assistant message')
+    if (statusFor(key).replying) await abort(key)
+    const res = await rpc<{ sessionKey: string }>('sessions.fork', { key, forkPoint, label })
+    return res.sessionKey
+  }
+
   /** Model for a session (effective id, may include `@reasoning-*`); remembered as the default for new chats. */
   async function setModel(id: string, key = activeKey.value) {
     const prev = sessionModels[key]
@@ -1421,7 +1432,7 @@ export const useChatStore = defineStore('chat', () => {
     activeKey, views, statuses, approvals, activeApprovals, context, contextUsage, feedbackEnabled,
     view, messages, queue, status, replying, anyReplying, model,
     statusOf, open, newSession, loadOlder, reload, send, steer, sendVoice, abort, cancelQueued, clear, compact, retry,
-    continueRun, resolveApproval, voiceIt, rate, forkFrom, setModel, runSlash, refreshContext, rawPrompt,
+    continueRun, resolveApproval, voiceIt, rate, forkFrom, rewindTo, setModel, runSlash, refreshContext, rawPrompt,
     fullContext, refreshPromptMemory, dismiss, dropCache, prefetch, chatCacheKeys,
     deliverOutbox, cancelOutbox,
   }
