@@ -73,7 +73,9 @@ class MoltisClient {
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
     const ws = new WebSocket(`${proto}//${location.host}/ws/chat`)
     this.ws = ws
+    let opened = false
     ws.onopen = () => {
+      opened = true
       const id = this.nextId()
       this.register(id, 15000).then(
         async (hello: any) => {
@@ -132,11 +134,34 @@ class MoltisClient {
         this.pending.delete(id)
       }
       if (!this.wantOpen) return
-      if (this.state.status !== 'unauthorized') this.state.status = this.state.everConnected ? 'reconnecting' : 'connecting'
-      this.reconnectTimer = setTimeout(() => this.open(), this.delay)
-      this.delay = Math.min(this.delay * 1.5, 5000)
+      // A 401 upgrade closes the socket before any frame, so an expired cookie looks like a
+      // flaky network and the client would retry it forever with no events ever arriving.
+      // Ask the HTTP side once: if the cookie is gone, stop and let the login gate come back.
+      if (!opened) { void this.probeAuth(); return }
+      this.state.status = this.state.everConnected ? 'reconnecting' : 'connecting'
+      this.scheduleReconnect()
     }
     ws.onerror = () => { /* handled by onclose */ }
+  }
+
+  private scheduleReconnect() {
+    this.reconnectTimer = setTimeout(() => this.open(), this.delay)
+    this.delay = Math.min(this.delay * 1.5, 5000)
+  }
+
+  /** A refused upgrade means the session cookie is unusable: tell the app instead of spinning. */
+  private async probeAuth() {
+    try {
+      const res = await fetch('/api/auth/status', { credentials: 'same-origin', headers: { accept: 'application/json' } })
+      if (!res.ok) return this.scheduleReconnect()
+      const status = await res.json().catch(() => null) as { authenticated?: boolean; auth_disabled?: boolean } | null
+      if (!status || status.authenticated || status.auth_disabled) return this.scheduleReconnect()
+      this.state.status = 'unauthorized'
+      this.wantOpen = false
+    } catch {
+      // Server unreachable: keep retrying, that is a network problem, not a session one.
+      this.scheduleReconnect()
+    }
   }
 
   private register(id: string, timeoutMs: number) {

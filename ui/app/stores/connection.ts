@@ -78,6 +78,14 @@ export const useConnection = defineStore('connection', () => {
     moltis.on('auth.credentials_changed', () => { refreshAuth().catch(() => {}) })
   }
 
+  // The socket stopped for good because the session is gone: drop the cached snapshot so the
+  // login gate shows again instead of a UI that looks signed in but receives nothing.
+  watch(status, (s) => {
+    if (s !== 'unauthorized') return
+    if (auth.value) auth.value = { ...auth.value, authenticated: false }
+    delSync(AUTH_KEY)
+  })
+
   async function login(password: string) {
     await api('/api/auth/login', { method: 'POST', body: { password } })
     await refreshAuth()
