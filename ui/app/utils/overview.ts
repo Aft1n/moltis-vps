@@ -1,6 +1,7 @@
 // Overview model for the side panel: everything a person keeping the panel open wants to know about THIS
-// chat — what is happening now, what needs them, the plan, the turn-by-turn timeline, what was produced
-// and a few vitals. Pure derivation from the chat timeline; `deriveOverview` (below the types) never throws.
+// chat — what is happening now, what needs them, the plan, the turn-by-turn timeline, what was produced,
+// a few vitals and the guide (focus, next steps, gaps). Pure derivation from the chat timeline;
+// `deriveOverview` (below the types) never throws.
 import type { ChatMessage } from '~/api/chat'
 import { deriveActivity, deriveArtifacts, toolLabel } from '~/utils/activity'
 import { parseGenUi, splitGenUi, type GenBlock } from '~/utils/genui'
@@ -79,6 +80,8 @@ export interface OverviewProduced {
   total: number
   files: OverviewFile[]
   sites: OverviewSite[]
+  /** Distinct hosts read in this chat (`sites` keeps only the top 6). */
+  siteCount: number
 }
 
 export interface OverviewStats {
@@ -93,6 +96,44 @@ export interface OverviewStats {
   spanMs: number
 }
 
+/** What a guide line does when tapped. */
+export type GuideAction =
+  | { kind: 'send'; text: string }
+  | { kind: 'tab'; tab: 'crew' | 'artifacts' | 'threads' | 'plans' }
+  /** Compact the conversation to free context. */
+  | { kind: 'compact' }
+  /** Open the "This chat" setup (mode, project, agent). */
+  | { kind: 'setup' }
+  | { kind: 'link'; to: string }
+
+/** One smart, specific next step for this chat. Ordered by usefulness; the UI shows at most 3. */
+export interface Suggestion { id: string; label: string; icon: string; action: GuideAction }
+
+/** Something quietly missing from this chat, with its fix. Only honest gaps; empty when all is fine. */
+export interface Gap { id: string; label: string; detail: string; fix: string; action: GuideAction }
+
+/** The last finished piece of work, in one breath. */
+export interface Wrapup {
+  ask: string
+  reply: string
+  msgId: string
+  at: number
+  durationMs?: number
+  /** "2 images · 3 files changed", or ''. */
+  made: string
+}
+
+export type FocusKind = 'needs' | 'working' | 'plan' | 'wrapup' | 'fresh' | 'idle'
+
+export interface OverviewGuide {
+  /** The single most important thing right now. */
+  focus: FocusKind
+  wrapup: Wrapup | null
+  /** Empty while working or while something needs the user (one focal point at a time). */
+  next: Suggestion[]
+  gaps: Gap[]
+}
+
 export interface OverviewModel {
   needs: NeedItem[]
   now: OverviewNow
@@ -101,6 +142,7 @@ export interface OverviewModel {
   turns: TurnGroup[]
   produced: OverviewProduced
   stats: OverviewStats
+  guide: OverviewGuide
 }
 
 export interface OverviewInput {
@@ -117,6 +159,87 @@ export interface OverviewInput {
   /** Has the user already answered this interactive card? (`useGenResolved().get(genBlockId(...)) != null`) */
   isResolved: (blockId: string) => boolean
   now?: number
+  /** Optional chat setup facts; a guide rule that needs one it was not given stays silent. */
+  projectId?: string | null
+  /** Context window use, 0–100. */
+  contextPercent?: number | null
+  modeId?: string | null
+  hasModes?: boolean
+  routinesCount?: number
+  /** The agent on this chat; `noTools` when it has no connected apps. */
+  agent?: { name: string; noTools?: boolean } | null
+}
+
+const MAX_SUGGESTIONS = 6
+const MEMORY_SAVE = /^memory_(save|write|store|add)|remember/i
+const EMPTY_GUIDE: OverviewGuide = { focus: 'fresh', wrapup: null, next: [], gaps: [] }
+
+function deriveGuide(
+  input: OverviewInput,
+  parts: { needs: NeedItem[]; now: OverviewNow; plan: OverviewPlan | null; turns: TurnGroup[]; stats: OverviewStats; lastItems: ChatMessage[]; messages: ChatMessage[]; sourceCount: number },
+): OverviewGuide {
+  const { needs, now, plan, turns, stats, lastItems, messages, sourceCount } = parts
+  const busy = now.state === 'working' || now.state === 'thinking'
+  const last = turns[0]
+  const planOpen = !!plan && plan.done < plan.total
+  const focus: FocusKind = needs.length ? 'needs' : busy ? 'working' : planOpen ? 'plan' : last?.reply ? 'wrapup' : turns.length ? 'idle' : 'fresh'
+
+  let wrapup: Wrapup | null = null
+  if (last?.reply && !last.running) {
+    let images = 0
+    const wrote = new Set<string>()
+    for (const m of lastItems) {
+      if (m.role === 'assistant') images += (m.images ?? []).length
+      const action = m.role === 'tool' && m.tool ? FILE_TOOLS[m.tool.name] : undefined
+      if (action === 'wrote') {
+        const args = (m.tool!.args ?? {}) as Record<string, unknown>
+        const p = args.file_path ?? args.path
+        if (typeof p === 'string' && p.trim()) wrote.add(p.trim())
+      }
+    }
+    const made = [
+      images ? `${images} image${images === 1 ? '' : 's'}` : '',
+      wrote.size ? `${wrote.size} file${wrote.size === 1 ? '' : 's'} changed` : '',
+    ].filter(Boolean).join(' · ')
+    wrapup = { ask: last.ask, reply: last.reply, msgId: last.replyMsgId || last.msgId, at: last.at, durationMs: last.durationMs, made }
+  }
+
+  const savedToMemory = messages.some((m) => m.role === 'tool' && !!m.tool && MEMORY_SAVE.test(m.tool.name || ''))
+  const counts = new Map<string, number>()
+  for (const t of turns) {
+    // Same ask, roughly: lowercase words only, first 48 chars.
+    const k = t.ask.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().slice(0, 48)
+    if (k.length >= 8) counts.set(k, (counts.get(k) ?? 0) + 1)
+  }
+  const repeated = [...counts.values()].some((n) => n >= 2)
+  const noProject = input.projectId !== undefined && !input.projectId
+  const ctx = input.contextPercent ?? null
+  const memoryWorthy = stats.turns >= 3 && stats.replies >= 2 && !savedToMemory
+
+  const next: Suggestion[] = []
+  if (!busy && !needs.length && turns.length) {
+    const current = planOpen ? plan!.items.find((i) => i.status === 'current') ?? plan!.items.find((i) => i.status === 'todo') : undefined
+    if (current) next.push({ id: 'plan', label: `Continue: ${clip(current.text, 60)}`, icon: 'lucide:play', action: { kind: 'send', text: `Continue with the next step: ${current.text}` } })
+    const failed = last?.reply ? last.steps.findLast((s) => s.status === 'error') : undefined
+    if (failed) next.push({ id: `retry:${failed.id}`, label: `Retry: ${clip(failed.label, 56)}`, icon: 'lucide:rotate-ccw', action: { kind: 'send', text: `"${failed.label}" failed earlier. Try it again.` } })
+    if (ctx !== null && ctx >= 80) next.push({ id: 'compact', label: 'Summarise to free up context', icon: 'lucide:archive', action: { kind: 'compact' } })
+    if (sourceCount >= 5 && !/\b(brief|summar)/i.test(last?.ask ?? '')) {
+      next.push({ id: 'brief', label: 'Turn these sources into a brief', icon: 'lucide:file-text', action: { kind: 'send', text: 'Turn the sources you found in this chat into a short brief: key points, each with its source.' } })
+    }
+    if (repeated && input.routinesCount === 0) next.push({ id: 'routine', label: 'Make this a routine', icon: 'lucide:repeat', action: { kind: 'tab', tab: 'plans' } })
+    if (noProject && stats.turns >= 5) next.push({ id: 'project', label: 'Group this in a project', icon: 'lucide:folder-plus', action: { kind: 'tab', tab: 'plans' } })
+    if (memoryWorthy) next.push({ id: 'memory', label: 'Save the key points to memory', icon: 'lucide:brain', action: { kind: 'send', text: 'Save the key facts and decisions from this chat to memory.' } })
+    if (input.hasModes && !input.modeId && stats.turns >= 6 && stats.toolCalls >= 15) next.push({ id: 'mode', label: 'Try a working mode', icon: 'lucide:layers', action: { kind: 'setup' } })
+  }
+
+  const gaps: Gap[] = []
+  if (input.agent?.noTools) gaps.push({ id: 'tools', label: `${input.agent.name} has no connected apps`, detail: 'It can only answer from what it knows.', fix: 'Connect', action: { kind: 'link', to: '/tools' } })
+  if (noProject && stats.turns >= 3) gaps.push({ id: 'project', label: 'Not in a project', detail: 'Files and notes stay scattered.', fix: 'Add', action: { kind: 'tab', tab: 'plans' } })
+  if (memoryWorthy) gaps.push({ id: 'memory', label: 'Nothing saved to memory', detail: 'Next chat starts from scratch.', fix: 'Save', action: { kind: 'send', text: 'Save the key facts and decisions from this chat to memory.' } })
+  if (repeated && input.routinesCount === 0) gaps.push({ id: 'routine', label: 'No routine for a repeated ask', detail: 'You asked this more than once.', fix: 'Schedule', action: { kind: 'tab', tab: 'plans' } })
+  if (ctx !== null && ctx >= 80) gaps.push({ id: 'compact', label: `Context ${ctx}% full`, detail: 'Older details may be forgotten.', fix: 'Free up', action: { kind: 'compact' } })
+
+  return { focus, wrapup, next: next.slice(0, MAX_SUGGESTIONS), gaps }
 }
 
 const MAX_TURNS = 40
@@ -126,6 +249,14 @@ const PLAN_SCAN = 12
 const CARD_TYPES: Record<string, true> = { confirm: true, draft: true, form: true, poll: true, choices: true }
 const FILE_TOOLS: Record<string, OverviewFile['action']> = {
   Read: 'read', read_file: 'read', Write: 'wrote', write_file: 'wrote', Edit: 'wrote', MultiEdit: 'wrote', edit: 'wrote',
+}
+
+/** "42s", "3m 12s", "1h 4m". */
+export function duration(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000))
+  if (s < 60) return `${s}s`
+  const m = Math.floor(s / 60)
+  return m < 60 ? `${m}m ${s % 60}s` : `${Math.floor(m / 60)}h ${m % 60}m`
 }
 
 /** "just now", "3m ago", "2h ago", "4d ago". */
@@ -353,6 +484,7 @@ export function deriveOverview(input: OverviewInput): OverviewModel {
       total: byUrl.size + deriveArtifacts(messages).length,
       files: Array.from(files.values()).slice(0, 8),
       sites: Array.from(hosts, ([host, count]) => ({ host, count })).sort((a, b) => b.count - a.count).slice(0, 6),
+      siteCount: hosts.size,
     }
 
     // Stats.
@@ -368,15 +500,20 @@ export function deriveOverview(input: OverviewInput): OverviewModel {
     }
     if (messages.length > 1) stats.spanMs = Math.max(0, messages.at(-1)!.createdAt - messages[0]!.createdAt)
 
-    return { needs, now: nowModel, plan, turns, produced, stats }
+    let guide: OverviewGuide = { ...EMPTY_GUIDE }
+    try {
+      guide = deriveGuide(input, { needs, now: nowModel, plan, turns, stats, lastItems: latest?.items ?? [], messages, sourceCount: activity.sources.length })
+    } catch { /* guidance is optional */ }
+    return { needs, now: nowModel, plan, turns, produced, stats, guide }
   } catch {
     return {
       needs: [],
       now: { state: 'idle', label: 'Ready', stepCount: 0 },
       plan: null,
       turns: [],
-      produced: { thumbs: [], total: 0, files: [], sites: [] },
+      produced: { thumbs: [], total: 0, files: [], sites: [], siteCount: 0 },
       stats: { ...EMPTY_STATS },
+      guide: { ...EMPTY_GUIDE },
     }
   }
 }

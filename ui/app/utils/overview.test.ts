@@ -15,7 +15,7 @@ registerHooks({
       ? next(new URL(`${spec.slice(2)}.ts`, ROOT).href, context)
       : next(spec, context)
   },
-})
+} as unknown as Parameters<typeof registerHooks>[0])
 // Must be dynamic: a static import is hoisted and evaluated before the hook above can map `~/`.
 const { deriveOverview } = await import('./overview.ts')
 

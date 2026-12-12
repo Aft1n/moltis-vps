@@ -523,6 +523,14 @@ const model = computed(() => deriveOverview({
   queued: chat.queue.length,
   agentAt: (t) => crew.attribute(props.sessionKey, t),
   isResolved: (id) => !!genResolved.get(id),
+  projectId: session.value ? (session.value.projectId ?? null) : undefined,
+  contextPercent: chat.activeKey === props.sessionKey ? (chat.contextUsage?.percent ?? null) : null,
+  modeId: modeId.value || null,
+  hasModes: crew.modes.value.length > 0,
+  routinesCount: jobs.value.length,
+  agent: agent.value
+    ? { name: agent.value.name, noTools: agent.value.loaded && agent.value.preset.mcpMode === 'allow' && !agent.value.preset.mcpServers.length }
+    : null,
 }))
 const needCount = computed(() => model.value.needs.length)
 
@@ -644,7 +652,7 @@ watch(() => selected.value?.messages.length, () => {
       />
     </div>
 
-    <!-- Overview: the live board; setup (who answers, mode, where things are) sits in its slot -->
+    <!-- Overview: the calm helper; "This chat" setup (who answers, mode, where things are) sits in its slot -->
     <div v-show="!selected && !browserPane && !artifactDetail && tab === 'overview'" id="panel-overview" role="tabpanel" aria-labelledby="tab-overview" class="scroll-y min-h-0 flex-1">
       <SideOverview
         :model="model"
@@ -654,106 +662,88 @@ watch(() => selected.value?.messages.length, () => {
         @action="(t: string) => emit('action', t)"
         @image="(u: string) => openImage(u)"
         @btw="newSidechat()"
+        @sources="sourcesOpen = true"
       >
-      <section class="border-b border-line px-4 py-3.5" aria-labelledby="overview-agent">
-        <h3 id="overview-agent" class="text-[13px] font-semibold text-fg">On this chat</h3>
-        <div v-if="agent" class="mt-3 flex min-w-0 items-center gap-3">
-          <UiAgentAvatar :id="agent.id" :name="agent.name" :size="40" accent />
-          <div class="min-w-0 flex-1">
-            <p class="truncate text-[14px] font-medium" :style="{ color: agent.color }">{{ agent.name }}</p>
-            <p v-if="agent.role" class="line-clamp-2 text-[12px] text-faint">{{ agent.role }}</p>
-          </div>
-          <UiButton size="sm" variant="soft" icon="lucide:arrow-left-right" @click="tab = 'crew'">Switch</UiButton>
-        </div>
-        <UiSkeleton v-else-if="crewLoading" class="mt-3 h-10 w-full" />
-        <div v-else class="mt-2 flex items-center gap-3">
-          <p class="min-w-0 flex-1 text-[12px] text-faint">No crew member is set for this chat yet.</p>
-          <UiButton size="sm" variant="soft" icon="lucide:users-round" @click="tab = 'crew'">Pick one</UiButton>
-        </div>
-        <div v-if="(agent && agent.caps.length) || modelChip || project || modeId" class="mt-3 flex min-w-0 flex-wrap gap-1.5">
-          <button
-            v-if="project"
-            type="button"
-            class="press inline-flex h-6 max-w-full min-w-0 items-center gap-1 rounded-md bg-accent-soft px-2 text-[12px] text-accent"
-            :aria-label="`Project ${project.label}, open Plans`"
-            @click="tab = 'plans'"
-          >
-            <Icon name="lucide:folder-kanban" class="size-3.5 shrink-0" aria-hidden="true" />
-            <span class="truncate">{{ project.label }}</span>
-          </button>
-          <button
-            v-if="modeId"
-            type="button"
-            class="press inline-flex h-6 max-w-[12rem] min-w-0 items-center gap-1 rounded-md bg-accent-soft px-2 text-[12px] text-accent"
-            :aria-label="`${modeInfo?.name || modeId} mode, change it`"
-            @click="($el as HTMLElement).querySelector('#overview-mode')?.scrollIntoView({ block: 'nearest' })"
-          >
-            <Icon name="lucide:layers" class="size-3.5 shrink-0" aria-hidden="true" />
-            <span class="truncate">{{ modeInfo?.name || modeId }}</span>
-          </button>
-          <span v-if="modelChip" class="inline-flex h-6 max-w-[12rem] min-w-0 items-center gap-1 rounded-md bg-surface-2 px-2 text-[12px] text-muted">
-            <Icon name="lucide:cpu" class="size-3.5 shrink-0" aria-hidden="true" />
-            <span class="truncate">{{ modelChip }}</span>
-          </span>
+        <div class="flex min-w-0 items-center gap-3">
           <template v-if="agent">
-            <span v-for="c in agent.caps" :key="c.key" class="inline-flex h-6 max-w-full min-w-0 items-center gap-1 rounded-md bg-surface-2 px-2 text-[12px] text-muted">
-              <Icon :name="c.icon" class="size-3.5 shrink-0" aria-hidden="true" />
-              <span class="truncate">{{ c.label }}</span>
-            </span>
+            <UiAgentAvatar :id="agent.id" :name="agent.name" :size="32" accent />
+            <div class="min-w-0 flex-1">
+              <p class="truncate text-[13px] font-medium" :style="{ color: agent.color }">{{ agent.name }}</p>
+              <p v-if="agent.role" class="truncate text-[12px] text-faint">{{ agent.role }}</p>
+            </div>
+            <UiButton size="sm" variant="ghost" icon="lucide:arrow-left-right" @click="tab = 'crew'">Switch</UiButton>
+          </template>
+          <UiSkeleton v-else-if="crewLoading" class="h-8 w-full" />
+          <template v-else>
+            <p class="min-w-0 flex-1 text-[12px] text-faint">No crew member on this chat yet.</p>
+            <UiButton size="sm" variant="ghost" icon="lucide:users-round" @click="tab = 'crew'">Pick one</UiButton>
           </template>
         </div>
-      </section>
 
-      <section v-if="crew.modes.value.length" class="border-b border-line px-4 py-3.5" aria-labelledby="overview-mode">
-        <h3 id="overview-mode" class="text-[13px] font-semibold text-fg">Mode</h3>
-        <UiSelect class="mt-2.5" :model-value="modeId" :options="modeOptions" :disabled="settingMode" aria-label="Mode for this chat" @update:model-value="setMode" />
-        <p class="mt-2 text-[12px] leading-snug text-faint">{{ modeInfo?.description || 'A working style layered on the agent for this chat only. Applies from the next message.' }}</p>
-      </section>
+        <dl class="mt-4 divide-y divide-line border-y border-line text-[13px]">
+          <div v-if="crew.modes.value.length" class="flex min-w-0 items-center gap-3 py-1.5">
+            <dt class="w-20 shrink-0 text-faint"><label for="overview-mode">Mode</label></dt>
+            <dd class="relative min-w-0 flex-1">
+              <select
+                id="overview-mode"
+                :value="modeId"
+                :disabled="settingMode"
+                class="w-full cursor-pointer appearance-none truncate rounded-md bg-transparent py-1 pr-6 pl-1 text-right text-fg [text-align-last:right] hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
+                @change="setMode(($event.target as HTMLSelectElement).value)"
+              >
+                <option v-for="o in modeOptions" :key="o.value" :value="o.value" class="bg-surface text-fg">{{ o.label }}</option>
+              </select>
+              <Icon name="lucide:chevrons-up-down" class="pointer-events-none absolute top-1/2 right-1 size-3.5 -translate-y-1/2 text-faint" aria-hidden="true" />
+            </dd>
+          </div>
+          <div v-if="modelChip" class="flex min-w-0 items-center gap-3 py-2">
+            <dt class="w-20 shrink-0 text-faint">Model</dt>
+            <dd class="min-w-0 flex-1 truncate text-right text-muted" :title="modelChip">{{ modelChip }}</dd>
+          </div>
+          <div class="flex min-w-0 items-center gap-3 py-1.5">
+            <dt class="w-20 shrink-0 text-faint">Project</dt>
+            <dd class="min-w-0 flex-1 text-right">
+              <button type="button" class="press max-w-full truncate rounded-md px-1 py-1 text-fg hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent" @click="tab = 'plans'">
+                <template v-if="project">{{ project.label }}</template>
+                <span v-else class="text-accent">Add to a project</span>
+              </button>
+            </dd>
+          </div>
+          <div class="flex min-w-0 items-center gap-3 py-1.5">
+            <dt class="w-20 shrink-0 text-faint">Routines</dt>
+            <dd class="min-w-0 flex-1 text-right">
+              <button type="button" class="press max-w-full truncate rounded-md px-1 py-1 text-muted hover:bg-surface-2 hover:text-fg focus-visible:outline-2 focus-visible:outline-accent" @click="tab = 'plans'">
+                {{ plansValue }}
+              </button>
+            </dd>
+          </div>
+        </dl>
+        <p v-if="modeInfo?.description" class="mt-2 text-[12px] leading-snug text-faint">{{ modeInfo.description }}</p>
 
-      <ul class="divide-y divide-line border-b border-line">
-        <li>
-          <button type="button" class="press flex w-full min-w-0 items-center gap-3 px-4 py-2.5 text-left hover:bg-surface-2" @click="tab = 'artifacts'">
-            <Icon name="lucide:layout-grid" class="size-4 shrink-0 text-faint" aria-hidden="true" />
-            <span class="min-w-0 flex-1 text-[13px] text-fg">Artifacts</span>
-            <span class="shrink-0 text-[12px] tabular-nums text-faint">{{ mediaCount }}</span>
-            <Icon name="lucide:chevron-right" class="size-3.5 shrink-0 text-faint" aria-hidden="true" />
+        <nav aria-label="More in this chat" class="mt-4 flex flex-wrap gap-x-4 gap-y-2 text-[12.5px]">
+          <button type="button" class="press inline-flex items-center gap-1.5 rounded-md text-muted hover:text-fg focus-visible:outline-2 focus-visible:outline-accent" @click="tab = 'artifacts'">
+            <Icon name="lucide:layout-grid" class="size-3.5 text-faint" aria-hidden="true" />Artifacts
+            <span v-if="mediaCount" class="tabular-nums text-faint">{{ mediaCount }}</span>
           </button>
-        </li>
-        <li>
-          <button type="button" class="press flex w-full min-w-0 items-center gap-3 px-4 py-2.5 text-left hover:bg-surface-2" @click="tab = 'threads'">
-            <Icon name="lucide:messages-square" class="size-4 shrink-0 text-faint" aria-hidden="true" />
-            <span class="min-w-0 flex-1 text-[13px] text-fg">Questions</span>
-            <span v-if="unreadCount" class="size-1.5 shrink-0 rounded-pill bg-accent"><span class="sr-only">{{ unreadCount }} unread</span></span>
-            <span class="shrink-0 text-[12px] tabular-nums text-faint">{{ threads.length }}</span>
-            <Icon name="lucide:chevron-right" class="size-3.5 shrink-0 text-faint" aria-hidden="true" />
+          <button type="button" class="press inline-flex items-center gap-1.5 rounded-md text-muted hover:text-fg focus-visible:outline-2 focus-visible:outline-accent" @click="tab = 'threads'">
+            <Icon name="lucide:messages-square" class="size-3.5 text-faint" aria-hidden="true" />Questions
+            <span v-if="threads.length" class="tabular-nums text-faint">{{ threads.length }}</span>
+            <span v-if="unreadCount" class="size-1.5 rounded-pill bg-accent"><span class="sr-only">{{ unreadCount }} unread</span></span>
           </button>
-        </li>
-        <li>
           <button
             type="button"
-            class="press flex w-full min-w-0 items-center gap-3 px-4 py-2.5 text-left hover:bg-surface-2"
+            class="press inline-flex items-center gap-1.5 rounded-md text-muted hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
             :aria-expanded="sourcesOpen"
             aria-controls="canvas-sources"
             @click="sourcesOpen = !sourcesOpen"
           >
-            <Icon name="lucide:globe" class="size-4 shrink-0 text-faint" aria-hidden="true" />
-            <span class="min-w-0 flex-1 text-[13px] text-fg">Sources</span>
-            <span class="min-w-0 truncate text-[12px] tabular-nums text-faint">{{ sources.length }}<template v-if="sources.length"> · {{ siteCount }} site{{ siteCount === 1 ? '' : 's' }}</template></span>
-            <Icon :name="sourcesOpen ? 'lucide:chevron-up' : 'lucide:chevron-down'" class="size-3.5 shrink-0 text-faint" aria-hidden="true" />
+            <Icon name="lucide:globe" class="size-3.5 text-faint" aria-hidden="true" />Sources
+            <span v-if="sources.length" class="tabular-nums text-faint">{{ sources.length }}<template v-if="siteCount > 1"> · {{ siteCount }} sites</template></span>
           </button>
-          <div v-if="sourcesOpen" id="canvas-sources" class="border-t border-line">
-            <SideSourceGroups :sources="sources" />
-          </div>
-        </li>
-        <li>
-          <button type="button" class="press flex w-full min-w-0 items-center gap-3 px-4 py-2.5 text-left hover:bg-surface-2" @click="tab = 'plans'">
-            <Icon name="lucide:calendar-clock" class="size-4 shrink-0 text-faint" aria-hidden="true" />
-            <span class="shrink-0 text-[13px] text-fg">Plans</span>
-            <span class="min-w-0 flex-1 truncate text-right text-[12px] text-faint">{{ plansValue }}</span>
-            <Icon name="lucide:chevron-right" class="size-3.5 shrink-0 text-faint" aria-hidden="true" />
-          </button>
-        </li>
-      </ul>
+        </nav>
+        <div v-if="sourcesOpen" id="canvas-sources" class="-mx-4 mt-3 border-t border-line">
+          <SideSourceGroups :sources="sources" />
+        </div>
       </SideOverview>
     </div>
 
