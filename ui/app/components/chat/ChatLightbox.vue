@@ -139,6 +139,9 @@ function onKeyDown(e: KeyboardEvent) {
     go(-1)
   }
 }
+// Back closes the preview, not the chat (shared overlay history: see useBackClose).
+useBackClose(open)
+
 onMounted(() => {
   window.addEventListener('keydown', onKeyDown, true)
   window.addEventListener('pointerup', endOutside, true)

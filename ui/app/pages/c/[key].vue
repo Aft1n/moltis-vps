@@ -87,6 +87,8 @@ const projectOf = computed(() => projects.value.find((p) => p.id === session.val
 
 // Assign this chat to a workspace project (or create one on the spot).
 const canvasOpen = ref(false)
+// Back closes the side panel first, then the chat page: same convention as every other overlay.
+useBackClose(canvasOpen)
 const canvasWidth = ref(384)
 const dock = useTemplateRef<{ show: (question?: string) => void }>('dock')
 const canvasActivity = computed(() => deriveActivity(chat.messages))

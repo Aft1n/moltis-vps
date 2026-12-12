@@ -142,6 +142,10 @@ const selectedId = ref('')
 const selected = computed(() => threads.value.find((t) => t.id === selectedId.value) || null)
 const orderedThreads = computed(() => [...threads.value].sort((a, b) => b.updatedAt - a.updatedAt))
 const browserPane = ref(false)
+/** Phone-sized panes get a real full-screen mode; landscape is then just a wider window. */
+const browserFull = ref(false)
+watch(browserPane, (v) => { if (!v) browserFull.value = false })
+useBackClose(browserFull)
 const artifactDetail = ref<MediaItem | null>(null)
 const handoff = useBrowserHandoff()
 // Watch the request object, not its url: reopening the same bot-wall page must
@@ -640,17 +644,29 @@ watch(() => selected.value?.messages.length, () => {
     </div>
 
     <!-- Browser pane -->
-    <div v-if="browserPane && !artifactDetail" class="scroll-y min-h-0 flex-1 px-4 py-3">
-      <BrowserControl
-        v-if="browser"
-        :session-key="sessionKey"
-        :session-id="handoff.state.sessionId || undefined"
-        :url="browser.url"
-        :reason="browser.reason"
-        @session="(id: string) => { handoff.state.sessionId = id }"
-        @continue="(e) => emit('action', e.message)"
-        @done="(digest) => { emit('action', digest); back() }"
-      />
+    <div
+      v-if="browserPane && !artifactDetail"
+      :class="browserFull
+        ? 'fixed inset-0 z-[90] flex flex-col gap-2 overflow-hidden bg-bg p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]'
+        : 'scroll-y min-h-0 flex-1 px-4 py-3'"
+    >
+      <div class="flex shrink-0 items-center gap-2">
+        <p class="min-w-0 flex-1 truncate text-[13px] text-muted">{{ browser?.title || 'Browser' }}</p>
+        <UiButton v-if="!browserFull" size="sm" variant="soft" icon="lucide:maximize-2" class="sm:hidden" @click="browserFull = true">Expand</UiButton>
+        <UiButton v-else size="sm" variant="soft" icon="lucide:minimize-2" @click="browserFull = false">Back to panel</UiButton>
+      </div>
+      <div :class="browserFull ? 'min-h-0 flex-1 overflow-y-auto' : ''">
+        <BrowserControl
+          v-if="browser"
+          :session-key="sessionKey"
+          :session-id="handoff.state.sessionId || undefined"
+          :url="browser.url"
+          :reason="browser.reason"
+          @session="(id: string) => { handoff.state.sessionId = id }"
+          @continue="(e) => emit('action', e.message)"
+          @done="(digest) => { emit('action', digest); back() }"
+        />
+      </div>
     </div>
 
     <!-- Overview: the calm helper; "This chat" setup (who answers, mode, where things are) sits in its slot -->

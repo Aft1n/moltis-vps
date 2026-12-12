@@ -97,7 +97,7 @@ const disabled = computed(() => !props.active || props.busy || props.sending)
         v-for="key in keys"
         :key="key"
         type="button"
-        class="press rounded-pill border border-line bg-surface-2 px-2.5 py-1 text-[12px] text-muted hover:border-line-strong hover:text-fg disabled:opacity-40"
+        class="press rounded-pill border border-line bg-surface-2 px-2.5 py-1 text-[13px] text-muted sm:text-[12px] hover:border-line-strong hover:text-fg disabled:opacity-40"
         :aria-label="`Send ${key} key`"
         :disabled="disabled"
         @click="emit('key', key)"
@@ -106,7 +106,7 @@ const disabled = computed(() => !props.active || props.busy || props.sending)
       </button>
       <button
         type="button"
-        class="press rounded-pill border border-line bg-surface-2 px-2.5 py-1 text-[12px] text-muted hover:border-line-strong hover:text-fg disabled:opacity-40"
+        class="press rounded-pill border border-line bg-surface-2 px-2.5 py-1 text-[13px] text-muted sm:text-[12px] hover:border-line-strong hover:text-fg disabled:opacity-40"
         aria-label="Scroll up one screen"
         :disabled="disabled"
         @click="emit('scroll', -600)"
@@ -115,7 +115,7 @@ const disabled = computed(() => !props.active || props.busy || props.sending)
       </button>
       <button
         type="button"
-        class="press rounded-pill border border-line bg-surface-2 px-2.5 py-1 text-[12px] text-muted hover:border-line-strong hover:text-fg disabled:opacity-40"
+        class="press rounded-pill border border-line bg-surface-2 px-2.5 py-1 text-[13px] text-muted sm:text-[12px] hover:border-line-strong hover:text-fg disabled:opacity-40"
         aria-label="Scroll down one screen"
         :disabled="disabled"
         @click="emit('scroll', 600)"
@@ -124,7 +124,7 @@ const disabled = computed(() => !props.active || props.busy || props.sending)
       </button>
       <button
         type="button"
-        class="press rounded-pill border border-line bg-surface-2 px-2.5 py-1 text-[12px] text-muted hover:border-line-strong hover:text-fg disabled:opacity-40"
+        class="press rounded-pill border border-line bg-surface-2 px-2.5 py-1 text-[13px] text-muted sm:text-[12px] hover:border-line-strong hover:text-fg disabled:opacity-40"
         :aria-label="fit ? 'Show the page at actual size' : 'Zoom the page to fit'"
         :aria-pressed="!fit"
         :disabled="disabled"

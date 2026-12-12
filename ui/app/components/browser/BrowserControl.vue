@@ -130,7 +130,7 @@ async function sendDigest() {
       />
       <div class="min-w-0 flex-1">
         <p class="m-0 truncate text-[13px] font-semibold text-fg">{{ pageTitle || 'Browser' }}</p>
-        <p class="m-0 truncate text-[11px] text-faint">{{ pageUrl || (opening ? 'Opening…' : active ? 'No page loaded' : 'No browser session') }}</p>
+        <p class="m-0 truncate text-[12px] text-faint sm:text-[11px]">{{ pageUrl || (opening ? 'Opening…' : active ? 'No page loaded' : 'No browser session') }}</p>
       </div>
       <UiIconButton
         v-if="active"
@@ -140,7 +140,7 @@ async function sendDigest() {
         size="sm"
         @click="kill()"
       />
-      <span class="shrink-0 text-[11px] text-faint" aria-live="polite">
+      <span class="shrink-0 text-[12px] text-faint sm:text-[11px]" aria-live="polite">
         {{ !active ? (opening ? 'Starting browser…' : error ? 'Browser failed' : 'No browser session') : pending ? 'Loading…' : busy ? 'Working…' : visible ? 'Live' : 'Idle' }}
       </span>
     </header>
@@ -206,7 +206,7 @@ async function sendDigest() {
         @done="sendDigest"
       />
 
-      <p v-if="remembered" class="m-0 text-[11px] text-faint">Sign-ins here are remembered for the assistant.</p>
+      <p v-if="remembered" class="m-0 text-[12px] text-faint sm:text-[11px]">Sign-ins here are remembered for the assistant.</p>
 
       <details class="rounded-xl border border-line bg-surface-2/50 px-3 py-2 text-[12px] text-muted">
         <summary class="cursor-pointer select-none font-medium hover:text-fg">Having trouble?</summary>
@@ -215,7 +215,7 @@ async function sendDigest() {
         </p>
       </details>
 
-      <p v-if="focusedRef" class="m-0 text-[11px] text-faint" aria-hidden="true">Typing goes into the field you last clicked.</p>
+      <p v-if="focusedRef" class="m-0 text-[12px] text-faint sm:text-[11px]" aria-hidden="true">Typing goes into the field you last clicked.</p>
     </template>
   </section>
 </template>
