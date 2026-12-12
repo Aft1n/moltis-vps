@@ -30,7 +30,7 @@ async function stop() {
 // Plan: where it stands and the step it is on.
 const plan = computed(() => props.model.plan)
 const current = computed(() => plan.value?.items.find((i) => i.status === 'current') ?? plan.value?.items.find((i) => i.status === 'todo'))
-const allSteps = ref(false)
+const allSteps = ref(true)
 
 // Fresh: what this agent is good at, and a first ask.
 const FALLBACK_STARTERS = ['What can you help me with?', 'Help me plan something', 'Research a topic for me']

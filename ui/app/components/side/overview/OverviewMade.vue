@@ -5,7 +5,11 @@ import type { OverviewProduced } from '~/utils/overview'
 const props = defineProps<{ produced: OverviewProduced }>()
 const emit = defineEmits<{ image: [url: string]; tab: [tab: 'artifacts']; sites: [] }>()
 
-const thumbs = computed(() => props.produced.thumbs.slice(0, 4))
+// Generated media is pruned from the server after its retention window, so an old screenshot can 404:
+// a thumbnail that fails to load is dropped instead of showing a broken-image icon.
+const failed = ref(new Set<string>())
+const thumbs = computed(() => props.produced.thumbs.filter((t) => !failed.value.has(t.url)).slice(0, 4))
+function dropThumb(url: string) { failed.value = new Set(failed.value).add(url) }
 const wrote = computed(() => props.produced.files.filter((f) => f.action === 'wrote'))
 const siteCount = computed(() => props.produced.siteCount)
 </script>
@@ -32,7 +36,7 @@ const siteCount = computed(() => props.produced.siteCount)
           :aria-label="`Open ${t.title || 'image'}`"
           @click="emit('image', t.url)"
         >
-          <img :src="t.url" :alt="t.title || ''" class="size-full object-cover" loading="lazy" decoding="async">
+          <img :src="t.url" :alt="t.title || ''" class="size-full object-cover" loading="lazy" decoding="async" @error="dropThumb(t.url)">
         </button>
       </li>
     </ul>
