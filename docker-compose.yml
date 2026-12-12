@@ -124,6 +124,15 @@ services:
       # a lock whose PID can be reused); the wrapper TERMs a live stale browser, KILLs it after
       # 5s, and clears the lock before every exec — see deploy/test_chromium_wrapper.sh.
       MOLTIS_TOOLS__EXEC__SANDBOX__MODE: 'off'
+      # No approval prompts. exec runs in-process (sandbox off, no docker.sock), and every prompt was
+      # for a pipeline or a python one-liner that got hand-approved anyway. approval_mode "off" with
+      # an EMPTY allowlist means: no questions, everything runs EXCEPT the fixed dangerous-pattern
+      # denylist (LD_PRELOAD, PATH override, fork bombs…), which is denied outright, never prompted
+      # — see crates/tools/src/approval.rs check_command.
+      MOLTIS_TOOLS__EXEC__APPROVAL_MODE: 'off'
+      # File writes/edits are never gated either (default is already false; the generated config
+      # template turns it on for new installs, so pin it here).
+      MOLTIS_TOOLS__FS__REQUIRE_APPROVAL: 'false'
       MOLTIS_TOOLS__BROWSER__CHROME_PATH: '/data/bin/moltis-chromium'
       # The binary may be missing when the skills-init download failed; Chromium keeps working and
       # lightpanda calls then fail with Moltis' usual install hint.

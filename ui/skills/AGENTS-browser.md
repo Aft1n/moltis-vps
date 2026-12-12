@@ -5,6 +5,10 @@
 
 Two engines are installed. Pass a `session_id` on **every** call — it selects and keeps the engine.
 
+**Order: cheapest first.** Use Brave `web_search` for anything a result list can answer (prices,
+facts, news, "what is the latest…", comparisons). Read a specific page with lightpanda. Reach for
+chromium only when the page needs JS, a screenshot, a login, a wall, or a handoff just finished.
+
 - Reading, searching, extracting, filling simple forms:
   `{"browser":"lightpanda","session_id":"lite"}`
 - Use `{"browser":"chromium","session_id":"full"}` when:

@@ -83,38 +83,39 @@ const hasDetails = computed(() => !!(props.reasoning || argsJson.value || result
 </script>
 
 <template>
-  <div :class="['overflow-hidden rounded-2xl border bg-surface/70 transition-colors', failed ? 'border-danger/40' : 'border-line']">
+  <div class="min-w-0">
     <button
       type="button"
       :aria-expanded="open"
       :disabled="!hasDetails"
-      class="flex min-h-12 w-full items-center gap-3 px-3 py-2 text-left disabled:cursor-default"
+      class="press flex w-full items-center gap-2 rounded-lg px-1 py-1 text-left text-[12.5px] transition-colors disabled:cursor-default"
+      :class="failed ? 'text-danger/80 hover:text-danger' : 'text-faint hover:text-muted'"
       @click="open = !open"
     >
       <span v-if="delegate" class="relative shrink-0">
-        <UiAgentAvatar :id="delegate.id" :name="delegate.name" :size="32" :accent="delegate.known" :busy="running" />
-        <span v-if="running" class="absolute -right-1 -bottom-1 grid size-4 place-items-center rounded-full bg-surface text-accent" aria-hidden="true"><UiSpinner :size="10" /></span>
-        <span v-else-if="failed" class="absolute -right-1 -bottom-1 grid size-4 place-items-center rounded-full bg-surface text-danger" aria-hidden="true"><Icon name="lucide:circle-alert" class="size-3" /></span>
+        <UiAgentAvatar :id="delegate.id" :name="delegate.name" :size="20" :accent="delegate.known" :busy="running" />
+        <span v-if="running" class="absolute -right-1 -bottom-1 grid size-3.5 place-items-center rounded-full bg-surface text-accent" aria-hidden="true"><UiSpinner :size="9" /></span>
+        <span v-else-if="failed" class="absolute -right-1 -bottom-1 grid size-3.5 place-items-center rounded-full bg-surface text-danger" aria-hidden="true"><Icon name="lucide:circle-alert" class="size-2.5" /></span>
       </span>
-      <span v-else :class="['grid size-8 shrink-0 place-items-center rounded-xl', failed ? 'bg-danger-soft text-danger' : running ? 'bg-accent-soft text-accent' : 'bg-surface-3 text-muted']">
-        <UiSpinner v-if="running" :size="15" />
-        <Icon v-else :name="failed ? 'lucide:circle-alert' : meta.icon" class="size-4" aria-hidden="true" />
+      <span v-else class="grid size-4 shrink-0 place-items-center">
+        <UiSpinner v-if="running" :size="12" />
+        <Icon v-else :name="failed ? 'lucide:circle-alert' : meta.icon" class="size-3.5" aria-hidden="true" />
       </span>
-      <span class="min-w-0 flex-1">
-        <span v-if="delegate" class="line-clamp-2 text-sm font-medium text-fg">
+      <span class="min-w-0 flex-1 truncate">
+        <span v-if="delegate" class="line-clamp-2">
           <span :style="delegate.known ? { color: crewColor(delegate.id) } : undefined">{{ delegate.name }}</span><span v-if="delegate.task" class="font-normal text-muted"> · {{ delegate.task }}</span><span v-if="running" class="text-muted">…</span>
           <span v-if="failed" class="font-normal text-danger"> · didn't work</span>
         </span>
-        <span v-else class="block text-sm font-medium text-fg">
-          <template v-for="(t, i) in title" :key="i"><code v-if="t.code" class="rounded-md bg-surface-3 px-1 font-mono text-[12.5px]">{{ t.part.length > 70 ? `${t.part.slice(0, 70)}…` : t.part }}</code><template v-else>{{ t.part }}</template></template><span v-if="running" class="text-muted">…</span>
+        <span v-else class="block">
+          <template v-for="(t, i) in title" :key="i"><code v-if="t.code" class="rounded bg-surface-2 px-1 font-mono text-[11.5px]">{{ t.part.length > 70 ? `${t.part.slice(0, 70)}…` : t.part }}</code><template v-else>{{ t.part }}</template></template><span v-if="running" class="text-muted">…</span>
           <span v-if="failed" class="font-normal text-danger"> · didn't work</span>
         </span>
-        <span v-if="summary && !delegate" class="block truncate font-mono text-[12px] text-faint">{{ summary }}</span>
+        <span v-if="summary && !delegate" class="hidden sm:inline font-mono text-[11.5px] opacity-70"> · {{ summary }}</span>
       </span>
-      <Icon v-if="hasDetails" name="lucide:chevron-down" :class="['size-4 shrink-0 text-faint transition-transform duration-300', open && 'rotate-180']" aria-hidden="true" />
+      <Icon v-if="hasDetails" name="lucide:chevron-down" :class="['size-3.5 shrink-0 opacity-60 transition-transform duration-300', open && 'rotate-180']" aria-hidden="true" />
     </button>
 
-    <div v-if="docUrl || mapLink" class="flex flex-wrap gap-2 px-3 pb-3">
+    <div v-if="docUrl || mapLink" class="flex flex-wrap gap-2 py-1.5 pl-6">
       <ChatMediaFrame v-if="docUrl" :url="docUrl" kind="file" :name="result?.filename" :mime="result?.mime_type" :size="result?.size_bytes" />
       <a v-if="mapLink" :href="mapLink" target="_blank" rel="noopener" class="press inline-flex h-9 items-center gap-2 rounded-pill bg-surface-2 px-3.5 text-sm text-fg hover:bg-surface-3">
         <Icon name="lucide:map" class="size-4 text-accent" />{{ result?.label || result?.points?.[0]?.label || 'Open map' }}
@@ -123,7 +124,7 @@ const hasDetails = computed(() => !!(props.reasoning || argsJson.value || result
 
     <div :class="['grid transition-[grid-template-rows] duration-400 ease-[var(--ease-out)]', open ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]']">
       <div class="min-h-0 overflow-hidden">
-        <div class="flex flex-col gap-2 border-t border-line p-3">
+        <div class="ml-2 flex flex-col gap-2 border-l border-line/60 py-1.5 pl-3">
           <p v-if="reasoning" class="rounded-xl bg-surface-2/40 px-3 py-2 text-[13px] leading-relaxed whitespace-pre-wrap text-muted">{{ reasoning }}</p>
           <p v-if="errorText" class="rounded-xl bg-danger-soft px-3 py-2 text-[13px] text-danger">{{ errorText }}</p>
           <UiCode v-if="argsJson" :code="argsJson" lang="input" max-height="14rem" />

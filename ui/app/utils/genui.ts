@@ -556,6 +556,55 @@ function normalizeBlock(b: AnyBlock, type: GenBlock['type']): AnyBlock {
   return o
 }
 
+// A block that renders only its border is a broken-looking empty card. Data blocks must carry the
+// field they draw from; text blocks must carry text. Blocks that were already validated (action and
+// display cards) pass through, and unknown types are kept rather than guessed at.
+function hasVisibleContent(b: AnyBlock): boolean {
+  const arr = (k: string): unknown[] => (Array.isArray(b[k]) ? b[k] as unknown[] : [])
+  const str = (k: string): boolean => typeof b[k] === 'string' && (b[k] as string).trim() !== ''
+  switch (b.type) {
+    case 'chart': {
+      const s = arr('series').map((x) => obj(x)).filter((x): x is AnyBlock => !!x)
+      return s.some((x) => (Array.isArray(x.values) && x.values.length > 0) || (Array.isArray(x.points) && x.points.length > 0))
+        || arr('labels').length > 0
+    }
+    case 'table': return arr('rows').length > 0
+    case 'checklist': return arr('items').length > 0
+    case 'timeline': return arr('events').length > 0
+    case 'cards': return arr('cards').length > 0
+    case 'gallery': return arr('images').length > 0
+    case 'links': return arr('links').length > 0
+    case 'actions': return arr('actions').length > 0
+    case 'choices': return arr('choices').length > 0
+    case 'kv': return arr('pairs').length > 0
+    case 'donut': return arr('segments').length > 0
+    case 'heatmap': return arr('cells').length > 0
+    case 'kanban': return arr('columns').length > 0
+    case 'tree': return b.root !== undefined && b.root !== ''
+    case 'stepper': return arr('steps').length > 0
+    case 'flow': return arr('nodes').length > 0
+    case 'funnel': return arr('items').length > 0 || arr('series').length > 0
+    case 'treemap': return arr('items').length > 0 || arr('series').length > 0
+    case 'gantt': return arr('rows').length > 0 || arr('tasks').length > 0
+    case 'scatter': return arr('series').length > 0
+    case 'summary': return str('headline') || str('title') || arr('points').length > 0
+    case 'progress': return typeof b.percent === 'number'
+    case 'gauge': return b.value !== undefined && b.value !== ''
+    case 'stat': return (b.value !== undefined && b.value !== '') || str('label')
+    case 'callout': return str('title') || str('text')
+    case 'quote': return str('text')
+    case 'diff': return str('diff') || str('text')
+    case 'audio': return str('src')
+    case 'embed': return str('url')
+    case 'map': return typeof b.lat === 'number' || typeof b.klat === 'number' || typeof b.lon === 'number'
+    case 'sessions': return arr('keys').length > 0 || str('query')
+    case 'browser':
+    case 'handoff': return str('url') || str('site') || str('title') || str('reason')
+    case 'html': return str('html')
+    default: return true
+  }
+}
+
 function normalizeBlocks(blocks: AnyBlock[]): GenBlock[] {
   const out: GenBlock[] = []
   for (const b of blocks.slice(0, 24)) {
@@ -568,7 +617,9 @@ function normalizeBlocks(blocks: AnyBlock[]): GenBlock[] {
     // New action/display cards are validated (required data, caps, http(s) URLs) before they render.
     const clean = sanitizeGen(b, type)
     if (!clean) continue
-    out.push({ ...(normalizeBlock(clean, type as GenBlock['type']) as unknown as GenBlock), type: type as GenBlock['type'] })
+    const block = { ...(normalizeBlock(clean, type as GenBlock['type']) as unknown as GenBlock), type: type as GenBlock['type'] } as unknown as AnyBlock
+    if (!hasVisibleContent(block)) continue
+    out.push(block as unknown as GenBlock)
   }
   return out
 }
