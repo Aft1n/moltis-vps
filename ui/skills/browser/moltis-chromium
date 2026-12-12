@@ -1,0 +1,59 @@
+#!/usr/bin/env sh
+# Launcher for Moltis' Chromium. Both browser managers (the agent tool and the UI portal) are
+# configured with the same persistent profile dir, and only one Chromium may hold it. A killed
+# Chromium leaves a SingletonLock whose recorded PID can be reused by an unrelated process, and
+# the next launch then dies with "The profile appears to be in use by another Chromium process".
+# So: if --user-data-dir names a locked profile, stop that Chromium (graceful first, so it flushes
+# cookies), drop the stale lock files, then exec the real browser with every original argument.
+# short: assumes Chromium keeps using SingletonLock and that a Chromium process is named "chrom";
+# delete this wrapper when either changes.
+set -u
+
+CHROMIUM_BIN="${CHROMIUM_BIN:-/usr/bin/chromium}"
+profile=""
+
+for arg in "$@"; do
+  case "$arg" in
+    --user-data-dir=*) profile="${arg#--user-data-dir=}" ;;
+  esac
+done
+
+lock="$profile/SingletonLock"
+
+if [ -n "$profile" ] && { [ -L "$lock" ] || [ -e "$lock" ]; }; then
+  # The lock is a symlink to "<hostname>-<pid>"; hostnames may contain dashes, so take the tail.
+  target=""
+  if command -v readlink >/dev/null 2>&1; then
+    target="$(readlink "$lock" 2>/dev/null || true)"
+  else
+    target="$(ls -l "$lock" 2>/dev/null | sed -n 's/^.* -> //p')"
+  fi
+  pid="${target##*-}"
+  case "$pid" in
+    '' | *[!'0-9']*) pid="" ;;
+  esac
+
+  if [ -n "$pid" ] && [ "$pid" -gt 1 ] && kill -0 "$pid" 2>/dev/null; then
+    cmd=""
+    if [ -r "/proc/$pid/cmdline" ]; then
+      cmd="$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null || true)"
+    fi
+    [ -z "$cmd" ] && cmd="$(ps -p "$pid" -o command= 2>/dev/null || true)"
+    # Only a live Chromium is worth stopping; a reused PID must never be signaled.
+    case "$cmd" in
+      *chrom*)
+        kill -TERM "$pid" 2>/dev/null || true
+        i=0
+        while [ "$i" -lt 20 ] && kill -0 "$pid" 2>/dev/null; do
+          sleep 0.25
+          i=$((i + 1))
+        done
+        kill -0 "$pid" 2>/dev/null && kill -KILL "$pid" 2>/dev/null || true
+        ;;
+    esac
+  fi
+
+  rm -f "$lock" "$profile/SingletonCookie" "$profile/SingletonSocket"
+fi
+
+exec "$CHROMIUM_BIN" "$@"

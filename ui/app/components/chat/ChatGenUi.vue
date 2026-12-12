@@ -5,6 +5,7 @@ import type { GenBlock, GenTreeNode } from '~/utils/genui'
 import { useSessions } from '~/api/sessions'
 import { normalizeBrowserUrl } from '~/utils/browser'
 import { genBlockId, useGenResolved } from '~/composables/useGenResolved'
+import type { BrowserHandoffMode } from '~/composables/useBrowserHandoff'
 import GenConfirm from '~/components/chat/gen/GenConfirm.vue'
 import GenDraft from '~/components/chat/gen/GenDraft.vue'
 import GenForm from '~/components/chat/gen/GenForm.vue'
@@ -127,10 +128,31 @@ function browserDigest(b: GenBlock): string | undefined {
   const url = browserHref(b.url)
   return url ? browserHandoff.digestFor(url.toString()) : undefined
 }
-function solveInBrowser(b: GenBlock) {
+function solveInBrowser(b: GenBlock, i: number, mode?: BrowserHandoffMode) {
   const url = browserHref(b.url)
   if (!url) return
-  browserHandoff.open({ url: url.toString(), title: b.title, reason: b.reason, site: b.site })
+  browserHandoff.open({
+    url: url.toString(),
+    title: b.title,
+    reason: b.reason,
+    site: b.site,
+    chatKey: chatKey.value,
+    blockId: blockIds.value[i],
+    mode,
+  })
+}
+/** This handoff card was answered: Done was pressed in a panel, overlay or pop-up window. */
+function browserResolved(i: number): boolean {
+  return !!genResolved.get(blockIds.value[i]!)
+}
+/** The always-available ways to open; the primary button reuses the last one chosen. */
+function browserMenu(b: GenBlock, i: number) {
+  const disabled = !browserHref(b.url)
+  return [
+    { label: 'Open in a window', icon: 'lucide:app-window', disabled, onSelect: () => solveInBrowser(b, i, 'window') },
+    { label: 'Open in a pop-up over the chat', icon: 'lucide:square-dashed-mouse-pointer', disabled, onSelect: () => solveInBrowser(b, i, 'modal') },
+    { label: 'Open in the side panel', icon: 'lucide:panel-right', disabled, onSelect: () => solveInBrowser(b, i, 'panel') },
+  ]
 }
 async function copyBrowserLink(b: GenBlock) {
   const url = browserHref(b.url)
@@ -1243,22 +1265,26 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
       <GenContact v-else-if="(b.type as string) === 'contact'" :block="b" :block-id="blockIds[i]!" @action="(t: string) => emit('action', t)" />
 
       <!-- browser handoff: a bot wall needs the human, in a real UI browser -->
-      <div v-else-if="b.type === 'browser' || b.type === 'handoff'" class="overflow-hidden rounded-2xl border border-warning/40 bg-warning-soft/40">
+      <div v-else-if="b.type === 'browser' || b.type === 'handoff'" class="overflow-hidden rounded-2xl border" :class="browserResolved(i) ? 'border-success/40 bg-success-soft/30' : 'border-warning/40 bg-warning-soft/40'">
         <div class="flex items-start gap-3 p-3.5">
-          <span class="grid size-9 shrink-0 place-items-center rounded-xl bg-warning-soft text-warning">
-            <Icon name="lucide:shield-question" class="size-5" aria-hidden="true" />
+          <span class="grid size-9 shrink-0 place-items-center rounded-xl" :class="browserResolved(i) ? 'bg-success-soft text-success' : 'bg-warning-soft text-warning'">
+            <Icon :name="browserResolved(i) ? 'lucide:circle-check' : 'lucide:shield-question'" class="size-5" aria-hidden="true" />
           </span>
           <div class="min-w-0 flex-1">
-            <p class="m-0 text-[13.5px] font-semibold text-fg">{{ b.title || 'This page needs a human check' }}</p>
-            <p class="mt-0.5 text-[12.5px] leading-relaxed text-muted">{{ b.reason || 'The agent hit a bot check and cannot continue on its own.' }}</p>
+            <p class="m-0 text-[13.5px] font-semibold text-fg">{{ browserResolved(i) ? 'Solved · page sent to the chat' : (b.title || 'This page needs a human check') }}</p>
+            <p v-if="!browserResolved(i)" class="mt-0.5 text-[12.5px] leading-relaxed text-muted">{{ b.reason || 'The agent hit a bot check and cannot continue on its own.' }}</p>
             <p class="mt-1 truncate font-mono text-[11.5px] text-faint">{{ browserHostOf(b) }}</p>
-            <p v-if="browserDigest(b)" class="mt-1 text-[11.5px] text-success">You already sent this site's page to the chat — ask me and I'll reuse it.</p>
+            <p v-if="!browserResolved(i) && browserDigest(b)" class="mt-1 text-[11.5px] text-success">You already sent this site's page to the chat — ask me and I'll reuse it.</p>
           </div>
         </div>
-        <div class="flex flex-wrap items-center gap-2 border-t border-warning/30 px-3.5 py-2.5">
-          <UiButton size="sm" variant="solid" icon="lucide:monitor" :disabled="!browserHref(b.url) || browserHandoff.state.opening" :loading="browserHandoff.state.opening" @click="solveInBrowser(b)">{{ browserHandoff.state.opening ? 'Opening browser…' : 'Solve in browser' }}</UiButton>
+        <div v-if="browserResolved(i)" class="flex items-center gap-2 border-t border-success/30 px-3.5 py-2.5">
+          <button type="button" class="press rounded-pill px-2.5 py-1 text-[12px] text-muted hover:bg-success-soft hover:text-fg disabled:opacity-40" :disabled="!browserHref(b.url) || browserHandoff.state.opening" @click="solveInBrowser(b, i)">Open again</button>
+        </div>
+        <div v-else class="flex flex-wrap items-center gap-2 border-t border-warning/30 px-3.5 py-2.5">
+          <UiButton size="sm" variant="solid" icon="lucide:monitor" :disabled="!browserHref(b.url) || browserHandoff.state.opening" :loading="browserHandoff.state.opening" @click="solveInBrowser(b, i)">{{ browserHandoff.state.opening ? 'Opening browser…' : 'Solve in browser' }}</UiButton>
           <UiButton size="sm" icon="lucide:link" :disabled="!browserHref(b.url)" @click="copyBrowserLink(b)">Copy link</UiButton>
-          <span class="ml-auto text-[11px] text-faint">Opens the panel — the page runs there, not in my browser.</span>
+          <UiMenu :items="browserMenu(b, i)" label="More ways to open" />
+          <span class="ml-auto text-[11px] text-faint">The page runs in a real browser here, not in my browser.</span>
         </div>
       </div>
       <!-- raw HTML artifact: only when the user opted in (Settings → Appearance) -->

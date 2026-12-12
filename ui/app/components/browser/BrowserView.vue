@@ -7,12 +7,21 @@ const props = withDefaults(defineProps<{
   scale?: number
   busy?: boolean
   alt?: string
-}>(), { alt: 'Browser screenshot', scale: 1 })
+  /** Fit the screenshot to the pane; off shows it at actual CSS size in a scroll box. */
+  fit?: boolean
+}>(), { alt: 'Browser screenshot', scale: 1, fit: true })
 const emit = defineEmits<{ pick: [point: { x: number; y: number }] }>()
 
 const img = useTemplateRef<HTMLImageElement>('img')
 const ripple = ref<{ x: number; y: number; id: number } | null>(null)
+/** Natural width divided by the capture scale = the page's CSS width. */
+const actualWidth = ref(0)
 let rippleTimer: number | undefined
+
+function loaded(e: Event) {
+  const el = e.target as HTMLImageElement
+  actualWidth.value = Math.round((el.naturalWidth || 0) / (props.scale > 0 ? props.scale : 1))
+}
 
 function down(e: PointerEvent) {
   const el = img.value
@@ -31,15 +40,17 @@ onUnmounted(() => clearTimeout(rippleTimer))
 </script>
 
 <template>
-  <div class="relative overflow-hidden rounded-xl border border-line bg-surface-2">
+  <div class="relative rounded-xl border border-line bg-surface-2" :class="fit ? 'overflow-hidden' : 'scroll-y max-h-[70dvh] overflow-auto'">
     <img
       v-if="src"
       ref="img"
       :src="src"
       :alt="alt"
-      class="block h-auto max-h-[70dvh] w-full object-contain"
-      :class="busy ? 'cursor-wait' : 'cursor-crosshair'"
+      class="block h-auto"
+      :class="[fit ? 'max-h-[70dvh] w-full object-contain' : 'max-w-none', busy ? 'cursor-wait' : 'cursor-crosshair']"
+      :style="fit || !actualWidth ? undefined : { width: `${actualWidth}px` }"
       draggable="false"
+      @load="loaded"
       @pointerdown.prevent="down"
     >
     <div v-else class="flex aspect-[16/10] max-h-[70dvh] items-center justify-center gap-2 text-sm text-faint">

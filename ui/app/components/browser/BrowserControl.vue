@@ -5,6 +5,7 @@
 import type { BrowserContinueEvent } from '~/utils/browser'
 import { CONTINUE_MESSAGE } from '~/utils/browser'
 import { errMsg } from '~/api/shared'
+import { useGenResolved } from '~/composables/useGenResolved'
 
 const props = withDefaults(defineProps<{
   /** `session_id` from a browser.request response. */
@@ -13,6 +14,8 @@ const props = withDefaults(defineProps<{
   sessionKey?: string
   /** Open (or navigate to) this page; creates a UI-owned session when none exists. */
   url?: string
+  /** Why the agent handed this over; a login reason also promises remembered sign-ins. */
+  reason?: string
   /** Show the captcha handoff prompt above the view. */
   prompt?: boolean
   pollMs?: number
@@ -27,10 +30,15 @@ const browser = useBrowserControl({
   sessionId: () => props.sessionId,
   pollMs: props.pollMs,
 })
-const { screenshot, dpr, pageUrl, pageTitle, pending, busy, opening, error, active, focusedRef } = browser
+const { screenshot, dpr, pageUrl, pageTitle, pending, busy, opening, error, active, focusedRef, visible } = browser
 const handoff = useBrowserHandoff()
+const genResolved = useGenResolved()
 const toast = useToast()
 const sending = ref(false)
+/** Screenshot zoom: fitted to the pane, or actual page size for reading small text. */
+const fit = ref(true)
+/** A reason that mentions a login makes "sign-ins are remembered" an honest promise. */
+const remembered = computed(() => /log[\s-]?in|sign[\s-]?in/i.test(props.reason || handoff.state.request?.reason || ''))
 
 onMounted(() => browser.start())
 // A pane that goes away (back to Canvas, another thread, dock closed) takes its
@@ -95,6 +103,9 @@ async function sendDigest() {
   try {
     const digest = await browser.pageDigest()
     handoff.noteDigest(pageUrl.value || props.url || '', digest)
+    // Done answers the card that started this handoff, in every presentation mode.
+    const blockId = handoff.state.request?.blockId
+    if (blockId) genResolved.resolve(blockId, { label: 'Solved', outcome: 'done' })
     emit('done', digest)
     toast.success('Page sent to chat')
     // The handoff is done: close after the digest so the page is not kept for nothing.
@@ -114,7 +125,7 @@ async function sendDigest() {
     <header class="flex min-w-0 items-center gap-2">
       <span
         class="size-2 shrink-0 rounded-pill"
-        :class="error ? 'bg-danger' : active ? 'bg-success' : 'bg-faint'"
+        :class="error ? 'bg-danger' : active && visible ? 'bg-success motion-safe:animate-pulse' : 'bg-faint'"
         aria-hidden="true"
       />
       <div class="min-w-0 flex-1">
@@ -130,7 +141,7 @@ async function sendDigest() {
         @click="kill()"
       />
       <span class="shrink-0 text-[11px] text-faint" aria-live="polite">
-        {{ !active ? (opening ? 'Starting browser…' : error ? 'Browser failed' : 'No browser session') : pending ? 'Loading…' : busy ? 'Working…' : 'Live' }}
+        {{ !active ? (opening ? 'Starting browser…' : error ? 'Browser failed' : 'No browser session') : pending ? 'Loading…' : busy ? 'Working…' : visible ? 'Live' : 'Idle' }}
       </span>
     </header>
 
@@ -174,6 +185,7 @@ async function sendDigest() {
         :src="screenshot"
         :scale="dpr"
         :busy="busy"
+        :fit="fit"
         @pick="(p) => browser.clickPoint(p.x, p.y)"
       />
 
@@ -182,14 +194,26 @@ async function sendDigest() {
         :active="active"
         :busy="busy"
         :sending="sending"
+        :fit="fit"
         @navigate="browser.navigate"
         @back="browser.back"
         @reload="browser.reload"
         @type="browser.typeText"
         @key="browser.pressKey"
+        @scroll="browser.scrollBy"
+        @toggle-fit="fit = !fit"
         @continue="send()"
         @done="sendDigest"
       />
+
+      <p v-if="remembered" class="m-0 text-[11px] text-faint">Sign-ins here are remembered for the assistant.</p>
+
+      <details class="rounded-xl border border-line bg-surface-2/50 px-3 py-2 text-[12px] text-muted">
+        <summary class="cursor-pointer select-none font-medium hover:text-fg">Having trouble?</summary>
+        <p class="m-0 mt-1.5 leading-relaxed">
+          Some checks need real mouse input and may not pass here. If it keeps failing, tell the assistant.
+        </p>
+      </details>
 
       <p v-if="focusedRef" class="m-0 text-[11px] text-faint" aria-hidden="true">Typing goes into the field you last clicked.</p>
     </template>

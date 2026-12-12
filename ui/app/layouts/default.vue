@@ -5,6 +5,7 @@ const route = useRoute()
 // Restore and drain the offline outbox for the whole app, not only while a chat page is mounted.
 useOutbox()
 useApprovalAlerts()
+useHandoffAlerts()
 useShortcuts({ toggleSidebar: () => window.dispatchEvent(new CustomEvent('moltis:toggle-sidebar')) })
 // The conversation view owns the bottom of the screen (composer), so the tab bar steps aside there.
 const showTabs = computed(() => !route.path.startsWith('/c/'))

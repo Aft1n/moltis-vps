@@ -11,7 +11,7 @@ const chat = useChatStore()
 const toast = useToast()
 
 const CARD_VERB: Record<NonNullable<NeedItem['cardType']>, string> = {
-  confirm: 'Confirm', draft: 'Fill in', form: 'Fill in', poll: 'Pick', choices: 'Pick',
+  confirm: 'Confirm', draft: 'Fill in', form: 'Fill in', poll: 'Pick', choices: 'Pick', browser: 'Solve',
 }
 
 // One in-flight action per need so its buttons can show progress and not double-fire.
@@ -47,6 +47,22 @@ const title = (n: NeedItem) => (n.kind === 'card' ? `${n.cardType ? CARD_VERB[n.
           <div class="mt-3 flex gap-2">
             <UiButton size="sm" variant="solid" :disabled="!!busy[n.id]" :loading="busy[n.id] === 'approved'" @click="decide(n, 'approved')">Allow</UiButton>
             <UiButton size="sm" variant="ghost" :disabled="!!busy[n.id]" :loading="busy[n.id] === 'denied'" @click="decide(n, 'denied')">Don't run</UiButton>
+          </div>
+        </template>
+
+        <!-- browser handoff: the agent hit a bot wall; the chat card opens the live browser -->
+        <template v-else-if="n.kind === 'browser'">
+          <div class="flex items-start gap-2.5">
+            <span class="mt-0.5 grid size-6 shrink-0 place-items-center rounded-lg bg-warning-soft text-warning" aria-hidden="true">
+              <Icon name="lucide:shield-question" class="size-3.5" />
+            </span>
+            <div class="min-w-0">
+              <p class="text-[13px] font-medium text-fg">{{ n.title }}</p>
+              <p v-if="n.detail" class="mt-0.5 line-clamp-2 text-[12px] text-faint">{{ n.detail }}</p>
+            </div>
+          </div>
+          <div class="mt-2.5 pl-[34px]">
+            <UiButton v-if="n.msgId" size="sm" variant="solid" icon="lucide:external-link" @click="emit('jump', n.msgId)">Open</UiButton>
           </div>
         </template>
 

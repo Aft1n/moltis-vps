@@ -5,6 +5,8 @@ const props = defineProps<{
   active: boolean
   busy: boolean
   sending?: boolean
+  /** Screenshot shown at actual size instead of fitted to the pane width. */
+  fit?: boolean
 }>()
 const emit = defineEmits<{
   navigate: [url: string]
@@ -12,6 +14,8 @@ const emit = defineEmits<{
   reload: []
   type: [text: string]
   key: [key: 'Enter' | 'Tab' | 'Escape' | 'Backspace']
+  scroll: [y: number]
+  'toggle-fit': []
   continue: []
   done: []
 }>()
@@ -99,6 +103,34 @@ const disabled = computed(() => !props.active || props.busy || props.sending)
         @click="emit('key', key)"
       >
         {{ keyLabels[key] }}
+      </button>
+      <button
+        type="button"
+        class="press rounded-pill border border-line bg-surface-2 px-2.5 py-1 text-[12px] text-muted hover:border-line-strong hover:text-fg disabled:opacity-40"
+        aria-label="Scroll up one screen"
+        :disabled="disabled"
+        @click="emit('scroll', -600)"
+      >
+        Up
+      </button>
+      <button
+        type="button"
+        class="press rounded-pill border border-line bg-surface-2 px-2.5 py-1 text-[12px] text-muted hover:border-line-strong hover:text-fg disabled:opacity-40"
+        aria-label="Scroll down one screen"
+        :disabled="disabled"
+        @click="emit('scroll', 600)"
+      >
+        Down
+      </button>
+      <button
+        type="button"
+        class="press rounded-pill border border-line bg-surface-2 px-2.5 py-1 text-[12px] text-muted hover:border-line-strong hover:text-fg disabled:opacity-40"
+        :aria-label="fit ? 'Show the page at actual size' : 'Zoom the page to fit'"
+        :aria-pressed="!fit"
+        :disabled="disabled"
+        @click="emit('toggle-fit')"
+      >
+        {{ fit ? '1:1' : 'Fit' }}
       </button>
       <span class="flex-1" />
       <UiButton size="sm" icon="lucide:play" :disabled="disabled" @click="emit('continue')">

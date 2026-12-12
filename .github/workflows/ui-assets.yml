@@ -34,7 +34,7 @@ jobs:
       - name: Package skills and policy
         run: |
           { cat ui/skills/AGENTS-browser.md; echo; cat ui/skills/AGENTS-visual.md; } > ui/skills/AGENTS.md
-          tar -czf skills.tgz -C ui/skills rich-replies/SKILL.md AGENTS.md
+          tar -czf skills.tgz -C ui/skills rich-replies/SKILL.md AGENTS.md browser/moltis-chromium
 
       - uses: actions/setup-node@v4
         with:

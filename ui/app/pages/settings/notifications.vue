@@ -65,6 +65,7 @@ const deviceRows = computed<{ k: string; v: string; tone: Tone }[]>(() => [
   { k: 'Installed', v: installed.value ? 'yes (standalone)' : 'no (browser tab)', tone: installed.value ? 'success' : 'neutral' },
   { k: 'Service worker', v: swReady.value ? `ready · ${swUrl.value.includes('?v=') ? 'versioned' : 'no ?v='}` : 'not ready', tone: swReady.value ? 'success' : 'warning' },
   { k: 'Push subscription', v: push.endpoint.value ? `${pushService.value} · ${endpointHost.value}` : 'none', tone: push.subscribed.value ? 'success' : 'warning' },
+  { k: 'Recovery', v: push.recovered.value ? 'Re-registered this device' : 'none needed', tone: push.recovered.value ? 'success' : 'neutral' },
   { k: 'Last error', v: push.lastError.value || 'none', tone: push.lastError.value ? 'danger' : 'success' },
 ])
 

@@ -646,6 +646,7 @@ watch(() => selected.value?.messages.length, () => {
         :session-key="sessionKey"
         :session-id="handoff.state.sessionId || undefined"
         :url="browser.url"
+        :reason="browser.reason"
         @session="(id: string) => { handoff.state.sessionId = id }"
         @continue="(e) => emit('action', e.message)"
         @done="(digest) => { emit('action', digest); back() }"

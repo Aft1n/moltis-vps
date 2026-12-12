@@ -9,6 +9,9 @@ import { errMsg } from '~/api/shared'
 import { deriveActivity, deriveArtifacts } from '~/utils/activity'
 import { retainedHasMedia, rewindConfirmText, rewindPatch, rewindPlan, rewindPoint } from '~/utils/rewind'
 import { chatMedia, mediaList } from '~/utils/media'
+import type { BrowserHandoffRequest } from '~/composables/useBrowserHandoff'
+import { PORTAL_CHANNEL, useBrowserHandoff } from '~/composables/useBrowserHandoff'
+import { useGenResolved } from '~/composables/useGenResolved'
 
 const route = useRoute()
 const chat = useChatStore()
@@ -89,6 +92,49 @@ const dock = useTemplateRef<{ show: (question?: string) => void }>('dock')
 const canvasActivity = computed(() => deriveActivity(chat.messages))
 const sideArtifacts = computed(() => deriveArtifacts(chat.messages))
 const sideCount = computed(() => canvasActivity.value.screenshots.length + sideArtifacts.value.length)
+
+// ── browser handoff: overlay in this tab, plus the pop-up portal's digest ──
+const handoff = useBrowserHandoff()
+const genResolved = useGenResolved()
+const browserOverlay = reactive({ open: false, request: null as BrowserHandoffRequest | null })
+watch(() => handoff.state.nonce, () => {
+  const req = handoff.state.request
+  if (req?.mode === 'modal') {
+    browserOverlay.request = req
+    browserOverlay.open = true
+  }
+})
+function onBrowserOverlayDone(digest: string) {
+  void quickSend(digest)
+  browserOverlay.open = false
+}
+
+let portalChannel: BroadcastChannel | null = null
+onMounted(() => {
+  if (typeof BroadcastChannel === 'undefined') return
+  portalChannel = new BroadcastChannel(PORTAL_CHANNEL)
+  portalChannel.onmessage = (e: MessageEvent) => {
+    const msg = e.data as { type?: string; chat?: string; text?: string }
+    if (msg?.chat !== key.value || !msg.text) return
+    if (msg.type === 'continue') {
+      void quickSend(msg.text)
+      return
+    }
+    if (msg.type !== 'digest') return
+    const req = handoff.state.request
+    if (req?.chatKey === msg.chat) {
+      // The pop-up is another window: the card it answered has to be marked here.
+      if (req.blockId) genResolved.resolve(req.blockId, { label: 'Solved', outcome: 'done' })
+      handoff.noteDigest(req.url, msg.text)
+    }
+    void quickSend(msg.text)
+  }
+})
+onUnmounted(() => {
+  portalChannel?.close()
+  portalChannel = null
+})
+
 function onBtw(e: Event) {
   dock.value?.show((e as CustomEvent<{ question?: string }>).detail?.question ?? '')
 }
@@ -506,6 +552,26 @@ function openImage(url: string, all?: { url: string; name?: string }[]) {
       @image="openImage"
       @jump="jumpTo"
     />
+
+    <!-- Browser handoff opened as an overlay: same control as the side panel, larger. -->
+    <UiDialog
+      v-model:open="browserOverlay.open"
+      :title="browserOverlay.request?.title || 'Solve this page'"
+      description="A live browser runs here — Done sends the page to this chat."
+      width="72rem"
+      :z="70"
+    >
+      <BrowserControl
+        v-if="browserOverlay.open && browserOverlay.request"
+        :session-key="key"
+        :session-id="handoff.state.sessionId || undefined"
+        :url="browserOverlay.request.url"
+        :reason="browserOverlay.request.reason"
+        @session="(id: string) => { handoff.state.sessionId = id }"
+        @continue="(e) => quickSend(e.message)"
+        @done="onBrowserOverlayDone"
+      />
+    </UiDialog>
 
     <div v-if="view?.loading && !chat.messages.length" class="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-5 px-4 pt-8 sm:px-6">
       <UiSkeleton class="ml-auto h-12 w-2/3 rounded-3xl" />

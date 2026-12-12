@@ -136,13 +136,15 @@ Fields: `title?`, `description?`, `query?` (case-insensitive match on title and 
 
 ## Bot walls
 
-When a browser result mentions **CAPTCHA**, "verify you are human", **Cloudflare**, "access denied" or a **403 bot check**, STOP: never silently retry a bot wall multiple times. One retry is the maximum; then hand the page to the human:
+When a browser result mentions **CAPTCHA**, "verify you are human", **Cloudflare**, "access denied" or a **403 bot check**, STOP the silent retries. A wall first seen under lightpanda gets exactly **one** chromium retry in session `full` — many walls only clear for a real browser; never loop it. If the wall is still there (or it appeared in chromium to begin with), hand the page to the human:
 
 ```ui
 { "blocks": [ { "type": "browser", "url": "https://example.com/checkout", "title": "Example checkout", "reason": "Cloudflare asks for a human check", "site": "example.com" } ] }
 ```
 
-Fields: `url` (required, absolute http/https — the page the human should open), `title?`, `reason?` (one short line), `site?` (host label when the URL is long). The card's **Solve in browser** button opens the page in the Canvas browser pane, where a real UI browser runs; the user solves the check and **Done — send page to chat** posts a digest (title, final URL, visible text) as a user message. In prose, ask in one line: "Solve the check in the panel, then send the page here." After that digest arrives, continue from its data and do **not** re-fetch that URL.
+Fields: `url` (required, absolute http/https — the page the human should open), `title?`, `reason?` (one short line), `site?` (host label when the URL is long). The card's **Solve in browser** button opens the page in the Canvas browser pane, where a real UI browser runs; the user solves the check and **Done — send page to chat** posts a digest (title, final URL, visible text) as a user message. In prose, ask in one line: "Solve the check in the panel, then send the page here." When the digest arrives it is evidence, not the page: navigate again in chromium session `full` — the cookies the human just earned are in the shared profile — and continue the task there. If the wall is still up, say so plainly and offer the card again.
+
+A login ("log in to X") is the same handoff: emit a `browser` block with the login URL and `reason: "Sign in once; I will reuse the session"`; after the digest, continue in session `full`, where that login persists. Lightpanda starts clean and cannot use it.
 
 ## Recipes
 

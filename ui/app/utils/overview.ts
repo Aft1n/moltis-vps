@@ -7,9 +7,9 @@ import { deriveActivity, deriveArtifacts, toolLabel } from '~/utils/activity'
 import { parseGenUi, splitGenUi, type GenBlock } from '~/utils/genui'
 import { genBlockId } from '~/composables/useGenResolved'
 
-export type NeedKind = 'approval' | 'card' | 'queued' | 'error'
+export type NeedKind = 'approval' | 'browser' | 'card' | 'queued' | 'error'
 
-/** Something that is waiting on the user right now. Ordered by urgency: approvals, cards, errors, queued. */
+/** Something that is waiting on the user right now. Ordered by urgency: approvals, browser handoffs, cards, errors, queued. */
 export interface NeedItem {
   id: string
   kind: NeedKind
@@ -19,8 +19,8 @@ export interface NeedItem {
   msgId?: string
   /** approval: the exec approval request id. */
   requestId?: string
-  /** card: which interactive block is unanswered. */
-  cardType?: 'confirm' | 'draft' | 'form' | 'poll' | 'choices'
+  /** card / browser: which open block is waiting on the user. */
+  cardType?: 'confirm' | 'draft' | 'form' | 'poll' | 'choices' | 'browser'
   at: number
 }
 
@@ -403,13 +403,25 @@ export function deriveOverview(input: OverviewInput): OverviewModel {
       need({ id: `approval:${a.requestId}`, kind: 'approval', title: 'Run this command?', detail: clip(String(a.command ?? '').trim(), 160), requestId: a.requestId, at: now })
     }
     const assistants = messages.filter((m) => m.role === 'assistant')
-    for (const m of assistants.slice(-CARD_SCAN).reverse()) {
-      for (const b of blocksOf(m)) {
+    const recent = assistants.slice(-CARD_SCAN).reverse().map((m) => ({ m, blocks: blocksOf(m) }))
+    const resolvedOf = (id: string) => {
+      try { return input.isResolved(id) } catch { return false } // treat as open
+    }
+    // A browser handoff is urgent: the agent is stuck until a person clears the page.
+    for (const { m, blocks } of recent) {
+      for (const b of blocks) {
+        if (b.type !== 'browser' && b.type !== 'handoff') continue
+        const id = genBlockId(input.sessionKey, b)
+        if (resolvedOf(id)) continue
+        const host = hostOf(String(b.url ?? '')) || String(b.site ?? '').trim().replace(/^www\./i, '') || String(b.title ?? '').trim() || 'this page'
+        need({ id: `browser:${id}`, kind: 'browser', title: `Solve the check on ${host}`, detail: b.reason, msgId: m.id, cardType: 'browser', at: m.createdAt })
+      }
+    }
+    for (const { m, blocks } of recent) {
+      for (const b of blocks) {
         if (!CARD_TYPES[b.type]) continue
         const id = genBlockId(input.sessionKey, b)
-        let resolved = false
-        try { resolved = input.isResolved(id) } catch { /* treat as open */ }
-        if (!resolved) need({ id: `card:${id}`, kind: 'card', title: cardTitle(b), cardType: b.type as NeedItem['cardType'], msgId: m.id, at: m.createdAt })
+        if (!resolvedOf(id)) need({ id: `card:${id}`, kind: 'card', title: cardTitle(b), cardType: b.type as NeedItem['cardType'], msgId: m.id, at: m.createdAt })
       }
     }
     const latest = groups.at(-1)

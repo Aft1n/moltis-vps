@@ -31,8 +31,14 @@ export function useBrowserControl(options: BrowserControlOptions = {}) {
   const focusedRef = ref<number | null>(null)
   const active = computed(() => !!sessionId.value)
 
+  /** Polling: calm by default, fast for 6s after any action while the page settles. */
+  const FAST_MS = 450
+  const BURST_MS = 6000
   let timer: number | null = null
+  let polling = false
   let ticking = false
+  let fastUntil = 0
+  const visible = ref(typeof document === 'undefined' || document.visibilityState === 'visible')
 
   watch(
     () => toValue(options.sessionId) || '',
@@ -129,6 +135,7 @@ export function useBrowserControl(options: BrowserControlOptions = {}) {
     try {
       await call(action)
       await load()
+      burst()
     } catch (e) {
       error.value = browserErrorText(e)
     } finally {
@@ -160,6 +167,7 @@ export function useBrowserControl(options: BrowserControlOptions = {}) {
       sessionId.value = res.session_id
       apply(res)
       await load()
+      burst()
     } catch (e) {
       error.value = browserErrorText(e)
     } finally {
@@ -232,6 +240,7 @@ export function useBrowserControl(options: BrowserControlOptions = {}) {
         if (!Number.isFinite(result) || result === 0) throw new Error('Nothing clickable at that point.')
       }
       await load()
+      burst()
     } catch (e) {
       error.value = errMsg(e)
     } finally {
@@ -252,6 +261,7 @@ export function useBrowserControl(options: BrowserControlOptions = {}) {
       }
       await call({ action: 'type', ref_: ref, text })
       await load()
+      burst()
     } catch (e) {
       error.value = errMsg(e)
     } finally {
@@ -263,16 +273,53 @@ export function useBrowserControl(options: BrowserControlOptions = {}) {
     void act({ action: 'evaluate', code: keyScript(key) })
   }
 
-  function start() {
-    if (timer) return
-    void load()
-    timer = window.setInterval(() => {
+  function scrollBy(y: number) {
+    void act({ action: 'scroll', y })
+  }
+
+  function pollDelay(): number {
+    return Date.now() < fastUntil ? FAST_MS : (options.pollMs ?? 1500)
+  }
+
+  function arm() {
+    if (!polling || timer !== null) return
+    timer = window.setTimeout(() => {
+      timer = null
+      // Polling pauses with the tab hidden; work resumes on the next visible tick.
       if (document.visibilityState === 'visible') void load()
-    }, options.pollMs ?? 1500)
+      arm()
+    }, pollDelay())
+  }
+
+  /** An action usually settles in a few hundred ms: look closely for BURST_MS, then back off. */
+  function burst() {
+    fastUntil = Date.now() + BURST_MS
+    if (!polling) return
+    clearTimeout(timer ?? undefined)
+    timer = null
+    arm()
+  }
+
+  function onVisibility() {
+    visible.value = document.visibilityState === 'visible'
+    if (!visible.value || !polling) return
+    clearTimeout(timer ?? undefined)
+    timer = null
+    void load()
+    arm()
+  }
+
+  function start() {
+    if (polling) return
+    polling = true
+    visible.value = document.visibilityState === 'visible'
+    void load()
+    arm()
   }
 
   function stop() {
-    clearInterval(timer ?? undefined)
+    polling = false
+    clearTimeout(timer ?? undefined)
     timer = null
   }
 
@@ -296,7 +343,11 @@ export function useBrowserControl(options: BrowserControlOptions = {}) {
     return true
   }
 
-  onScopeDispose(stop)
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility)
+  onScopeDispose(() => {
+    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility)
+    stop()
+  })
 
   return {
     sessionId,
@@ -310,6 +361,7 @@ export function useBrowserControl(options: BrowserControlOptions = {}) {
     error,
     focusedRef,
     active,
+    visible,
     load,
     start,
     stop,
@@ -322,5 +374,6 @@ export function useBrowserControl(options: BrowserControlOptions = {}) {
     clickPoint,
     typeText,
     pressKey,
+    scrollBy,
   }
 }

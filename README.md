@@ -28,7 +28,7 @@
 
 `ui/` is a Nuxt SPA (`ssr: false`, `nuxt generate` → `.output/public`) served by stock Caddy, which proxies `/api`, `/ws`, `/share`, `/auth`, `/.well-known` and `/health` to `moltis:13131` and falls back to `index.html` for every other path. Non-root, listens on `:8080`.
 
-- **Assets, not inline files:** `.github/workflows/ui-assets.yml` publishes `site.tgz` (the SPA, pulled by `ui-fetch`) and `skills.tgz` (the rich-replies skill + the workspace policy `AGENTS.md`, pulled by `skills-init`) to the `ui-assets` release on every push to `main` that touches `ui/**`, or manually via *Run workflow*. Keep skill/policy text out of the compose: Coolify writes a file mount's `content` once and never refreshes it on a compose update, which is how `/data/skills/rich-replies/SKILL.md` drifted stale. `AGENTS.md` is assembled from `ui/skills/AGENTS-browser.md` + `ui/skills/AGENTS-visual.md`.
+- **Assets, not inline files:** `.github/workflows/ui-assets.yml` publishes `site.tgz` (the SPA, pulled by `ui-fetch`) and `skills.tgz` (the rich-replies skill, the Chromium launcher wrapper and the assembled workspace policy `AGENTS.md`, pulled by `skills-init`) to the `ui-assets` release on every push to `main` that touches `ui/**`, or manually via *Run workflow*. Keep skill/policy text out of the compose: Coolify writes a file mount's `content` once and never refreshes it on a compose update, which is how `/data/skills/rich-replies/SKILL.md` drifted stale. `AGENTS.md` is assembled from `ui/skills/AGENTS-browser.md` + `ui/skills/AGENTS-visual.md`.
 - **Both assets, one upload:** the release is public, needs no registry credentials, and only the newest push publishes — an older in-flight run is superseded, so it cannot clobber the release with stale files.
 - **No registry image:** the UI is not published as a container image; `docker build ui/` still builds a local image for debugging, but deployment fetches the release assets instead.
 
@@ -105,6 +105,42 @@ Spoken replies are disposable files, so `media-prune` (alpine, shares `moltis-da
 - **Playback after pruning:** harmless. `sessions.voice.generate` re-synthesizes an assistant message when its audio file is missing (the `read_media` probe at `voice.rs` falls through to a fresh TTS call), so an old message played again just costs one more synthesis.
 - **Run one pass by hand:** `docker compose run --rm -e MEDIA_PRUNE_ONCE=1 media-prune`.
 - **Test:** `python3 deploy/test_media_prune.py` (extracts the inline script, builds old/new/non-audio/symlink fixtures in a temp tree, asserts only old generated audio dies).
+
+## Browser engines and the shared login profile
+
+The `browser` tool runs **two engines**, one per `session_id` (agents pass it on every call; policy in `/data/AGENTS.md` from `ui/skills/AGENTS-browser.md`):
+
+| `session_id` | engine | use for |
+|---|---|---|
+| `lite` | Lightpanda (DOM-only) | reading, searching, extracting, simple forms |
+| `full` | Chromium | screenshots, logins, captcha/bot walls, human handoff |
+
+`skills-init` installs both: the wrapper `/data/bin/moltis-chromium` and Lightpanda
+`/data/bin/lightpanda` (nightly release asset for the container's arch, cached 7 days and only
+re-downloaded when older). The Lightpanda download is best-effort: a failure keeps the cached
+binary, or leaves lightpanda unavailable, and never blocks boot. **Screenshots need Chromium** —
+Lightpanda has no renderer.
+
+Both browser managers inside Moltis — the agent's tool and the UI portal's gateway browser — are
+separate pools but read the same config, so `PERSIST_PROFILE=true` with
+`PROFILE_DIR=/data/browser/profile` gives them **one** profile: a captcha or login a human solves
+in the portal is in the agent's next Chromium launch, and survives restarts. Chromium launches
+through `moltis-chromium` because a shared profile is otherwise unsafe — a killed browser leaves
+`SingletonLock`, and once its PID is reused the next launch dies with "The profile appears to be in
+use". The wrapper stops a live stale Chromium (TERM, then KILL after 5 s), clears the lock files,
+then execs the real browser (`sh deploy/test_chromium_wrapper.sh` tests all four cases).
+
+**Persistence consequence:** the profile is plain browser state on the server. Cookies, sessions
+and saved logins in `/data/browser/profile` are reused by every chat and both browser managers
+until the directory is deleted. To clear it, with no browser session open:
+
+```sh
+docker compose exec moltis rm -rf /data/browser/profile
+```
+
+The next Chromium launch recreates an empty profile. Instances are still capped at 30 minutes
+(`MAX_BROWSER_INSTANCE_LIFETIME`), but the profile outlives the process, so recycling a browser no
+longer logs the agent out.
 
 ## Notes
 

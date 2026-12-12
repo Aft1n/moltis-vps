@@ -211,6 +211,48 @@ test('needs dedupe repeated approvals and cap at six, most urgent first', () => 
   assert.equal(capped.needs.every((n) => n.kind === 'approval'), true)
 })
 
+// ── needs: browser handoff ──────────────────────────────────────────────────
+
+test('an unresolved browser handoff needs a human, with its host and reason', () => {
+  const handoff = { type: 'handoff', url: 'https://www.payments.example.com/checkout', reason: 'Cloudflare wants a human to pass.' }
+  const messages = [msg('u', 'user', 1, { text: 'Buy it' }), assistantWithCards('a', 2, [handoff])]
+  const out = call(messages)
+  assert.deepEqual(out.needs.map((n) => [n.kind, n.title, n.detail, n.msgId, n.cardType]), [
+    ['browser', 'Solve the check on payments.example.com', 'Cloudflare wants a human to pass.', 'a', 'browser'],
+  ])
+
+  // No usable url: the site name stands in, and the card title is the last resort.
+  const siteOnly = call([assistantWithCards('b', 3, [{ type: 'browser', site: 'www.shop.example.org', reason: 'Login' }])])
+  assert.equal(siteOnly.needs[0]!.title, 'Solve the check on shop.example.org')
+  const titled = call([assistantWithCards('c', 4, [{ type: 'browser', title: 'Partner portal' }])])
+  assert.equal(titled.needs[0]!.title, 'Solve the check on Partner portal')
+})
+
+test('a solved browser handoff is not a need; an unresolved sibling still is', () => {
+  const solved = { type: 'browser', url: 'https://one.example.com/', reason: 'Code' }
+  const open = { type: 'handoff', url: 'https://open.example.org/', reason: 'Captcha' }
+  const messages = [msg('u', 'user', 1, { text: 'Go' }), assistantWithCards('a', 2, [solved, open])]
+
+  const out = call(messages, { isResolved: (id) => id === cardId(solved) })
+  assert.deepEqual(out.needs.map((n) => n.kind), ['browser'])
+  assert.equal(out.needs[0]!.title, 'Solve the check on open.example.org')
+
+  assert.equal(call(messages, { isResolved: () => true }).needs.length, 0)
+})
+
+test('needs order approvals, browser handoffs, cards, the failed reply and the queue', () => {
+  const handoff = { type: 'browser', url: 'https://bot.example.com/', reason: 'Bot check' }
+  const confirm = { type: 'confirm', title: 'Delete it?' }
+  const messages = [
+    msg('u', 'user', 1, { text: 'Go' }),
+    assistantWithCards('a1', 2, [handoff]),
+    assistantWithCards('a2', 3, [confirm]),
+    msg('err', 'error', 4, { error: { detail: 'Provider timed out' } }),
+  ]
+  const out = call(messages, { approvals: [{ requestId: 'r1', command: 'git push' }], queued: 1 })
+  assert.deepEqual(out.needs.map((n) => n.kind), ['approval', 'browser', 'card', 'error', 'queued'])
+})
+
 // ── plan ────────────────────────────────────────────────────────────────────
 
 test('plan is the newest checklist or stepper with at least two items', () => {

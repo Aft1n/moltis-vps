@@ -28,6 +28,11 @@ const lastError = ref('')
 /** Registration probe: does a controlling worker exist, and does its URL carry the per-build `?v=`? */
 const registration = ref<{ ready: boolean; scriptURL: string | null } | null>(null)
 const endpoint = ref<string | null>(null)
+/** Set when presence had to re-register a subscription the server had forgotten. */
+const recovered = ref(false)
+let recovering = false
+let lastRecoveryAt = 0
+const RECOVERY_COOLDOWN_MS = 60_000
 let sequence = 0
 let lastPresence = ''
 const clientId = (() => {
@@ -143,6 +148,58 @@ async function disable() {
   }
 }
 
+/** The server revoked this endpoint: forget it locally, without re-registering. */
+async function disableRevoked() {
+  endpoint.value = null
+  subscribed.value = false
+  recovered.value = false
+  lastPresence = ''
+  const reg = await navigator.serviceWorker.getRegistration().catch(() => undefined)
+  const sub = await reg?.pushManager.getSubscription().catch(() => undefined)
+  await sub?.unsubscribe().catch(() => {})
+  await setIntent(false)
+}
+
+/** Presence 404: the server forgot this endpoint. Register a fresh subscription once, then re-report. */
+async function recoverUnknown(seenEndpoint: string) {
+  if (recovering || Date.now() - lastRecoveryAt < RECOVERY_COOLDOWN_MS) return
+  recovering = true
+  lastRecoveryAt = Date.now()
+  lastPresence = ''
+  try {
+    const reg = await withTimeout(navigator.serviceWorker.ready, 10_000, 'The service worker is not ready.')
+    const current = await withTimeout(reg.pushManager.getSubscription(), 8_000, "The browser didn't answer about notifications.")
+    // Another tab may already have replaced the subscription: adopt it instead of subscribing again.
+    if (current && current.endpoint !== seenEndpoint) {
+      endpoint.value = current.endpoint
+      subscribed.value = true
+      reportPresence(true)
+      return
+    }
+    await current?.unsubscribe().catch(() => {})
+    const { public_key } = await api<{ public_key: string }>('/api/push/vapid-key')
+    const fresh = await withTimeout(
+      reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(public_key) }),
+      25_000,
+      "The browser's push service didn't answer.",
+    )
+    await api('/api/push/subscribe', {
+      method: 'POST',
+      // No revive: a 404 means forgotten, not explicitly revoked.
+      body: { endpoint: fresh.endpoint, keys: { p256dh: b64url(fresh.getKey('p256dh')), auth: b64url(fresh.getKey('auth')) } },
+    })
+    endpoint.value = fresh.endpoint
+    subscribed.value = true
+    recovered.value = true
+    await setIntent(true)
+    reportPresence(true)
+  } catch {
+    // Retry on a later presence event; the cooldown bounds a server that keeps rejecting the fresh one.
+  } finally {
+    recovering = false
+  }
+}
+
 /** Tell the server which chat this device is looking at so it doesn't push what you're already reading. */
 function reportPresence(force = false, sessionKey: string | null = currentSession()) {
   if (!endpoint.value) return
@@ -150,11 +207,18 @@ function reportPresence(force = false, sessionKey: string | null = currentSessio
   const state = `${visible}:${sessionKey}`
   if (!force && state === lastPresence) return
   lastPresence = state
+  const payload = { endpoint: endpoint.value, session_key: visible ? sessionKey : null, visible, client_id: clientId, sequence: ++sequence, intent_generation: 0 }
   fetch('/api/push/presence', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     keepalive: true,
-    body: JSON.stringify({ endpoint: endpoint.value, session_key: visible ? sessionKey : null, visible, client_id: clientId, sequence: ++sequence, intent_generation: 0 }),
+    body: JSON.stringify(payload),
+  }).then((response) => {
+    if (response.ok) return
+    // Let the next focus/visibility event retry the current state.
+    lastPresence = ''
+    if (response.status === 404) void recoverUnknown(payload.endpoint)
+    else if (response.status === 410) void disableRevoked()
   }).catch(() => { lastPresence = '' })
 }
 
@@ -171,6 +235,8 @@ export function usePush() {
     busy: readonly(busy),
     permission: readonly(permission),
     lastError: readonly(lastError),
+    /** The subscription was silently re-registered after the server had forgotten it. */
+    recovered: readonly(recovered),
     registration: readonly(registration),
     endpoint: readonly(endpoint),
     needsInstall,

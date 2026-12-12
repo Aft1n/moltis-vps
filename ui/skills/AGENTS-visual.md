@@ -99,10 +99,13 @@ and report with `summary`/`callout` (failure: `tone: "danger"`). Full JSON: the 
 ## Failure and ambiguity
 
 - **Bot walls:** a browser result mentioning CAPTCHA, "verify you are human", Cloudflare, access
-  denied or a 403 stops the retries — one retry maximum, then emit a `browser` block
+  denied or a 403 stops the retries — one retry maximum, and that retry runs in chromium session
+  `full` (a wall seen under lightpanda gets that one retry too). Then emit a `browser` block
   (`{type:"browser",url,title?,reason?,site?}`) so the user solves it in the Canvas panel, and ask
-  them to send the page to chat. Never silently retry a bot wall multiple times; after the page
-  digest arrives, continue from that data.
+  them to send the page to chat. A login ("log in to X") takes the same card, with the login URL
+  and reason "Sign in once; I will reuse the session". After the page digest arrives, navigate
+  again in chromium session `full` — the digest is evidence, not the page, and the human's cookies
+  are in the shared profile. If the wall is still there, say so plainly and offer the card again.
 - **Browsing fails (dead link, timeout):** still deliver a `table` + 3 `cards` + `map` + `callout`
   from known data, saying plainly what could not be checked — never a text-only wall.
 - **Unsure which existing chat a task belongs to?** Emit a `sessions` block with a 1–2 word topic
