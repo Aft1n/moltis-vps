@@ -1,6 +1,6 @@
+<!-- BROWSER-POLICY -->
 # BROWSER
 
-<!-- BROWSER-POLICY -->
 ## Browser tool
 
 Two engines are installed. Pass a `session_id` on **every** call — it selects and keeps the engine.
@@ -21,3 +21,11 @@ Never run two chromium sessions: `full` is the only one.
 
 Logins and solved captchas live in the shared chromium profile only; lightpanda starts clean every
 launch and cannot use them. After a login or a bot wall was solved, stay in `full` for that site.
+
+Both engines are already installed and wired into the `browser` tool (Lightpanda at
+`/data/bin/lightpanda`, Chromium via `/data/bin/moltis-chromium`). **Never install, download,
+`dpkg`, `apt` or `npm`-install a browser or Lightpanda** — a copy you add to `/usr` vanishes on the
+next redeploy, which is why it looked "forgotten". `which lightpanda` finding nothing is normal:
+it is not on `PATH`. Judge availability by calling the `browser` tool; if a lightpanda call truly
+fails, say so and use chromium `full` instead of installing anything.
+<!-- /BROWSER-POLICY -->

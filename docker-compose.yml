@@ -33,6 +33,13 @@ services:
         mkdir -p /data/skills/rich-replies /data/bin /data/browser/profile
         cp /tmp/rich-replies/SKILL.md /data/skills/rich-replies/SKILL.md
         cp /tmp/AGENTS.md /data/AGENTS.md
+        # Moltis reads agents/<id>/AGENTS.md INSTEAD of the root file when it exists, so a per-agent
+        # copy would hide the browser policy. Refresh only our marked block in each of them.
+        for f in /data/agents/*/AGENTS.md; do
+          [ -f "$$f" ] || continue
+          sed -i '/<!-- BROWSER-POLICY -->/,/<!-- \/BROWSER-POLICY -->/d' "$$f"
+          { cat /tmp/AGENTS-browser.md; echo; cat "$$f"; } > "$$f.new" && mv "$$f.new" "$$f"
+        done
         if cp /tmp/browser/moltis-chromium /data/bin/moltis-chromium; then
           chmod 755 /data/bin/moltis-chromium
         else
