@@ -10,7 +10,7 @@ const emit = defineEmits<{ jump: [msgId: string] }>()
 const SHOWN = 4
 const all = ref(false)
 // The whole section folds; the choice is remembered on this device.
-const open = useLocalStorage('moltis:overview-recent-open', true)
+const open = useLocalStorage('moltis:overview-recent-open', false)
 const visible = computed(() => (all.value ? props.turns : props.turns.slice(0, SHOWN)))
 
 function outcome(t: TurnGroup) {
