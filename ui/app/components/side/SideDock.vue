@@ -12,6 +12,7 @@ defineProps<{
 const emit = defineEmits<{
   action: [text: string]
   image: [url: string, all: { url: string; name?: string }[]]
+  jump: [msgId: string]
 }>()
 const open = defineModel<boolean>('open', { default: false })
 const width = defineModel<number>('width', { default: 384 })
@@ -165,6 +166,7 @@ defineExpose({ show })
         :browser="browserRequest"
         @action="emit('action', $event)"
         @image="(url, all) => emit('image', url, all)"
+        @jump="emit('jump', $event)"
         @close="open = false"
       />
     </section>
@@ -195,6 +197,7 @@ defineExpose({ show })
         :browser="browserRequest"
         @action="emit('action', $event)"
         @image="(url, all) => emit('image', url, all)"
+        @jump="emit('jump', $event)"
         @close="open = false"
       />
     </section>

@@ -159,7 +159,7 @@ const actions = computed(() => {
     a.push({ label: 'Ask a follow-up in main chat', hint: 'main chat', icon: 'lucide:message-circle-question', onSelect: () => emit('quote', quoted.value, 'ask') })
     a.push({ label: props.msg.role === 'user' ? 'Quote in reply' : 'Reply with quote', hint: 'main chat', icon: 'lucide:quote', onSelect: () => emit('quote', quoted.value, 'reply') })
     a.push({ label: 'Save to memory', icon: 'lucide:brain', onSelect: () => emit('quote', quoted.value, 'memory') })
-    a.push({ label: 'Ask in sidechat', icon: 'lucide:messages-square', onSelect: sidechatSelection })
+    a.push({ label: 'Ask about this', icon: 'lucide:messages-square', onSelect: sidechatSelection })
     a.push({ label: 'Read selected text', icon: 'lucide:volume-2', onSelect: speakSelection })
     a.push({ label: 'Copy', icon: 'lucide:copy', onSelect: () => void navigator.clipboard?.writeText(quoted.value) })
   }
@@ -311,7 +311,7 @@ function openImage(url: string, all?: Media[]) {
           { label: 'Ask a follow-up in main chat', hint: 'main chat', icon: 'lucide:message-circle-question', onSelect: () => emit('quote', popText, 'ask') },
           { label: 'Reply with quote', hint: 'main chat', icon: 'lucide:quote', onSelect: () => emit('quote', popText, 'reply') },
           { label: 'Save to memory', icon: 'lucide:brain', onSelect: () => emit('quote', popText, 'memory') },
-          { label: 'Ask in sidechat', icon: 'lucide:messages-square', onSelect: sidechatSelection },
+          { label: 'Ask about this', icon: 'lucide:messages-square', onSelect: sidechatSelection },
         ]"
         label="More selected text actions"
       >

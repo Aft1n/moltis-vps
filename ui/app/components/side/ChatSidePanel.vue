@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// The chat's side panel: Overview (who answers, what is going on), Crew, Artifacts, Threads (sidechats)
+// The chat's side panel: Overview (who answers, what is going on), Crew, Artifacts, Questions (side questions about this chat)
 // and Plans (project + recurring). Detail views (artifact, live browser, a sidechat) replace the tabs
 // with a back header to the tab they came from.
 import type { ChatMessage } from '~/api/chat'
@@ -13,6 +13,9 @@ import { useProjects } from '~/api/projects'
 import { formatWhen, type CronJob } from '~/api/routines'
 import { useBrowserHandoff } from '~/composables/useBrowserHandoff'
 import { chatMedia } from '~/utils/media'
+import { deriveOverview } from '~/utils/overview'
+import { useChatStore } from '~/stores/chat'
+import { useGenResolved } from '~/composables/useGenResolved'
 
 const props = defineProps<{
   messages: ChatMessage[]
@@ -26,6 +29,7 @@ const emit = defineEmits<{
   action: [text: string]
   image: [url: string, all: { url: string; name?: string }[]]
   close: []
+  jump: [msgId: string]
 }>()
 
 const { rpc } = useMoltis()
@@ -64,7 +68,7 @@ const TABS = [
   { value: 'overview', label: 'Overview', icon: 'lucide:panel-right' },
   { value: 'crew', label: 'Crew', icon: 'lucide:users-round' },
   { value: 'artifacts', label: 'Artifacts', icon: 'lucide:layout-grid' },
-  { value: 'threads', label: 'Threads', icon: 'lucide:messages-square' },
+  { value: 'threads', label: 'Questions', icon: 'lucide:message-circle-question' },
   { value: 'plans', label: 'Plans', icon: 'lucide:calendar-clock' },
 ] as const
 const TAB_KEY = 'moltis:canvas-tab'
@@ -175,7 +179,7 @@ async function mergeServerThreads() {
   const byKey = new Map(threads.value.filter((t) => t.serverKey).map((t) => [t.serverKey!, t]))
   for (const e of entries) {
     const existing = byKey.get(e.key)
-    const title = (e.label || '').slice(SIDECHAT_PREFIX.length) || 'Sidechat'
+    const title = (e.label || '').slice(SIDECHAT_PREFIX.length) || 'Side question'
     if (existing) {
       existing.title = title
       existing.updatedAt = Math.max(existing.updatedAt, e.updatedAt || 0)
@@ -235,7 +239,7 @@ onMounted(() => window.addEventListener('moltis:sidechat-saved', onSidechatSaved
 onUnmounted(() => window.removeEventListener('moltis:sidechat-saved', onSidechatSaved))
 
 function titleOf(t: BtwThread) {
-  return t.title || (t.messages[0]?.text.slice(0, 30) ?? '') || 'New sidechat'
+  return t.title || (t.messages[0]?.text.slice(0, 30) ?? '') || 'New question'
 }
 function snippetOf(t: BtwThread) {
   const m = t.messages.at(-1)
@@ -263,7 +267,7 @@ function newThread(): BtwThread {
   const serverKey = syncOn.value ? `session:btw-${now}-${Math.random().toString(36).slice(2, 8)}` : undefined
   const t: BtwThread = { id, title: '', createdAt: now, updatedAt: now, readAt: 0, messages: [], ...(serverKey ? { serverKey } : {}) }
   threads.value.push(t)
-  if (serverKey) void sessions.patch(serverKey, { label: `${SIDECHAT_PREFIX}Sidechat`, archived: true }).catch(() => {})
+  if (serverKey) void sessions.patch(serverKey, { label: `${SIDECHAT_PREFIX}Side question`, archived: true }).catch(() => {})
   while (threads.value.length > MAX) {
     const oldest = threads.value.reduce((a, b) => (a.readAt <= b.readAt ? a : b))
     threads.value = threads.value.filter((x) => x.id !== oldest.id)
@@ -374,13 +378,13 @@ function saveRename() {
   if (t) {
     t.title = renaming.value.trim().slice(0, 40)
     t.updatedAt = Date.now()
-    if (t.serverKey) void sessions.patch(t.serverKey, { label: `${SIDECHAT_PREFIX}${t.title || 'Sidechat'}`, archived: true }).catch(() => {})
+    if (t.serverKey) void sessions.patch(t.serverKey, { label: `${SIDECHAT_PREFIX}${t.title || 'Side question'}`, archived: true }).catch(() => {})
   }
   renaming.open = false
 }
 async function removeThread(t: BtwThread) {
   const ok = await confirm({
-    title: 'Delete this sidechat?',
+    title: 'Delete this question?',
     text: 'Its questions and answers are removed from this device. The chat itself is untouched.',
     confirmLabel: 'Delete',
     danger: true,
@@ -394,8 +398,8 @@ async function removeThread(t: BtwThread) {
 async function clearAll() {
   if (!threads.value.length) return
   const ok = await confirm({
-    title: 'Clear all sidechats?',
-    text: 'Every sidechat on this device is deleted. The chat itself is untouched.',
+    title: 'Clear all questions?',
+    text: 'Every side question on this device is deleted. The chat itself is untouched.',
     confirmLabel: 'Clear all',
     danger: true,
   })
@@ -406,18 +410,18 @@ async function clearAll() {
   selectedId.value = ''
 }
 const threadMenu = computed(() => [
-  { label: 'Rename sidechat', icon: 'lucide:pencil', onSelect: () => selected.value && startRename(selected.value) },
-  { label: 'Delete sidechat', icon: 'lucide:trash-2', danger: true, onSelect: () => selected.value && removeThread(selected.value) },
+  { label: 'Rename question', icon: 'lucide:pencil', onSelect: () => selected.value && startRename(selected.value) },
+  { label: 'Delete question', icon: 'lucide:trash-2', danger: true, onSelect: () => selected.value && removeThread(selected.value) },
   'divider' as const,
-  { label: 'Clear all sidechats', icon: 'lucide:eraser', danger: true, onSelect: clearAll },
+  { label: 'Clear all questions', icon: 'lucide:eraser', danger: true, onSelect: clearAll },
 ])
 function cardMenu(t: BtwThread) {
   const menu: { label: string; icon: string; danger?: boolean; onSelect: () => void }[] = [
-    { label: 'Rename sidechat', icon: 'lucide:pencil', onSelect: () => startRename(t) },
-    { label: 'Delete sidechat', icon: 'lucide:trash-2', danger: true, onSelect: () => removeThread(t) },
+    { label: 'Rename question', icon: 'lucide:pencil', onSelect: () => startRename(t) },
+    { label: 'Delete question', icon: 'lucide:trash-2', danger: true, onSelect: () => removeThread(t) },
   ]
   if (syncOn.value && !t.serverKey) {
-    menu.unshift({ label: 'Sync to server', icon: 'lucide:cloud-upload', onSelect: () => toast.info('Server import not available', 'This server cannot import an existing transcript, so this sidechat stays local-only.') })
+    menu.unshift({ label: 'Sync to server', icon: 'lucide:cloud-upload', onSelect: () => toast.info('Server import not available', 'This server cannot import an existing transcript, so this question stays local-only.') })
   }
   return menu
 }
@@ -509,8 +513,18 @@ function downloadArtifact(a: SideArtifact) {
 // ── folded sources / status ──
 const sourcesOpen = ref(false)
 const unreadCount = computed(() => threads.value.filter((t) => unread(t)).length)
-const busy = computed(() => props.status.thinking || props.status.replying)
-const busyLabel = computed(() => (props.status.thinking ? 'Thinking…' : 'Working…'))
+const chat = useChatStore()
+const genResolved = useGenResolved()
+const model = computed(() => deriveOverview({
+  sessionKey: props.sessionKey,
+  messages: props.messages,
+  status: props.status,
+  approvals: chat.activeApprovals,
+  queued: chat.queue.length,
+  agentAt: (t) => crew.attribute(props.sessionKey, t),
+  isResolved: (id) => !!genResolved.get(id),
+}))
+const needCount = computed(() => model.value.needs.length)
 
 // ── plans (reported by SideChatInfo, which owns the routines) ──
 const jobs = shallowRef<CronJob[]>([])
@@ -523,7 +537,7 @@ const plansValue = computed(() => {
   return jobs.value.length ? `${jobs.value.length} scheduled` : 'Nothing scheduled'
 })
 const tabCount = (t: Tab) => (t === 'artifacts' ? mediaCount.value : t === 'threads' ? threads.value.length : t === 'plans' ? jobs.value.length : 0)
-const detailBack = computed(() => (selected.value && !browserPane.value && !artifactDetail.value ? 'Threads' : 'Artifacts'))
+const detailBack = computed(() => (selected.value && !browserPane.value && !artifactDetail.value ? 'Questions' : 'Artifacts'))
 
 const threadInput = useTemplateRef<{ focus: () => void }>('threadInput')
 const threadScroll = useTemplateRef<HTMLElement>('threadScroll')
@@ -552,7 +566,7 @@ watch(() => selected.value?.messages.length, () => {
           :aria-selected="tab === t.value"
           :aria-controls="`panel-${t.value}`"
           :tabindex="tab === t.value ? 0 : -1"
-          :aria-label="`${t.label}${tabCount(t.value) ? ` (${tabCount(t.value)})` : ''}${t.value === 'threads' && unreadCount ? ', unread replies' : ''}`"
+          :aria-label="`${t.label}${tabCount(t.value) ? ` (${tabCount(t.value)})` : ''}${t.value === 'threads' && unreadCount ? ', unread replies' : ''}${t.value === 'overview' && needCount ? `, ${needCount} waiting for you` : ''}`"
           :class="[
             'relative flex min-h-12 min-w-0 flex-1 basis-0 flex-col items-center justify-center gap-1 px-0.5 pt-1.5 pb-2 text-[11.5px] font-medium transition-colors focus-visible:bg-surface-2 focus-visible:outline-none',
             tab === t.value ? 'text-fg' : 'text-faint hover:text-muted',
@@ -562,6 +576,7 @@ watch(() => selected.value?.messages.length, () => {
           <span class="relative">
             <Icon :name="t.icon" class="size-4" :class="tab === t.value ? 'text-accent' : ''" aria-hidden="true" />
             <span v-if="t.value === 'threads' && unreadCount" class="absolute -top-0.5 -right-0.5 size-1.5 rounded-pill bg-accent ring-2 ring-surface" aria-hidden="true" />
+            <span v-if="t.value === 'overview' && needCount" class="absolute -top-1.5 -right-2.5 grid h-4 min-w-4 place-items-center rounded-pill bg-accent px-1 text-[10px] leading-none font-semibold tabular-nums text-accent-fg ring-2 ring-surface" aria-hidden="true">{{ needCount }}</span>
           </span>
           <span class="flex max-w-full min-w-0 items-baseline gap-1">
             <span class="truncate">{{ t.label }}</span>
@@ -582,9 +597,9 @@ watch(() => selected.value?.messages.length, () => {
       <h2 class="min-w-0 flex-1 truncate text-[14px] font-semibold text-fg">
         {{ artifactDetail ? 'Artifact' : browserPane ? (browser?.title || 'Browser') : selected ? titleOf(selected) : '' }}
       </h2>
-      <UiMenu v-if="selected && !artifactDetail && !browserPane" :items="threadMenu" label="Sidechat options">
+      <UiMenu v-if="selected && !artifactDetail && !browserPane" :items="threadMenu" label="Question options">
         <template #trigger>
-          <UiIconButton icon="lucide:ellipsis" label="Sidechat options" size="sm" />
+          <UiIconButton icon="lucide:ellipsis" label="Question options" size="sm" />
         </template>
       </UiMenu>
       <UiIconButton icon="lucide:x" label="Close side panel" size="sm" @click="emit('close')" />
@@ -629,16 +644,17 @@ watch(() => selected.value?.messages.length, () => {
       />
     </div>
 
-    <!-- Overview: who answers, what is going on, where things are -->
+    <!-- Overview: the live board; setup (who answers, mode, where things are) sits in its slot -->
     <div v-show="!selected && !browserPane && !artifactDetail && tab === 'overview'" id="panel-overview" role="tabpanel" aria-labelledby="tab-overview" class="scroll-y min-h-0 flex-1">
-      <div v-if="busy" role="status" class="flex items-center gap-2.5 border-b border-line bg-accent-soft/30 px-4 py-2.5">
-        <UiAgentAvatar v-if="agent" :id="agent.id" :name="agent.name" :size="22" accent busy />
-        <span class="min-w-0 flex-1 truncate text-[13px] text-fg">
-          <span v-if="agent" class="font-medium">{{ agent.name }} · </span><span class="text-muted">{{ busyLabel }}</span>
-        </span>
-        <UiSpinner :size="14" />
-      </div>
-
+      <SideOverview
+        :model="model"
+        :session-key="sessionKey"
+        @jump="(id: string) => emit('jump', id)"
+        @tab="(t: Tab) => { tab = t }"
+        @action="(t: string) => emit('action', t)"
+        @image="(u: string) => openImage(u)"
+        @btw="newSidechat()"
+      >
       <section class="border-b border-line px-4 py-3.5" aria-labelledby="overview-agent">
         <h3 id="overview-agent" class="text-[13px] font-semibold text-fg">On this chat</h3>
         <div v-if="agent" class="mt-3 flex min-w-0 items-center gap-3">
@@ -706,7 +722,7 @@ watch(() => selected.value?.messages.length, () => {
         <li>
           <button type="button" class="press flex w-full min-w-0 items-center gap-3 px-4 py-2.5 text-left hover:bg-surface-2" @click="tab = 'threads'">
             <Icon name="lucide:messages-square" class="size-4 shrink-0 text-faint" aria-hidden="true" />
-            <span class="min-w-0 flex-1 text-[13px] text-fg">Threads</span>
+            <span class="min-w-0 flex-1 text-[13px] text-fg">Questions</span>
             <span v-if="unreadCount" class="size-1.5 shrink-0 rounded-pill bg-accent"><span class="sr-only">{{ unreadCount }} unread</span></span>
             <span class="shrink-0 text-[12px] tabular-nums text-faint">{{ threads.length }}</span>
             <Icon name="lucide:chevron-right" class="size-3.5 shrink-0 text-faint" aria-hidden="true" />
@@ -738,6 +754,7 @@ watch(() => selected.value?.messages.length, () => {
           </button>
         </li>
       </ul>
+      </SideOverview>
     </div>
 
     <!-- Crew -->
@@ -789,11 +806,15 @@ watch(() => selected.value?.messages.length, () => {
     <div v-show="!selected && !browserPane && !artifactDetail && tab === 'threads'" id="panel-threads" role="tabpanel" aria-labelledby="tab-threads" class="flex min-h-0 flex-1 flex-col">
       <div class="scroll-y min-h-0 flex-1">
         <template v-if="orderedThreads.length">
+          <div class="px-4 pt-3.5">
+            <h3 class="text-[13px] font-medium text-fg">Questions about this chat <span class="tabular-nums text-faint">{{ orderedThreads.length }}</span></h3>
+            <p class="mt-0.5 text-[12px] leading-snug text-faint">Side questions that use this chat as context. They never change the conversation.</p>
+          </div>
           <div class="flex items-center gap-2 pt-2 pr-2 pb-1 pl-4">
             <p class="min-w-0 flex-1 truncate text-[12px] text-faint">{{ syncOn ? 'Synced to your account' : 'On this device only' }}</p>
-            <UiMenu :items="[{ label: 'Clear all sidechats', icon: 'lucide:eraser', danger: true, onSelect: clearAll }]" label="Sidechat list options">
+            <UiMenu :items="[{ label: 'Clear all questions', icon: 'lucide:eraser', danger: true, onSelect: clearAll }]" label="Question list options">
               <template #trigger>
-                <UiIconButton icon="lucide:ellipsis" label="Sidechat list options" size="sm" />
+                <UiIconButton icon="lucide:ellipsis" label="Question list options" size="sm" />
               </template>
             </UiMenu>
           </div>
@@ -802,7 +823,7 @@ watch(() => selected.value?.messages.length, () => {
               <button
                 type="button"
                 class="press flex w-full min-w-0 flex-col gap-0.5 py-2.5 pr-11 pl-4 text-left hover:bg-surface-2"
-                :aria-label="`Open sidechat ${titleOf(t)}${unread(t) ? ', unread reply' : ''}`"
+                :aria-label="`Open question ${titleOf(t)}${unread(t) ? ', unread reply' : ''}`"
                 @click="openThread(t)"
               >
                 <span class="flex min-w-0 items-center gap-2">
@@ -834,8 +855,8 @@ watch(() => selected.value?.messages.length, () => {
           v-else
           compact
           icon="lucide:message-circle-question"
-          title="No threads yet"
-          text="Ask something on the side. Threads never touch the main conversation."
+          title="No questions yet"
+          text="Ask about anything in this chat. Side questions never change the conversation."
         />
       </div>
 
@@ -843,14 +864,14 @@ watch(() => selected.value?.messages.length, () => {
         <form class="flex items-center gap-2" @submit.prevent="startNewFromInput">
           <UiInput
             v-model="newText"
-            placeholder="Start a sidechat…"
+            placeholder="Ask a side question about this chat…"
             icon="lucide:message-circle-question"
-            aria-label="Start a sidechat"
+            aria-label="Ask a side question about this chat"
             class="min-w-0 flex-1"
           />
           <UiButton type="submit" size="sm" variant="soft" icon="lucide:plus">New</UiButton>
         </form>
-        <p class="mt-1.5 text-[12px] text-faint">{{ syncOn ? 'New sidechats are saved to your account' : 'Saved on this device only' }} · ephemeral replies</p>
+        <p class="mt-1.5 text-[12px] text-faint">{{ syncOn ? 'New questions are saved to your account' : 'Saved on this device only' }} · ephemeral replies</p>
       </div>
     </div>
 
@@ -886,7 +907,7 @@ watch(() => selected.value?.messages.length, () => {
             compact
             icon="lucide:message-circle-question"
             title="Ask on the side"
-            text="This sidechat never touches the conversation. Ask a follow-up — the thread remembers what came before."
+            text="This side question never changes the conversation. Ask a follow-up — the thread remembers what came before."
           />
         </div>
       </div>
@@ -913,7 +934,7 @@ watch(() => selected.value?.messages.length, () => {
       </div>
     </div>
 
-    <UiDialog v-model:open="renaming.open" title="Rename sidechat" description="Only the card title changes.">
+    <UiDialog v-model:open="renaming.open" title="Rename question" description="Only the card title changes.">
       <form id="canvas-rename" @submit.prevent="saveRename">
         <UiField label="Title">
           <UiInput v-model="renaming.value" placeholder="e.g. Pricing question" autofocus />

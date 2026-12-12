@@ -178,6 +178,8 @@ defineExpose({ toBottom })
             <span class="h-px flex-1 bg-line" />
           </div>
           <Motion
+            :data-msg-id="b.kind === 'tools' ? b.msgs[0]!.id : b.msg.id"
+            :data-msg-ids="b.kind === 'tools' ? b.msgs.map((m) => m.id).join(' ') : undefined"
             :initial="seen.has(blockKey(b)) ? false : { opacity: 0, y: 14, scale: 0.98 }"
             :animate="{ opacity: 1, y: 0, scale: 1 }"
             :transition="{ type: 'spring', stiffness: 420, damping: 34 }"

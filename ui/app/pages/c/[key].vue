@@ -94,6 +94,19 @@ function onBtw(e: Event) {
 }
 onMounted(() => window.addEventListener('moltis:btw', onBtw))
 onUnmounted(() => window.removeEventListener('moltis:btw', onBtw))
+// Overview "jump": scroll the chat to a message (tool groups list every id in data-msg-ids) and flash it.
+function jumpTo(id: string) {
+  const q = CSS.escape(id)
+  const el = document.querySelector<HTMLElement>(`[data-msg-id="${q}"], [data-msg-ids~="${q}"]`)
+  if (!el) return
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches
+  if (!matchMedia('(min-width: 768px)').matches) canvasOpen.value = false
+  el.scrollIntoView({ block: 'center', behavior: still ? 'auto' : 'smooth' })
+  el.animate(
+    [{ backgroundColor: 'var(--color-accent-soft)' }, { backgroundColor: 'transparent' }],
+    { duration: still ? 600 : 1400, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' },
+  )
+}
 // Phones keep the toggle in the top bar (ShellTopBar): it asks for a toggle and reads the open state back.
 const canvasShared = useState('moltis-canvas-open', () => false)
 watch(canvasOpen, (v) => { canvasShared.value = v }, { immediate: true })
@@ -491,6 +504,7 @@ function openImage(url: string, all?: { url: string; name?: string }[]) {
       :status="{ replying: chat.status.replying, thinking: chat.status.thinking }"
       @action="quickSend"
       @image="openImage"
+      @jump="jumpTo"
     />
 
     <div v-if="view?.loading && !chat.messages.length" class="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-5 px-4 pt-8 sm:px-6">

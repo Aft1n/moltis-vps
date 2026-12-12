@@ -1,0 +1,382 @@
+// Overview model for the side panel: everything a person keeping the panel open wants to know about THIS
+// chat — what is happening now, what needs them, the plan, the turn-by-turn timeline, what was produced
+// and a few vitals. Pure derivation from the chat timeline; `deriveOverview` (below the types) never throws.
+import type { ChatMessage } from '~/api/chat'
+import { deriveActivity, deriveArtifacts, toolLabel } from '~/utils/activity'
+import { parseGenUi, splitGenUi, type GenBlock } from '~/utils/genui'
+import { genBlockId } from '~/composables/useGenResolved'
+
+export type NeedKind = 'approval' | 'card' | 'queued' | 'error'
+
+/** Something that is waiting on the user right now. Ordered by urgency: approvals, cards, errors, queued. */
+export interface NeedItem {
+  id: string
+  kind: NeedKind
+  title: string
+  detail?: string
+  /** Chat message to scroll to (the card, the failed reply, …). */
+  msgId?: string
+  /** approval: the exec approval request id. */
+  requestId?: string
+  /** card: which interactive block is unanswered. */
+  cardType?: 'confirm' | 'draft' | 'form' | 'poll' | 'choices'
+  at: number
+}
+
+export interface OverviewNow {
+  state: 'working' | 'thinking' | 'waiting' | 'idle'
+  /** One short human sentence: "Searching the web", "Waiting for your answer", "Replied 3m ago". */
+  label: string
+  /** The running tool step, if any. */
+  step?: { label: string; toolName: string; startedAt: number }
+  /** When the current run began (first message after the last user prompt). */
+  runStartedAt?: number
+  /** Tool calls so far in the current run. */
+  stepCount: number
+  /** Agent persona id the run is attributed to. */
+  agentId?: string
+  /** Last assistant activity time, for "replied 3m ago". */
+  lastAt?: number
+}
+
+export interface PlanItem { text: string; status: 'done' | 'current' | 'todo'; hint?: string }
+
+/** The newest checklist / stepper / timeline block the assistant posted. */
+export interface OverviewPlan {
+  title: string
+  items: PlanItem[]
+  done: number
+  total: number
+  msgId: string
+}
+
+export interface TurnStep { id: string; label: string; toolName: string; status: 'running' | 'ok' | 'error' | 'rejected'; at: number; msgId: string; /** consecutive identical steps merged */ count: number }
+
+/** One user prompt and everything the assistant did for it. */
+export interface TurnGroup {
+  id: string
+  /** The user's message id (jump target). */
+  msgId: string
+  ask: string
+  at: number
+  steps: TurnStep[]
+  /** First ~140 plain chars of the final reply, if it finished. */
+  reply?: string
+  replyMsgId?: string
+  agentId?: string
+  running: boolean
+  failed: boolean
+  durationMs?: number
+}
+
+export interface OverviewFile { path: string; name: string; action: 'read' | 'wrote' }
+export interface OverviewSite { host: string; count: number }
+
+export interface OverviewProduced {
+  /** Newest-first image/screenshot/media urls (max 8) for the thumbnail strip. */
+  thumbs: { url: string; title?: string }[]
+  /** Total artifacts + media + screenshots (matches the Artifacts tab count semantics loosely). */
+  total: number
+  files: OverviewFile[]
+  sites: OverviewSite[]
+}
+
+export interface OverviewStats {
+  turns: number
+  replies: number
+  toolCalls: number
+  inputTokens: number
+  outputTokens: number
+  /** Sum of reported run durations (ms). */
+  workMs: number
+  /** First message time → last message time. */
+  spanMs: number
+}
+
+export interface OverviewModel {
+  needs: NeedItem[]
+  now: OverviewNow
+  plan: OverviewPlan | null
+  /** Newest first. */
+  turns: TurnGroup[]
+  produced: OverviewProduced
+  stats: OverviewStats
+}
+
+export interface OverviewInput {
+  sessionKey: string
+  messages: ChatMessage[]
+  /** Live flags from the chat store. */
+  status: { replying: boolean; thinking: boolean }
+  /** Pending exec approvals for this chat (`chat.activeApprovals`). */
+  approvals: { requestId: string; command: string; sessionKey?: string | null }[]
+  /** Messages the user queued behind the current run (`chat.queue`). */
+  queued: number
+  /** Resolve who answered a message (`useCrew().attribute`). */
+  agentAt: (createdAt: number) => string
+  /** Has the user already answered this interactive card? (`useGenResolved().get(genBlockId(...)) != null`) */
+  isResolved: (blockId: string) => boolean
+  now?: number
+}
+
+const MAX_TURNS = 40
+const MAX_NEEDS = 6
+const CARD_SCAN = 6
+const PLAN_SCAN = 12
+const CARD_TYPES: Record<string, true> = { confirm: true, draft: true, form: true, poll: true, choices: true }
+const FILE_TOOLS: Record<string, OverviewFile['action']> = {
+  Read: 'read', read_file: 'read', Write: 'wrote', write_file: 'wrote', Edit: 'wrote', MultiEdit: 'wrote', edit: 'wrote',
+}
+
+/** "just now", "3m ago", "2h ago", "4d ago". */
+export function relTime(at: number, now: number): string {
+  const s = Math.max(0, Math.round((now - at) / 1000))
+  if (s < 45) return 'just now'
+  const m = Math.round(s / 60)
+  if (m < 60) return `${m}m ago`
+  const h = Math.round(m / 60)
+  if (h < 24) return `${h}h ago`
+  return `${Math.round(h / 24)}d ago`
+}
+
+const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s)
+
+/** Reply text without ui fences, code and markdown marks, one line. */
+function plain(text: string): string {
+  const md = splitGenUi(text || '').filter((s) => s.kind === 'md').map((s) => s.text).join(' ')
+  return md
+    .replace(/```[\s\S]*?(```|$)/g, ' ')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+\.)\s+/gm, '')
+    .replace(/[*_~`]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function blocksOf(m: ChatMessage): GenBlock[] {
+  if (m.role !== 'assistant' || !m.text) return []
+  try {
+    return splitGenUi(m.text).filter((s) => s.kind === 'ui').flatMap((s) => parseGenUi(s.text))
+  } catch {
+    return []
+  }
+}
+
+const isFailure = (m: ChatMessage) => m.role === 'error' || !!m.error || !!m.failed
+
+function stepsOf(items: ChatMessage[]): TurnStep[] {
+  const out: TurnStep[] = []
+  for (const m of items) {
+    const tool = m.tool
+    if (m.role !== 'tool' || !tool) continue
+    const label = tool.summary || toolLabel(tool.name || '')
+    const prev = out.at(-1)
+    if (prev && prev.label === label && prev.status === tool.status) {
+      prev.count++
+      continue
+    }
+    out.push({ id: tool.id || m.id, label, toolName: tool.name || '', status: tool.status, at: m.createdAt, msgId: m.id, count: 1 })
+  }
+  return out
+}
+
+function buildTurn(user: ChatMessage, items: ChatMessage[], live: boolean, input: OverviewInput): TurnGroup {
+  const steps = stepsOf(items)
+  const assistants = items.filter((m) => m.role === 'assistant')
+  const lastAssistant = assistants.at(-1)
+  const reply = lastAssistant && !isFailure(lastAssistant) ? clip(plain(lastAssistant.text), 140) : ''
+  const running = steps.some((s) => s.status === 'running') || (live && (input.status.replying || input.status.thinking))
+  const lastItem = items.at(-1)
+  const failed = !running && ((!!lastItem && isFailure(lastItem))
+    || (steps.length > 0 && !reply && steps.every((s) => s.status === 'error' || s.status === 'rejected')))
+  let durationMs: number | undefined
+  if (!running && lastItem) {
+    durationMs = lastAssistant?.usage?.durationMs || Math.max(0, lastItem.createdAt - user.createdAt) || undefined
+  }
+  const firstAssistant = assistants[0]
+  let agentId: string | undefined
+  if (firstAssistant) {
+    try { agentId = input.agentAt(firstAssistant.createdAt) } catch { /* attribution is optional */ }
+  }
+  return {
+    id: user.id,
+    msgId: user.id,
+    ask: clip(plain(user.text), 280),
+    at: user.createdAt,
+    steps,
+    reply: reply || undefined,
+    replyMsgId: reply ? lastAssistant?.id : undefined,
+    agentId,
+    running,
+    failed,
+    durationMs,
+  }
+}
+
+function cardTitle(b: GenBlock): string {
+  if (b.type === 'choices') return b.title || b.choices?.[0]?.title || 'Pick an option'
+  return b.title || b.label || (b.type === 'confirm' ? 'Confirm' : b.type === 'poll' ? 'Answer the poll' : 'Fill this in')
+}
+
+function planOf(m: ChatMessage): OverviewPlan | null {
+  for (const b of blocksOf(m)) {
+    let items: PlanItem[] = []
+    if (b.type === 'checklist') {
+      const raw = (b.items ?? []).map((it) => ({ text: String(it?.text || it?.label || '').trim(), done: !!it?.done, hint: it?.hint }))
+      const current = raw.findIndex((it) => !it.done)
+      items = raw.map((it, i) => ({ text: it.text, status: it.done ? 'done' : i === current ? 'current' : 'todo', hint: it.hint }))
+    } else if (b.type === 'stepper') {
+      items = (b.steps ?? []).map((s) => ({
+        text: String(s?.label || '').trim(),
+        status: s?.status === 'done' || s?.status === 'current' ? s.status : 'todo',
+        hint: s?.hint,
+      }))
+    } else continue
+    items = items.filter((it) => it.text)
+    if (items.length < 2) continue
+    return { title: b.title || 'Plan', items, done: items.filter((it) => it.status === 'done').length, total: items.length, msgId: m.id }
+  }
+  return null
+}
+
+function hostOf(url: string): string {
+  try { return new URL(url).hostname.replace(/^www\./, '') } catch { return '' }
+}
+
+const EMPTY_STATS: OverviewStats = { turns: 0, replies: 0, toolCalls: 0, inputTokens: 0, outputTokens: 0, workMs: 0, spanMs: 0 }
+
+/** The whole Overview board from the chat timeline. Pure; never throws. */
+export function deriveOverview(input: OverviewInput): OverviewModel {
+  const now = input.now ?? Date.now()
+  const messages = (input.messages ?? []).filter(Boolean)
+  try {
+    // Turns: each prompt owns everything until the next prompt.
+    const groups: { user: ChatMessage; items: ChatMessage[] }[] = []
+    for (const m of messages) {
+      if (m.role === 'user' && !m.compact) groups.push({ user: m, items: [] })
+      else if (m.role !== 'notice' && !m.compact) groups.at(-1)?.items.push(m)
+    }
+    const turns: TurnGroup[] = []
+    for (let i = groups.length - 1; i >= 0 && turns.length < MAX_TURNS; i--) {
+      const g = groups[i]!
+      try { turns.push(buildTurn(g.user, g.items, i === groups.length - 1, input)) } catch { /* skip a malformed turn */ }
+    }
+
+    // Needs, in urgency order.
+    const needs: NeedItem[] = []
+    const seen = new Set<string>()
+    const need = (n: NeedItem) => { if (!seen.has(n.id)) { seen.add(n.id); needs.push(n) } }
+    for (const a of input.approvals ?? []) {
+      if (a.sessionKey && a.sessionKey !== input.sessionKey) continue
+      need({ id: `approval:${a.requestId}`, kind: 'approval', title: 'Run this command?', detail: clip(String(a.command ?? '').trim(), 160), requestId: a.requestId, at: now })
+    }
+    const assistants = messages.filter((m) => m.role === 'assistant')
+    for (const m of assistants.slice(-CARD_SCAN).reverse()) {
+      for (const b of blocksOf(m)) {
+        if (!CARD_TYPES[b.type]) continue
+        const id = genBlockId(input.sessionKey, b)
+        let resolved = false
+        try { resolved = input.isResolved(id) } catch { /* treat as open */ }
+        if (!resolved) need({ id: `card:${id}`, kind: 'card', title: cardTitle(b), cardType: b.type as NeedItem['cardType'], msgId: m.id, at: m.createdAt })
+      }
+    }
+    const latest = groups.at(-1)
+    const scope = latest ? latest.items : messages
+    const lastReply = scope.findLast((m) => m.role === 'assistant' || m.role === 'error')
+    if (lastReply && isFailure(lastReply)) {
+      need({ id: `error:${lastReply.id}`, kind: 'error', title: 'That reply failed', detail: clip(lastReply.error?.detail || lastReply.error?.title || plain(lastReply.text), 160) || undefined, msgId: lastReply.id, at: lastReply.createdAt })
+    }
+    if (input.queued > 0) {
+      need({ id: 'queued', kind: 'queued', title: `${input.queued} message${input.queued === 1 ? '' : 's'} waiting`, at: now })
+    }
+    needs.splice(MAX_NEEDS)
+
+    // Now.
+    const runTools = scope.filter((m) => m.role === 'tool' && m.tool)
+    const runningMsg = runTools.findLast((m) => m.tool!.status === 'running')
+    const lastAssistantMsg = assistants.at(-1)
+    const firstAfter = latest?.items[0]
+    let agentId = turns[0]?.agentId
+    if (!agentId && lastAssistantMsg) {
+      try { agentId = input.agentAt(lastAssistantMsg.createdAt) } catch { /* optional */ }
+    }
+    const base = { stepCount: runTools.length, agentId, lastAt: lastAssistantMsg?.createdAt }
+    const busy = input.status.replying || input.status.thinking
+    let nowModel: OverviewNow
+    if (runningMsg) {
+      const tool = runningMsg.tool!
+      const label = tool.summary || toolLabel(tool.name || '')
+      nowModel = { ...base, state: 'working', label, step: { label, toolName: tool.name || '', startedAt: runningMsg.createdAt }, runStartedAt: firstAfter?.createdAt ?? runningMsg.createdAt }
+    } else if (busy) {
+      nowModel = { ...base, state: 'thinking', label: 'Thinking', runStartedAt: firstAfter?.createdAt ?? latest?.user.createdAt }
+    } else if (needs.length) {
+      nowModel = { ...base, state: 'waiting', label: 'Waiting for you' }
+    } else {
+      nowModel = { ...base, state: 'idle', label: lastAssistantMsg ? `Replied ${relTime(lastAssistantMsg.createdAt, now)}` : 'Ready' }
+    }
+
+    // Plan: newest checklist / stepper.
+    let plan: OverviewPlan | null = null
+    for (const m of assistants.slice(-PLAN_SCAN).reverse()) {
+      plan = planOf(m)
+      if (plan) break
+    }
+
+    // Produced.
+    const activity = deriveActivity(messages)
+    const shots: { url: string; title?: string; at: number }[] = activity.screenshots.map((s) => ({ url: s.url, title: s.title, at: s.at ?? 0 }))
+    for (const m of assistants) for (const img of m.images ?? []) if (img?.url) shots.push({ url: img.url, title: img.name, at: m.createdAt })
+    shots.sort((a, b) => b.at - a.at)
+    const byUrl = new Map<string, { url: string; title?: string }>()
+    for (const s of shots) if (!byUrl.has(s.url)) byUrl.set(s.url, { url: s.url, title: s.title })
+    const files = new Map<string, OverviewFile>()
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const tool = messages[i]!.tool
+      const action = tool && messages[i]!.role === 'tool' ? FILE_TOOLS[tool.name] : undefined
+      if (!action) continue
+      const args = (tool!.args ?? {}) as Record<string, unknown>
+      const raw = args.file_path ?? args.path
+      const path = typeof raw === 'string' ? raw.trim() : ''
+      if (!path) continue
+      const prev = files.get(path)
+      if (!prev) files.set(path, { path, name: path.split(/[\\/]/).filter(Boolean).at(-1) || path, action })
+      else if (action === 'wrote') prev.action = 'wrote'
+    }
+    const hosts = new Map<string, number>()
+    for (const s of activity.sources) {
+      const host = hostOf(s.url)
+      if (host) hosts.set(host, (hosts.get(host) ?? 0) + 1)
+    }
+    const produced: OverviewProduced = {
+      thumbs: Array.from(byUrl.values()).slice(0, 8),
+      total: byUrl.size + deriveArtifacts(messages).length,
+      files: Array.from(files.values()).slice(0, 8),
+      sites: Array.from(hosts, ([host, count]) => ({ host, count })).sort((a, b) => b.count - a.count).slice(0, 6),
+    }
+
+    // Stats.
+    const stats: OverviewStats = { ...EMPTY_STATS, turns: groups.length }
+    for (const m of messages) {
+      if (m.role === 'tool' && m.tool) stats.toolCalls++
+      if (m.role === 'assistant' && m.text?.trim()) stats.replies++
+      if (m.usage) {
+        stats.inputTokens += Number(m.usage.input) || 0
+        stats.outputTokens += Number(m.usage.output) || 0
+        stats.workMs += Number(m.usage.durationMs) || 0
+      }
+    }
+    if (messages.length > 1) stats.spanMs = Math.max(0, messages.at(-1)!.createdAt - messages[0]!.createdAt)
+
+    return { needs, now: nowModel, plan, turns, produced, stats }
+  } catch {
+    return {
+      needs: [],
+      now: { state: 'idle', label: 'Ready', stepCount: 0 },
+      plan: null,
+      turns: [],
+      produced: { thumbs: [], total: 0, files: [], sites: [] },
+      stats: { ...EMPTY_STATS },
+    }
+  }
+}

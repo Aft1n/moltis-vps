@@ -14,6 +14,7 @@
     "test:purge": "node --test app/utils/sessionPurge.test.ts",
     "test:rewind": "node --test app/utils/rewind.test.ts",
     "test:unite": "node --test app/utils/unitedChats.test.ts",
+    "test:overview": "node --test app/utils/overview.test.ts",
     "postinstall": "nuxt prepare"
   },
   "dependencies": {

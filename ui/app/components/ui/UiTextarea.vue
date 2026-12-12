@@ -10,14 +10,19 @@ const rest = computed(() => {
   const { class: _c, style: _s, ...r } = attrs
   return r
 })
+let lastWidth = 0
 function resize() {
   const t = el.value
-  if (!t || !props.autoresize) return
+  // Hidden (v-show tab, closed sheet): scrollHeight is 0 and would squash it; measure once it is shown.
+  if (!t || !props.autoresize || !t.offsetParent) return
+  lastWidth = t.clientWidth
   t.style.height = 'auto'
   t.style.height = `${Math.min(t.scrollHeight + 2, props.maxHeight)}px`
 }
 watch(model, () => nextTick(resize))
 onMounted(resize)
+// Becoming visible or changing width (hidden→shown, panel resize) re-measures.
+useResizeObserver(el, () => { if (el.value && el.value.clientWidth !== lastWidth) resize() })
 defineExpose({ focus: () => el.value?.focus() })
 </script>
 
