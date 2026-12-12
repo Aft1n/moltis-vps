@@ -9,6 +9,8 @@ const emit = defineEmits<{ jump: [msgId: string] }>()
 
 const SHOWN = 4
 const all = ref(false)
+// The whole section folds; the choice is remembered on this device.
+const open = useLocalStorage('moltis:overview-recent-open', true)
 const visible = computed(() => (all.value ? props.turns : props.turns.slice(0, SHOWN)))
 
 function outcome(t: TurnGroup) {
@@ -22,8 +24,19 @@ function outcome(t: TurnGroup) {
 
 <template>
   <section aria-labelledby="overview-recent" class="border-t border-line px-4 py-4">
-    <h3 id="overview-recent" class="text-[12px] text-faint">Earlier in this chat</h3>
-    <TransitionGroup tag="ol" name="fade" class="mt-1.5 -mx-2">
+    <h3 id="overview-recent" class="text-[12px] text-faint">
+      <button
+        type="button"
+        class="press -mx-1 flex w-[calc(100%+0.5rem)] items-center gap-1.5 rounded-md px-1 text-left hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
+        :aria-expanded="open"
+        aria-controls="overview-recent-list"
+        @click="open = !open"
+      >
+        Earlier in this chat <span class="tabular-nums">· {{ turns.length }}</span>
+        <Icon name="lucide:chevron-down" :class="['ml-auto size-3.5 transition-transform', !open && '-rotate-90']" aria-hidden="true" />
+      </button>
+    </h3>
+    <TransitionGroup v-show="open" id="overview-recent-list" tag="ol" name="fade" class="mt-1.5 -mx-2">
       <li v-for="t in visible" :key="t.id">
         <button
           type="button"
@@ -43,7 +56,7 @@ function outcome(t: TurnGroup) {
       </li>
     </TransitionGroup>
     <button
-      v-if="turns.length > SHOWN"
+      v-if="open && turns.length > SHOWN"
       type="button"
       class="press mt-1 rounded-md text-[12px] text-faint hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
       :aria-expanded="all"
