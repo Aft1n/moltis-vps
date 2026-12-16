@@ -505,7 +505,12 @@ function normalizeBlock(b: AnyBlock, type: GenBlock['type']): AnyBlock {
     }
     case 'cards': {
       const cards = entries(alias(b, ['cards', 'items']))
-      if (cards) o.cards = cards.filter((c) => str(c.title)).map((c) => ({ ...c, title: str(c.title) }))
+      if (cards) {
+        o.cards = cards.filter((c) => str(c.title)).map((c) => {
+          const text = str(alias(c, ['text', 'description', 'subtitle', 'body']))
+          return { ...c, title: str(c.title), ...(text ? { text } : {}) }
+        })
+      }
       break
     }
     case 'checklist': {
