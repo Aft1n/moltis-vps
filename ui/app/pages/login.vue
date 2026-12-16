@@ -124,7 +124,7 @@ async function passkey() {
         <UiOrb :state="orbState" :size="148" :level="typingLevel" label="Moltis" />
       </div>
       <h1 class="mt-6 animate-fade-up text-center text-[2rem] leading-tight font-semibold tracking-[-0.025em] text-fg [animation-delay:60ms]">
-        {{ greeting }}<span class="text-gradient">.</span>
+        {{ greeting }}.
       </h1>
       <p class="mt-2 animate-fade-up text-center text-[15px] text-muted [animation-delay:120ms]">Sign in to pick up where you left off.</p>
 

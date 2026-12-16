@@ -93,7 +93,7 @@ function onKey(e: KeyboardEvent) {
           </span>
           <span
             v-if="live.has(m.id)"
-            :class="['absolute -top-px -right-px size-2.5 rounded-full ring-2 ring-[var(--c-bg)]', live.get(m.id) && 'motion-safe:animate-pulse']"
+            :class="['absolute -top-px -right-px size-2.5 rounded-full ring-2 ring-[var(--c-bg)]', live.get(m.id) && 'motion-safe:opacity-80']"
             :style="{ background: m.color }"
             aria-hidden="true"
           />

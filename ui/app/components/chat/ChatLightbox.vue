@@ -174,7 +174,7 @@ function dot(i: number) {
 </script>
 
 <template>
-  <UiOverlay :open="open" :z="75" scrim-class="!bg-[oklch(0.1_0.01_60/0.92)] backdrop-blur-md" @close="open = false">
+  <UiOverlay :open="open" :z="75" scrim-class="!bg-[oklch(0.1_0.01_60/0.92)]" @close="open = false">
     <Transition name="fade">
       <div v-if="open && current" class="pointer-events-auto absolute inset-0 flex flex-col overflow-hidden" role="dialog" aria-modal="true" aria-label="Image viewer">
         <div class="relative z-10 flex shrink-0 items-center gap-1.5 px-2 pt-[max(0.5rem,env(safe-area-inset-top))] pb-1 text-[oklch(0.95_0.02_85)] sm:px-3">

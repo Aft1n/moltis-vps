@@ -21,7 +21,7 @@ const initials = computed(() => (props.name || props.id).trim().slice(0, 2).toUp
 <template>
   <span
     :style="{ width: `${size}px`, height: `${size}px`, ...(accent ? { boxShadow: `0 0 0 2px var(--c-bg), 0 0 0 3.5px ${crewColor(id)}` } : {}) }"
-    :class="['inline-grid shrink-0 place-items-center overflow-hidden rounded-full bg-surface-3', ring && 'ring-2 ring-surface', busy && 'animate-pulse']"
+    :class="['inline-grid shrink-0 place-items-center overflow-hidden rounded-full bg-surface-3', ring && 'ring-2 ring-surface']"
     :aria-label="name || id" role="img"
   >
     <!-- eslint-disable-next-line vue/no-v-html -- DiceBear SVG for a known seed, generated locally -->

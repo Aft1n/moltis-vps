@@ -47,7 +47,7 @@ const pulse = computed(() => props.listening && !props.muted && !busy.value)
           mic === 'unmute'
             ? 'border-line-strong bg-surface-2 text-muted hover:text-fg'
             : mic === 'mute'
-              ? 'border-accent/50 bg-accent/15 text-accent backdrop-blur'
+              ? 'border-accent/50 bg-accent/15 text-accent'
               : mic === 'busy'
                 ? 'border-line bg-surface-2 text-muted'
                 : mic === 'off'

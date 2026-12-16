@@ -12,7 +12,7 @@ const show = computed(() => install.shouldPrompt.value && !route.path.startsWith
       role="region"
       aria-label="Install Moltis"
     >
-      <div class="glass flex items-center gap-3 rounded-3xl p-3 pr-2 shadow-lift">
+      <div class="flex items-center gap-3 rounded-2xl bg-surface p-3 pr-2 shadow-lift">
         <UiOrb :size="44" />
         <div class="min-w-0 flex-1">
           <p class="text-[15px] font-semibold text-fg">Keep me on your home screen</p>

@@ -10,12 +10,12 @@ const done = useLocalStorage('moltis-tour-done', false)
 const name = computed(() => conn.identity.name || 'Moltis')
 
 type OrbState = 'idle' | 'thinking' | 'speaking' | 'listening'
-interface Slide { orb: OrbState; hue: number; kicker: string; title: string; text: string; chips?: string[] }
+interface Slide { orb: OrbState; hue: number; kicker: string; title: string; text: string; chips?: { icon: string; label: string }[] }
 const slides = computed<Slide[]>(() => [
   { orb: 'speaking', hue: 0, kicker: 'Hello', title: `I'm ${name.value}.`, text: 'Your own assistant, running on your own server. Ask me anything, big or small.' },
-  { orb: 'listening', hue: 18, kicker: 'Just talk', title: 'Type, talk or show me.', text: 'Hold the mic to speak, drop in photos or files, paste a screenshot. I read images too.', chips: ['🎙️ Voice', '📷 Photos', '📎 Files'] },
-  { orb: 'thinking', hue: -24, kicker: 'Your crew', title: 'A whole crew, one chat.', text: 'Create specialised helpers with their own personality, skills and tools: a researcher, a writer, a coach.', chips: ['🧑‍🔬 Researcher', '✍️ Writer', '🧘 Coach'] },
-  { orb: 'idle', hue: 40, kicker: 'While you sleep', title: 'I remember and I follow up.', text: 'Routines run on a schedule, memory keeps what matters, channels let you reach me from Telegram, Discord and more.', chips: ['⏰ Routines', '🧠 Memory', '💬 Channels'] },
+  { orb: 'listening', hue: 18, kicker: 'Just talk', title: 'Type, talk or show me.', text: 'Hold the mic to speak, drop in photos or files, paste a screenshot. I read images too.', chips: [{ icon: 'lucide:mic', label: 'Voice' }, { icon: 'lucide:camera', label: 'Photos' }, { icon: 'lucide:paperclip', label: 'Files' }] },
+  { orb: 'thinking', hue: -24, kicker: 'Your crew', title: 'A whole crew, one chat.', text: 'Create specialised helpers with their own personality, skills and tools: a researcher, a writer, a coach.', chips: [{ icon: 'lucide:microscope', label: 'Researcher' }, { icon: 'lucide:pen-line', label: 'Writer' }, { icon: 'lucide:heart-handshake', label: 'Coach' }] },
+  { orb: 'idle', hue: 40, kicker: 'While you sleep', title: 'I remember and I follow up.', text: 'Routines run on a schedule, memory keeps what matters, channels let you reach me from Telegram, Discord and more.', chips: [{ icon: 'lucide:alarm-clock', label: 'Routines' }, { icon: 'lucide:brain', label: 'Memory' }, { icon: 'lucide:message-square', label: 'Channels' }] },
   { orb: 'speaking', hue: 0, kicker: 'Make it yours', title: 'Stay in the loop.', text: 'Get a nudge when a long reply is ready, and keep me one tap away.' },
 ])
 const i = ref(0)
@@ -64,16 +64,15 @@ watch(isSwiping, (s) => {
       </div>
       <Transition :name="dir > 0 ? 'slide-next' : 'slide-prev'" mode="out-in">
         <section :key="i" class="flex flex-col gap-3" aria-live="polite">
-          <span class="text-[13px] font-semibold tracking-[0.08em] text-accent uppercase">{{ slide.kicker }}</span>
+          <span class="text-[13px] font-medium text-accent">{{ slide.kicker }}</span>
           <h1 class="text-[2.1rem] leading-[1.08] font-semibold tracking-[-0.03em] text-fg">{{ slide.title }}</h1>
           <p class="text-[16px] leading-relaxed text-muted">{{ slide.text }}</p>
           <div v-if="slide.chips" class="mt-2 flex flex-wrap gap-2">
             <span
-              v-for="(c, n) in slide.chips"
-              :key="c"
-              class="animate-fade-up rounded-pill border border-line bg-surface-2 px-3.5 py-2 text-sm text-fg"
-              :style="{ animationDelay: `${120 + n * 70}ms` }"
-            >{{ c }}</span>
+              v-for="c in slide.chips"
+              :key="c.label"
+              class="inline-flex items-center gap-1.5 rounded-pill bg-surface-2 px-3 py-1.5 text-[13px] text-muted"
+            ><Icon :name="c.icon" class="size-4 shrink-0" aria-hidden="true" />{{ c.label }}</span>
           </div>
           <div v-if="last" class="mt-4 flex flex-col gap-2.5">
             <div v-if="push.needsInstall.value" class="rounded-2xl border border-line bg-surface p-3.5 text-[13px] leading-relaxed text-muted">
@@ -107,10 +106,10 @@ watch(isSwiping, (s) => {
           role="tab"
           :aria-selected="n === i"
           :aria-label="`Step ${n + 1}`"
-          class="grid h-11 place-items-center"
+          class="press grid h-11 place-items-center"
           @click="go(n)"
         >
-          <span :class="['block h-2 rounded-pill transition-[width,background-color] duration-500 ease-[var(--ease-spring)]', n === i ? 'w-7 bg-accent' : 'w-2 bg-line-strong']" />
+          <span :class="['block h-2 rounded-pill transition-colors duration-[var(--dur-quick)] ease-[var(--ease-standard)]', n === i ? 'w-7 bg-accent' : 'w-2 bg-line-strong']" />
         </button>
       </div>
       <UiButton v-if="!last" variant="solid" size="lg" icon-right="lucide:arrow-right" @click="go(i + 1)">Next</UiButton>

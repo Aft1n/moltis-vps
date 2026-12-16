@@ -256,7 +256,7 @@ defineExpose({ toBottom })
       <button
         v-if="!atBottom"
         type="button"
-        class="glass press absolute bottom-3 left-1/2 flex h-10 -translate-x-1/2 items-center gap-1.5 rounded-pill px-4 text-sm font-medium text-fg shadow-lift"
+        class="press absolute bottom-3 left-1/2 flex h-11 -translate-x-1/2 items-center gap-1.5 rounded-pill bg-surface px-4 text-sm font-medium text-fg shadow-lift"
         @click="toBottom()"
       >
         <Icon name="lucide:arrow-down" class="size-4" aria-hidden="true" />

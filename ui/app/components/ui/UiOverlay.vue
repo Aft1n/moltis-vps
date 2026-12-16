@@ -44,7 +44,7 @@ function onKey(e: KeyboardEvent) {
 <template>
   <Teleport to="body">
     <Transition name="fade">
-      <div v-if="open" :class="['fixed inset-0 bg-scrim backdrop-blur-[2px]', scrimClass]" :style="{ zIndex: z }" aria-hidden="true" @click="emit('close')" />
+      <div v-if="open" :class="['fixed inset-0 bg-scrim', scrimClass]" :style="{ zIndex: z }" aria-hidden="true" @click="emit('close')" />
     </Transition>
     <div ref="panel" tabindex="-1" class="pointer-events-none fixed inset-0 outline-none" :style="{ zIndex: z }" @keydown="onKey">
       <slot />

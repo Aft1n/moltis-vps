@@ -36,7 +36,7 @@ defineExpose({ move, choose, count: computed(() => list.value.length) })
 </script>
 
 <template>
-  <div v-if="list.length" class="glass max-h-72 overflow-y-auto rounded-2xl p-1.5 shadow-lift" role="listbox" aria-label="Commands">
+  <div v-if="list.length" class="max-h-72 overflow-y-auto rounded-xl bg-surface p-1.5 shadow-lift" role="listbox" aria-label="Commands">
     <button
       v-for="(c, i) in list"
       :key="c.name"

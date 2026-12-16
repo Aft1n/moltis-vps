@@ -182,7 +182,7 @@ const orb = computed(() => ({ hello: 'speaking', secure: saving.value ? 'thinkin
 
       <Transition name="rise" mode="out-in">
         <section v-if="step === 'hello'" key="hello" class="flex flex-col gap-4">
-          <h1 class="text-[2.25rem] leading-[1.05] font-semibold tracking-[-0.03em] text-fg">Hi there.<br><span class="text-gradient">Let's get you set up.</span></h1>
+          <h1 class="text-[2.25rem] leading-[1.05] font-semibold tracking-[-0.03em] text-fg">Hi there.<br>Let's get you set up.</h1>
           <p class="text-[16px] leading-relaxed text-muted">A couple of quick questions and your assistant is ready. It runs on your own server, so what you share stays yours.</p>
           <UiButton variant="solid" size="lg" icon-right="lucide:arrow-right" class="mt-4 self-start" autofocus @click="start">Let's go</UiButton>
         </section>
@@ -271,7 +271,7 @@ const orb = computed(() => ({ hello: 'speaking', secure: saving.value ? 'thinkin
 
         <section v-else key="done" class="flex flex-col gap-4">
           <h1 class="text-[2.25rem] leading-[1.05] font-semibold tracking-[-0.03em] text-fg">
-            {{ emoji }} {{ agentName.trim() || 'Moltis' }} is ready<span class="text-gradient">.</span>
+            {{ emoji }} {{ agentName.trim() || 'Moltis' }} is ready.
           </h1>
           <p class="text-[16px] leading-relaxed text-muted">Want a 20-second tour of what I can do?</p>
           <div v-if="!conn.counts.providers" class="flex items-start gap-3 rounded-2xl bg-warning-soft p-4 text-[14px] text-warning">
