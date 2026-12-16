@@ -110,6 +110,25 @@ identical in v1 and main. The `cron_runs.session_key` column exists in both.
    records the origin. The user's Cyprus/Solis water-tank routine can therefore be opened in that
    chat → side panel → Plans → **Deliver results here**.
 
+## Routine activity in the sidebar
+
+- `chat` events in a `cron:*` session, or incoming messages (no client `seq`) in a session recorded
+  as a routine origin, set `SessionStatus.routine = true` alongside `unread` when the chat is not
+  active (`ui/app/stores/chat.ts`). Opening the chat clears both.
+- `SessionItem.routine` drives a tiny accent dot plus a `lucide:repeat` marker in the sidebar list
+  and collapsed rail (`ChatSessionList.vue`, `ChatSessionRail.vue`). Normal unread chats keep only
+  the dot.
+- Ordering uses `updatedAt`: Moltis touches session metadata on chat send start and completion
+  (`crates/chat/src/service/chat_impl/send.rs:623,1345`), the `session` event carries the updated
+  entry (`crates/httpd/src/server/runtime.rs:305`), and the UI applies both the event entry and an
+  immediate local `updatedAt` bump (`bumpSessionActivity`) before the debounced list refresh.
+  `main` stays above unpinned chats; pinned chats keep the existing order rule.
+- Push notifications need no extra UI branch: Moltis calls `send_chat_push_notification` on every
+  non-empty assistant `final` (`crates/chat/src/streaming.rs:506-523`, also
+  `run_with_tools.rs:1320-1337`; present in v1 and main with `push-notifications` default-enabled),
+  suppressed only for devices whose presence is watching that exact session. Routine chats and
+  `sessions_send` origin chats therefore notify through the existing web-push path.
+
 ## Not verified live
 
 No requests were made to moltis.lotor.in or Coolify and nothing was deployed. The behavior was

@@ -119,6 +119,20 @@ export function isMainRoutine(job: { sessionTarget?: unknown; payload?: { kind?:
   return targetKind(job.sessionTarget) === 'main' || job.payload?.kind === 'systemEvent'
 }
 
+export function isRoutineSessionKey(key: string): boolean {
+  return key.startsWith('cron:')
+}
+
+export function isRoutineOriginSessionKey(key: string, storage: StorageLike | null = defaultStorage()): boolean {
+  if (!key) return false
+  return Object.values(readRoutineOrigins(storage)).some((o) => o.originSessionKey === key)
+}
+
+/** A chat event belongs to a routine when it is in a cron session, or an incoming message in a recorded origin chat. */
+export function isRoutineActivity(key: string, incoming = false, storage: StorageLike | null = defaultStorage()): boolean {
+  return isRoutineSessionKey(key) || (incoming && isRoutineOriginSessionKey(key, storage))
+}
+
 /** Older servers without named targets reject the object form; callers fall back to isolated. */
 export function isUnsupportedTargetError(error: unknown): boolean {
   const text = typeof error === 'string' ? error : error instanceof Error ? error.message : ''

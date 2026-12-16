@@ -2,8 +2,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  SESSION_PINS_KEY, applyLocalPins, callOrganize, isUnknownMethodError, readLocalPins, sortSessions, writeLocalPins,
-  type OrganizeCache,
+  SESSION_PINS_KEY, applyLocalPins, bumpSessionActivity, callOrganize, isUnknownMethodError, readLocalPins,
+  sortSessions, writeLocalPins, type OrganizeCache,
 } from './sessionOrganize.ts'
 
 function memStorage() {
@@ -35,6 +35,19 @@ test('sort: pinned main stays ahead of other pinned chats', () => {
     { key: 'main', updatedAt: 100 },
   ]
   assert.deepEqual(sortSessions(items).map((s) => s.key), ['main', 'pinned-chat', 'main'])
+})
+
+test('local activity bump moves a routine chat to the top under main and never moves time backwards', () => {
+  const items = [
+    { key: 'old', updatedAt: 10 },
+    { key: 'main', updatedAt: 5 },
+    { key: 'cron:routine-solis', updatedAt: 12 },
+    { key: 'new', updatedAt: 30 },
+  ]
+  const bumped = bumpSessionActivity(items, 'cron:routine-solis', 50)
+  assert.deepEqual(sortSessions(bumped).map((s) => s.key), ['main', 'cron:routine-solis', 'new', 'old'])
+  assert.equal(bumpSessionActivity(bumped, 'cron:routine-solis', 40), bumped)
+  assert.equal(bumpSessionActivity(items, 'missing', 99), items)
 })
 
 test('local pin merge: server pins win, local pins fill unsupported servers', () => {

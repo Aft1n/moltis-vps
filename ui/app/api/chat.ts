@@ -135,6 +135,8 @@ export interface SessionStatus {
   voicePending: boolean
   retry: { at: number; inMs: number; rateLimited: boolean } | null
   unread: boolean
+  /** Latest activity in this chat came from a routine run (cron session or recorded origin). */
+  routine: boolean
 }
 
 export interface ApprovalRequest {

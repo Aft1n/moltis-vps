@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   ROUTINE_ORIGINS_KEY, extractRoutineResult, getRoutineOrigin, isMainRoutine,
+  isRoutineActivity, isRoutineOriginSessionKey, isRoutineSessionKey,
   namedTarget, namedTargetName, newRoutineSessionName, planRetarget, planRoutineCreation,
   readRoutineOrigins, routineSlug, setRoutineOrigin, stripOriginDelivery, summarizeRoutineRun,
   targetKind, targetLabel, targetSessionKey, withOriginDelivery,
@@ -32,6 +33,19 @@ test('session targets resolve to the session keys Moltis actually uses', () => {
   assert.equal(isMainRoutine({ sessionTarget: 'main' }), true)
   assert.equal(isMainRoutine({ payload: { kind: 'systemEvent' } }), true)
   assert.equal(isMainRoutine({ sessionTarget: { named: 'routine-x' }, payload: { kind: 'agentTurn' } }), false)
+})
+
+test('routine activity marks cron sessions and incoming messages in recorded origin chats', () => {
+  const storage = memoryStorage()
+  setRoutineOrigin('job-1', { originSessionKey: 'session:cyprus', routineName: 'Morning report' }, storage)
+  assert.equal(isRoutineSessionKey('cron:routine-solis'), true)
+  assert.equal(isRoutineSessionKey('session:cyprus'), false)
+  assert.equal(isRoutineOriginSessionKey('session:cyprus', storage), true)
+  assert.equal(isRoutineOriginSessionKey('session:other', storage), false)
+  assert.equal(isRoutineActivity('cron:routine-solis', false, storage), true)
+  assert.equal(isRoutineActivity('session:cyprus', true, storage), true)
+  assert.equal(isRoutineActivity('session:cyprus', false, storage), false)
+  assert.equal(isRoutineActivity('session:other', true, storage), false)
 })
 
 test('routine session names are stable, safe and unique by suffix', () => {

@@ -9,7 +9,7 @@ import { useChatStore } from '~/stores/chat'
 import { useOutbox } from '~/stores/outbox'
 import { evictMediaCache, isSessionMediaUrl } from '~/utils/sessionMedia'
 import { mergeSessionEntries, readTombstones, tombstoneKeys } from '~/utils/sessionTombstones'
-import { applyLocalPins, callOrganize, readLocalPins, sortSessions, writeLocalPins, type OrganizeCache, type OrganizeFields } from '~/utils/sessionOrganize'
+import { applyLocalPins, bumpSessionActivity, callOrganize, readLocalPins, sortSessions, writeLocalPins, type OrganizeCache, type OrganizeFields } from '~/utils/sessionOrganize'
 
 export interface SessionEntry {
   key: string
@@ -50,6 +50,7 @@ export type SessionKind = 'main' | 'chat' | 'channel' | 'cron'
 export interface SessionItem extends SessionEntry {
   replying: boolean
   unread: boolean
+  routine: boolean
   title: string
   kind: SessionKind
 }
@@ -256,12 +257,20 @@ export const useSessions = createSharedComposable((): SessionsState => {
       ...e,
       replying: chat.statusOf(e.key)?.replying ?? e.replying ?? false,
       unread: (chat.statusOf(e.key)?.unread === true) || e.unread === true,
+      routine: chat.statusOf(e.key)?.routine === true || (e.unread === true && sessionKind(e.key) === 'cron'),
       title: sessionTitle(e),
       kind: sessionKind(e.key),
     }))
     // v1 server order is overridden here; v2 already sends pinned first, then main, then recent.
     return sortSessions(items)
   })
+
+  function bumpLocal(key: string) {
+    const next = bumpSessionActivity(entries.value, key, Date.now())
+    if (next === entries.value) return
+    entries.value = next
+    saveSync(SESSIONS_CACHE, entries.value)
+  }
 
   async function refresh(opts: { includeArchived?: boolean; silent?: boolean; purge?: boolean } = {}) {
     if (!opts.silent) loading.value = true
@@ -517,16 +526,24 @@ export const useSessions = createSharedComposable((): SessionsState => {
     if (timer) clearTimeout(timer)
     timer = setTimeout(() => { refresh({ silent: true }) }, 600)
   }
-  on<{ kind?: string; sessionKey?: string }>('session', (p) => {
+  on<{ kind?: string; sessionKey?: string; entry?: SessionEntry }>('session', (p) => {
     if (p.kind === 'deleted' && p.sessionKey) {
       tombstoneKeys([p.sessionKey])
       entries.value = entries.value.filter((e) => e.key !== p.sessionKey)
       saveSync(SESSIONS_CACHE, entries.value)
       void purgeSessionLocals(p.sessionKey)
+    } else if (p.sessionKey && p.entry) {
+      entries.value = mergeSessionEntries({
+        cached: entries.value,
+        server: [{ ...p.entry, key: p.entry.key || p.sessionKey }],
+        authoritative: false,
+      })
+      saveSync(SESSIONS_CACHE, entries.value)
     }
     schedule()
   })
-  on('chat', (p: { state?: string }) => {
+  on<{ state?: string; sessionKey?: string }>('chat', (p) => {
+    if (p.sessionKey && (p.state === 'final' || p.state === 'user_message' || p.state === 'error' || p.state === 'channel_user')) bumpLocal(p.sessionKey)
     if (p.state === 'final' || p.state === 'error' || p.state === 'aborted' || p.state === 'session_cleared' || p.state === 'channel_user') schedule()
   })
   on('projects.changed', () => schedule())

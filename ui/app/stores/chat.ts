@@ -26,6 +26,7 @@ import { shouldQueueSend, type OutboxFile, type OutboxItem, type OutboxOutcome }
 import { dedupeAgainstServer, findOutboxBubble, markOutboxSent, outboxBubble } from '~/utils/outboxMessages'
 import { rewindPoint } from '~/utils/rewind'
 import { tombstoneKeys } from '~/utils/sessionTombstones'
+import { isRoutineActivity, isRoutineOriginSessionKey, isRoutineSessionKey } from '~/utils/routineDelivery'
 
 const MODEL_KEY = 'molt-ui:model'
 const OFFICIAL_RICH_REPLIES_KEY = 'moltis-official-rich-replies'
@@ -56,7 +57,7 @@ const emptyView = (key: string): SessionView => ({
   hasMore: false, nextCursor: null, total: null, lastHistoryIndex: -1, lastSeq: 0, commandMode: false,
   historyLoaded: false,
 })
-const idleStatus = (): SessionStatus => ({ replying: false, runId: null, thinking: false, thinkingText: '', voicePending: false, retry: null, unread: false })
+const idleStatus = (): SessionStatus => ({ replying: false, runId: null, thinking: false, thinkingText: '', voicePending: false, retry: null, unread: false, routine: false })
 const IDLE: Readonly<SessionStatus> = Object.freeze(idleStatus())
 const EMPTY_VIEW: Readonly<SessionView> = Object.freeze(emptyView(''))
 
@@ -465,6 +466,7 @@ export const useChatStore = defineStore('chat', () => {
     const v = viewOf(key)
     const st = statusFor(key)
     st.unread = false
+    st.routine = false
     const cached = await hydrateCache(key)
     restoreOutbox(key)
     if (opts.isNew) {
@@ -1222,6 +1224,7 @@ export const useChatStore = defineStore('chat', () => {
         if (v) resetView(key)
         return
       case 'channel_user': {
+        st.routine = false
         if (key !== activeKey.value) st.unread = true
         if (!v) return
         const audio = p.channel?.audio_filename
@@ -1256,6 +1259,7 @@ export const useChatStore = defineStore('chat', () => {
       void compactEntryIfHeavy()
       void digestEntryIfDue()
     }
+    st.routine = isRoutineSessionKey(key) || (st.routine && isRoutineOriginSessionKey(key))
     if (key !== activeKey.value) st.unread = true
     else scheduleContext()
     if (!v) return
@@ -1356,11 +1360,15 @@ export const useChatStore = defineStore('chat', () => {
       entryDigestCount = entryDigestTally() + 1
       try { localStorage.setItem(ENTRY_DIGEST_COUNT_KEY, String(entryDigestCount)) } catch { /* private mode */ }
     }
+    const seq = p.seq
+    // Routine deliveries from sessions_send arrive without a client seq; cron sessions are always routine.
+    const incomingRoutine = isRoutineActivity(key, seq === undefined || seq === null)
+    if (seq !== undefined && seq !== null) st.routine = false
     if (!v) {
       if (key !== activeKey.value) st.unread = true
+      st.routine = incomingRoutine
       return
     }
-    const seq = p.seq
     if (seq !== undefined && seq !== null) {
       // A queued message (or, in "collect" mode, all queued up to it) is now being answered.
       const qi = v.queue.findIndex((m) => m.seq === seq)
@@ -1380,6 +1388,7 @@ export const useChatStore = defineStore('chat', () => {
     if (p.runId && v.messages.some((m) => m.role === 'user' && m.runId === p.runId)) return
     v.messages.push({ id: localId(), role: 'user', text: p.text || '', createdAt: Date.now(), seq, runId: p.runId })
     if (seq !== undefined && seq > v.lastSeq) v.lastSeq = seq
+    st.routine = incomingRoutine
     if (key !== activeKey.value) st.unread = true
   }
 

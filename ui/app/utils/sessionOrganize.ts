@@ -50,6 +50,15 @@ export function sortSessions<T extends SessionLike>(items: readonly T[]): T[] {
   })
 }
 
+/** Move a chat's local updatedAt forward when a message event arrives, before the server list refresh lands. */
+export function bumpSessionActivity<T extends { key: string; updatedAt?: number }>(entries: readonly T[], key: string, at: number): T[] {
+  const idx = entries.findIndex((e) => e.key === key)
+  if (idx < 0 || (entries[idx]!.updatedAt || 0) >= at) return entries as T[]
+  const next = entries.slice()
+  next[idx] = { ...entries[idx]!, updatedAt: at }
+  return next
+}
+
 export function readLocalPins(storage: StorageLike | null = defaultStorage()): string[] {
   if (!storage) return []
   try {

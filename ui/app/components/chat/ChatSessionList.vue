@@ -569,7 +569,10 @@ function rel(ts: number) {
                 <span class="min-w-0 flex-1">
                   <span class="flex min-w-0 items-center gap-1.5">
                     <Icon v-if="s.pinned" name="lucide:pin" class="size-3 shrink-0 text-accent" aria-hidden="true" />
-                    <span v-if="s.unread && !s.replying" class="size-1.5 shrink-0 rounded-full bg-accent" aria-label="Unread" />
+                    <span v-if="s.unread && !s.replying" class="flex shrink-0 items-center gap-1" :aria-label="s.routine ? 'Routine update' : 'Unread'" role="img" :title="s.routine ? 'Routine update' : 'Unread'">
+                      <span class="size-1.5 rounded-full bg-accent" aria-hidden="true" />
+                      <Icon v-if="s.routine" name="lucide:repeat" class="size-3 text-accent" aria-hidden="true" />
+                    </span>
                     <UiAgentAvatar v-if="agentIdOf(s) !== crew.defaultId.value" :id="agentIdOf(s)" :name="agentName(agentIdOf(s))" :size="16" />
                     <span class="min-w-0 truncate text-sm font-semibold text-fg">{{ s.title }}</span>
                   </span>
