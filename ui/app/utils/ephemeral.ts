@@ -46,11 +46,11 @@ export function pruneEphemeralThreadsOnce() {
 export interface EphemeralRecap { lines: string[]; turns: number }
 
 /** Last visible user/assistant turns before `beforeIndex`, UI fences removed. */
-export function buildRecap(messages: { role: string; text?: string }[], beforeIndex: number, max = 8): EphemeralRecap {
+export function buildRecap(messages: { role: string; text?: string; routinePrompt?: unknown }[], beforeIndex: number, max = 8): EphemeralRecap {
   const picked: { role: 'user' | 'assistant'; text: string }[] = []
   for (let i = beforeIndex - 1; i >= 0 && picked.length < max; i--) {
     const m = messages[i]
-    if (!m || (m.role !== 'user' && m.role !== 'assistant')) continue
+    if (!m || m.routinePrompt || (m.role !== 'user' && m.role !== 'assistant')) continue
     const text = (m.text || '')
       .replace(/```[\s\S]*?```/g, ' ')
       .replace(/\s+/g, ' ')

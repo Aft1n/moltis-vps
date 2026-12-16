@@ -178,8 +178,20 @@ function openImage(url: string, all?: Media[]) {
 </script>
 
 <template>
+  <!-- cron-injected task prompt / sessions_send report: one tiny folded row -->
+  <div v-if="msg.role === 'user' && msg.routinePrompt" class="sm:pl-11">
+    <details class="group/routine rounded-xl border border-line bg-surface-2/40 px-3 py-1.5 text-[12px] text-faint">
+      <summary class="flex cursor-pointer list-none items-center gap-1.5 select-none [&::-webkit-details-marker]:hidden">
+        <Icon name="lucide:repeat" class="size-3.5 shrink-0 text-accent" aria-hidden="true" />
+        <span class="min-w-0 truncate">Routine ran · {{ msg.routinePrompt.routineName || 'Routine' }} · {{ time }}</span>
+        <Icon name="lucide:chevron-down" class="ml-auto size-3 shrink-0 transition-transform group-open/routine:rotate-180" aria-hidden="true" />
+      </summary>
+      <div class="mt-1.5 max-h-64 overflow-y-auto border-t border-line pt-1.5 text-[12px] leading-relaxed whitespace-pre-wrap text-muted">{{ msg.text }}</div>
+    </details>
+  </div>
+
   <!-- user -->
-  <div v-if="msg.role === 'user'" ref="root" @contextmenu.prevent="openMenu" @pointerdown="onPressStart" @pointermove="onPressMove" @pointerup="cancelPress" @pointercancel="cancelPress" :class="['group flex flex-col items-end gap-1.5 pl-10 sm:pl-24', (msg.pending || msg.queued || msg.outboxId) && 'opacity-70']">
+  <div v-else-if="msg.role === 'user'" ref="root" @contextmenu.prevent="openMenu" @pointerdown="onPressStart" @pointermove="onPressMove" @pointerup="cancelPress" @pointercancel="cancelPress" :class="['group flex flex-col items-end gap-1.5 pl-10 sm:pl-24', (msg.pending || msg.queued || msg.outboxId) && 'opacity-70']">
     <span v-if="channelLabel" class="flex items-center gap-1 text-[11px] text-faint"><Icon name="lucide:messages-square" class="size-3" aria-hidden="true" />{{ channelLabel }}</span>
     <div v-if="images.length" class="flex flex-wrap justify-end gap-2">
       <ChatMediaFrame v-for="m in images" :key="m.url" :url="m.url" :name="m.name" compact @open="openImage(m.url)" />

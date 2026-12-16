@@ -2,7 +2,7 @@
 import { ref, shallowRef } from 'vue'
 import { api } from '~/core/api'
 import { useMoltis } from '~/composables/useMoltis'
-import { isUnsupportedTargetError, planRoutineCreation, setRoutineOrigin, targetSessionKey, type RoutineSessionTarget } from '~/utils/routineDelivery'
+import { isUnsupportedTargetError, planRoutineCreation, setRoutineOrigin, syncRoutineOriginsFromJobs, targetSessionKey, type RoutineSessionTarget } from '~/utils/routineDelivery'
 import { asArray, errMsg, useGon } from './shared'
 
 export interface CronSchedule {
@@ -244,6 +244,7 @@ export function useRoutines() {
         rpc('cron.status', {}).catch(() => null),
       ])
       jobs.value = asArray<CronJob>(list, 'jobs')
+      syncRoutineOriginsFromJobs(jobs.value)
       status.value = (st as CronStatus | null) ?? null
       error.value = null
     } catch (e) {

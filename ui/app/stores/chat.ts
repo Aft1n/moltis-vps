@@ -10,7 +10,7 @@ import type {
   ApprovalRequest, ChatContext, ChatErrorInfo, ChatMessage, ChatPayload, CompactInfo, RetryKind, SendInput,
   SessionStatus, SessionView, UploadedDocument,
 } from '~/api/chat'
-import { baseName, errMsg, uuid, whenConnected } from '~/api/shared'
+import { asArray, baseName, errMsg, uuid, whenConnected } from '~/api/shared'
 import { del as cacheDel, get as cacheGet, set as cacheSet, loadSync, saveSync } from '~/core/persist'
 import { useMoltis } from '~/composables/useMoltis'
 import { moltis, RpcFailure } from '~/core/rpc'
@@ -26,7 +26,10 @@ import { shouldQueueSend, type OutboxFile, type OutboxItem, type OutboxOutcome }
 import { dedupeAgainstServer, findOutboxBubble, markOutboxSent, outboxBubble } from '~/utils/outboxMessages'
 import { rewindPoint } from '~/utils/rewind'
 import { tombstoneKeys } from '~/utils/sessionTombstones'
-import { isRoutineActivity, isRoutineOriginSessionKey, isRoutineSessionKey } from '~/utils/routineDelivery'
+import {
+  canDeliverToOrigin, detectRoutinePrompt, getRoutineOrigin, isRoutineActivity, isRoutineOriginSessionKey,
+  isRoutineSessionKey, ROUTINE_REPORT_PREFIX, syncRoutineOriginsFromJobs,
+} from '~/utils/routineDelivery'
 
 const MODEL_KEY = 'molt-ui:model'
 const OFFICIAL_RICH_REPLIES_KEY = 'moltis-official-rich-replies'
@@ -102,6 +105,9 @@ export const useChatStore = defineStore('chat', () => {
 
   const stale = new Set<string>()
   const pendingToolEnds = new Map<string, ChatPayload>()
+  const routineRunStarts = new Map<string, number>()
+  const routineForwarding = new Set<string>()
+  let originsSynced = false
   const lastCompactAt = new Map<string, number>()
   const compactingNotice = new Map<string, string>()
   let entryCompactAt = 0
@@ -1123,11 +1129,44 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   // ── streaming reducer ──────────────────────────────────────
+  /** Safety net: if a cron routine finished without landing its report in the origin chat, forward it. */
+  async function deliverRoutineReport(cronKey: string, report: string, startedAt: number) {
+    const origin = getRoutineOrigin(cronKey)?.originSessionKey
+    if (!origin || !canDeliverToOrigin(origin)) return
+    const guard = `${cronKey}\n${startedAt}`
+    if (routineForwarding.has(guard)) return
+    routineForwarding.add(guard)
+    try {
+      // Give a sessions_send call from the final tool step time to persist before deciding it is missing.
+      const { promise, resolve } = Promise.withResolvers<void>()
+      setTimeout(resolve, 2500)
+      await promise
+      const page = await fetchHistory(origin, { limit: 20 })
+      const flatReport = report.replace(/\s+/g, ' ').trim()
+      const snippet = flatReport.slice(0, 80)
+      const delivered = page.history.some((h) => {
+        const raw = typeof h.content === 'string' ? h.content : JSON.stringify(h.content ?? '')
+        const flat = raw.replace(/\s+/g, ' ')
+        return flat.includes(ROUTINE_REPORT_PREFIX.trim()) || (snippet.length >= 20 && flat.includes(snippet))
+      })
+      if (delivered) return
+      await rpc('chat.send', { text: `${ROUTINE_REPORT_PREFIX}${report}`, _session_key: origin })
+    } catch {
+      // Best-effort: the routine chat still holds the report and the Launchpad card links to it.
+    } finally {
+      routineForwarding.delete(guard)
+    }
+  }
+
   function onChat(p: ChatPayload) {
     const key = p.sessionKey || activeKey.value
     const st = statusFor(key)
     const v = views[key]
     const runId = p.runId
+    if (isRoutineSessionKey(key) && !routineRunStarts.has(key)
+      && (p.state === 'user_message' || p.state === 'thinking' || p.state === 'delta')) {
+      routineRunStarts.set(key, Date.now())
+    }
     switch (p.state) {
       case 'thinking':
         Object.assign(st, { replying: true, thinking: true, thinkingText: '', retry: null })
@@ -1262,6 +1301,12 @@ export const useChatStore = defineStore('chat', () => {
     st.routine = isRoutineSessionKey(key) || (st.routine && isRoutineOriginSessionKey(key))
     if (key !== activeKey.value) st.unread = true
     else scheduleContext()
+    if (isRoutineSessionKey(key)) {
+      const report = (p.text || '').trim()
+      const startedAt = routineRunStarts.get(key) ?? Date.now()
+      routineRunStarts.delete(key)
+      if (report) void deliverRoutineReport(key, report, startedAt)
+    }
     if (!v) return
     finishRunningTools(v, p.runId, 'ok')
     if (p.messageIndex !== undefined && p.messageIndex <= v.lastHistoryIndex) {
@@ -1386,7 +1431,9 @@ export const useChatStore = defineStore('chat', () => {
       }
     }
     if (p.runId && v.messages.some((m) => m.role === 'user' && m.runId === p.runId)) return
-    v.messages.push({ id: localId(), role: 'user', text: p.text || '', createdAt: Date.now(), seq, runId: p.runId })
+    const text = p.text || ''
+    const routinePrompt = detectRoutinePrompt(text, key)
+    v.messages.push({ id: localId(), role: 'user', text, createdAt: Date.now(), seq, runId: p.runId, ...(routinePrompt ? { routinePrompt } : {}) })
     if (seq !== undefined && seq > v.lastSeq) v.lastSeq = seq
     st.routine = incomingRoutine
     if (key !== activeKey.value) st.unread = true
@@ -1429,6 +1476,12 @@ export const useChatStore = defineStore('chat', () => {
     rpc<{ enabled?: boolean; instrumentation_active?: boolean }>('feedback.status', {})
       .then((s) => { feedbackEnabled.value = !!(s?.enabled && s.instrumentation_active) })
       .catch(() => {})
+    if (!originsSynced) {
+      originsSynced = true
+      rpc('cron.list', {})
+        .then((res) => syncRoutineOriginsFromJobs(asArray(res, 'jobs')))
+        .catch(() => { originsSynced = false })
+    }
     syncApprovals()
     if (!connectedBefore) {
       connectedBefore = true

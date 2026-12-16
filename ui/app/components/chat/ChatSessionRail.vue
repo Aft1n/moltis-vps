@@ -39,7 +39,7 @@ const crew = useCrew()
 const { botId } = useBotFilter()
 const scope = computed(() => { const b = crew.byId(botId.value); return b ? botScope(b) : null })
 const recent = computed(() => sessions.value
-  .filter((s) => s.kind !== 'main' && (!scope.value || scope.value.includes(s.agentId || s.agent_id || crew.defaultId.value)))
+  .filter((s) => s.kind !== 'main' && s.kind !== 'cron' && (!scope.value || scope.value.includes(s.agentId || s.agent_id || crew.defaultId.value)))
   .slice(0, 18))
 /** The chat's agent when it isn't the default one (those get their avatar instead of a letter). */
 function agentOf(s: { agentId: string | null; agent_id: string | null }) {

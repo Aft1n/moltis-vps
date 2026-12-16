@@ -3,6 +3,7 @@
 // cumulative, `final` carries the authoritative full text and `messageIndex` (= REST `historyIndex`).
 import { api, ApiError, mediaUrl } from '~/core/api'
 import { useChatStore } from '~/stores/chat'
+import { detectRoutinePrompt, type RoutinePromptInfo } from '~/utils/routineDelivery'
 import { baseName } from './shared'
 
 export type ChatRole = 'user' | 'assistant' | 'tool' | 'notice' | 'error'
@@ -104,6 +105,8 @@ export interface ChatMessage {
   error?: ChatErrorInfo
   compact?: CompactInfo
   context?: ChatContext
+  /** Cron-injected task prompt or sessions_send report: rendered as a tiny folded routine row. */
+  routinePrompt?: RoutinePromptInfo
   feedback?: 'positive' | 'negative' | null
 }
 
@@ -473,6 +476,8 @@ export function historyToMessages(entries: HistoryEntry[], sessionKey: string): 
         continue
       }
       const msg: ChatMessage = { ...base, role: 'user', text: e.channel ? stripChannelPrefix(text) : text, seq: e.seq }
+      const routine = detectRoutinePrompt(msg.text, sessionKey)
+      if (routine) msg.routinePrompt = routine
       if (images.length) msg.images = images
       const docs = (e.documents ?? []).flatMap((d) => {
         const stored = d.stored_filename || baseName(d.media_ref || '')

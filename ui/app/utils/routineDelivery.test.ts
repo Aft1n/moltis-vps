@@ -1,12 +1,14 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  ROUTINE_ORIGINS_KEY, extractRoutineResult, getRoutineOrigin, isMainRoutine,
+  ROUTINE_ORIGINS_KEY, detectRoutinePrompt, extractRoutineResult, getRoutineOrigin, isMainRoutine,
   isRoutineActivity, isRoutineOriginSessionKey, isRoutineSessionKey,
-  namedTarget, namedTargetName, newRoutineSessionName, planRetarget, planRoutineCreation,
-  readRoutineOrigins, routineSlug, setRoutineOrigin, stripOriginDelivery, summarizeRoutineRun,
-  targetKind, targetLabel, targetSessionKey, withOriginDelivery,
+  namedTarget, namedTargetName, newRoutineSessionName, parseRoutineOriginFromPrompt, planRetarget,
+  planRoutineCreation, readRoutineOrigins, routineSlug, setRoutineOrigin, stripOriginDelivery,
+  summarizeRoutineRun, syncRoutineOriginsFromJobs, targetKind, targetLabel, targetSessionKey,
+  withOriginDelivery,
 } from './routineDelivery.ts'
+import { buildRecap } from './ephemeral.ts'
 
 function memoryStorage() {
   const data = new Map<string, string>()
@@ -74,13 +76,68 @@ test('origin metadata round-trips through localStorage and survives bad data', (
 test('origin delivery instruction is only added for real non-main web chats and is idempotent', () => {
   const prompt = 'Check the water tank level.'
   const delivered = withOriginDelivery(prompt, 'session:cyprus')
+  assert.match(delivered, /REQUIRED FINAL STEP/)
   assert.match(delivered, /sessions_send/)
   assert.match(delivered, /key "session:cyprus"/)
+  assert.match(delivered, /Routine report: <your complete final report>/)
+  assert.match(delivered, /Do not finish without calling sessions_send/)
   assert.equal(withOriginDelivery(delivered, 'session:cyprus'), delivered)
   assert.equal(stripOriginDelivery(delivered), prompt)
   assert.equal(withOriginDelivery(prompt, 'main'), prompt)
   assert.equal(withOriginDelivery(prompt, 'cron:routine-x'), prompt)
   assert.equal(withOriginDelivery(prompt, ''), prompt)
+})
+
+test('origin sync parses RPC-retargeted job text and rebuilds metadata', () => {
+  const storage = memoryStorage()
+  const job = {
+    id: 'job-rpc',
+    name: 'Solis routine',
+    sessionTarget: { named: 'routine-solis-watertank' },
+    payload: { kind: 'agentTurn', message: withOriginDelivery('Scan marketplaces.', 'session:93750355-0a76-4aa0-b7fb-2e1153669560') },
+  }
+  assert.equal(parseRoutineOriginFromPrompt(job.payload.message), 'session:93750355-0a76-4aa0-b7fb-2e1153669560')
+  assert.equal(parseRoutineOriginFromPrompt('plain prompt'), null)
+  const map = syncRoutineOriginsFromJobs([job], storage)
+  assert.equal(map['job-rpc']?.originSessionKey, 'session:93750355-0a76-4aa0-b7fb-2e1153669560')
+  assert.equal(map['job-rpc']?.targetSessionKey, 'cron:routine-solis-watertank')
+  assert.equal(map['job-rpc']?.promptHead, 'Scan marketplaces.')
+  assert.equal(getRoutineOrigin('job-rpc', storage)?.routineName, 'Solis routine')
+  assert.equal(isRoutineOriginSessionKey('session:93750355-0a76-4aa0-b7fb-2e1153669560', storage), true)
+})
+
+test('routine prompt detection folds cron prompts, sessions_send reports and old systemEvent prompts', () => {
+  const storage = memoryStorage()
+  const origin = 'session:93750355-0a76-4aa0-b7fb-2e1153669560'
+  syncRoutineOriginsFromJobs([
+    {
+      id: 'job-solis',
+      name: 'Solis routine',
+      sessionTarget: { named: 'routine-solis-watertank' },
+      payload: { kind: 'agentTurn', message: withOriginDelivery('Scan marketplaces for a Solis tank.', origin) },
+    },
+    {
+      id: 'job-main',
+      name: 'Old Launchpad report',
+      sessionTarget: 'main',
+      payload: { kind: 'systemEvent', text: 'Morning task: scan the second-hand marketplaces of Europe for a tank.' },
+    },
+  ], storage)
+
+  assert.deepEqual(detectRoutinePrompt(withOriginDelivery('Scan marketplaces for a Solis tank.', origin), 'cron:routine-solis-watertank', storage), { kind: 'prompt', routineName: 'Solis routine' })
+  assert.deepEqual(detectRoutinePrompt('Routine report: nothing new today.', origin, storage), { kind: 'report', routineName: 'Solis routine' })
+  assert.deepEqual(detectRoutinePrompt('[From: Routine: Solis routine]\n\nRoutine report: nothing new today.', origin, storage), { kind: 'report', routineName: 'Solis routine' })
+  assert.deepEqual(detectRoutinePrompt('Morning task: scan the second-hand marketplaces of Europe for a tank.', 'main', storage), { kind: 'prompt', routineName: 'Old Launchpad report' })
+  assert.deepEqual(detectRoutinePrompt('Events occurred since your last check. Review them.\n\n- Cron job fired [cron:abc]', 'main', storage), { kind: 'prompt', routineName: 'Old Launchpad report' })
+  assert.deepEqual(detectRoutinePrompt('anything at all', 'cron:routine-x', storage), { kind: 'prompt', routineName: undefined })
+  assert.equal(detectRoutinePrompt('normal user message', origin, storage), null)
+  assert.equal(detectRoutinePrompt('normal user message', 'main', storage), null)
+
+  const recap = buildRecap([
+    { role: 'user', text: 'Routine report: hidden', routinePrompt: { kind: 'report' } },
+    { role: 'assistant', text: 'The tank is steady.' },
+  ], 2)
+  assert.deepEqual(recap.lines, ['Assistant: The tank is steady.'])
 })
 
 test('creation plans a named routine target and records its origin', () => {
@@ -159,8 +216,16 @@ test('run summaries choose the right session to open and keep Launchpad clean', 
     { originSessionKey: 'session:cyprus', routineName: 'Morning report' },
   )
   assert.equal(named.isMainTarget, false)
-  assert.equal(named.openSessionKey, 'cron:routine-tank')
+  assert.equal(named.openSessionKey, 'session:cyprus')
+  assert.equal(named.routineSessionKey, 'cron:routine-tank')
   assert.equal(named.excerpt, 'Tank at 78%.')
+
+  const noOrigin = summarizeRoutineRun(
+    { id: 'j1b', name: 'No origin', sessionTarget: { named: 'routine-tank' }, payload: { kind: 'agentTurn' } },
+    { startedAtMs: 100, status: 'ok', output: 'Tank at 78%.', sessionKey: 'cron:routine-tank' },
+    null,
+  )
+  assert.equal(noOrigin.openSessionKey, 'cron:routine-tank')
 
   const legacyMain = summarizeRoutineRun(
     { id: 'j2', name: 'Daily report', sessionTarget: 'main', payload: { kind: 'systemEvent' } },

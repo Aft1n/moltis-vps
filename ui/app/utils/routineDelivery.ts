@@ -5,6 +5,7 @@ import { parseGenUi, splitGenUi } from './genui.ts'
 
 export const ROUTINE_ORIGINS_KEY = 'moltis:routine-origins'
 export const ROUTINE_DELIVERY_MARKER = '\n\nRoutine delivery (internal):'
+export const ROUTINE_REPORT_PREFIX = 'Routine report: '
 
 export type RoutineSessionTarget = 'main' | 'isolated' | { named: string }
 export type TargetKind = 'main' | 'isolated' | 'named' | 'unknown'
@@ -13,7 +14,14 @@ export interface RoutineOrigin {
   originSessionKey: string
   routineName?: string
   targetSessionKey?: string | null
+  /** Normalized start of the routine prompt, used to fold old systemEvent injections with no marker. */
+  promptHead?: string
   updatedAt?: number
+}
+
+export interface RoutinePromptInfo {
+  kind: 'prompt' | 'report'
+  routineName?: string
 }
 
 export type RoutineOriginMap = Record<string, RoutineOrigin>
@@ -164,6 +172,7 @@ export function readRoutineOrigins(storage: StorageLike | null = defaultStorage(
         originSessionKey: o.originSessionKey,
         ...(typeof o.routineName === 'string' ? { routineName: o.routineName } : {}),
         ...(typeof o.targetSessionKey === 'string' || o.targetSessionKey === null ? { targetSessionKey: o.targetSessionKey } : {}),
+        ...(typeof o.promptHead === 'string' ? { promptHead: o.promptHead } : {}),
         ...(typeof o.updatedAt === 'number' ? { updatedAt: o.updatedAt } : {}),
       }
     }
@@ -205,7 +214,84 @@ export function canDeliverToOrigin(originSessionKey: string | null | undefined):
 
 export function deliveryInstruction(originSessionKey: string): string {
   const key = originSessionKey.trim()
-  return `${ROUTINE_DELIVERY_MARKER} When you have finished, send your final answer to the conversation that created this routine by calling the sessions_send tool with key "${key}" and message set to your final answer. Do not mention this delivery step. If sessions_send is unavailable or fails, just reply normally.`
+  return `${ROUTINE_DELIVERY_MARKER} REQUIRED FINAL STEP. Before you finish, call the sessions_send tool with key "${key}" and message "Routine report: <your complete final report>". Do not finish without calling sessions_send. If the call fails, say so explicitly in your final answer.`
+}
+
+/** Origin session key recorded in a job's routine-delivery instruction, if any. */
+export function parseRoutineOriginFromPrompt(prompt: string | undefined): string | null {
+  const text = prompt || ''
+  const i = text.indexOf(ROUTINE_DELIVERY_MARKER)
+  if (i < 0) return null
+  const tail = text.slice(i + ROUTINE_DELIVERY_MARKER.length)
+  const m = tail.match(/sessions_send tool with key\s+"([^"]+)"/i)
+    || tail.match(/\bkey\s+"([^"]+)"/i)
+    || tail.match(/\bkey:\s*"?([A-Za-z0-9:_-]+)/i)
+  const key = m?.[1]?.trim() || ''
+  return key || null
+}
+
+/** Normalized head of a routine prompt for folding old systemEvent injections that lack our marker. */
+export function routinePromptHead(prompt: string | undefined): string {
+  return stripOriginDelivery(prompt || '').replace(/\s+/g, ' ').trim().slice(0, 120)
+}
+
+/** Rebuild/refresh `moltis:routine-origins` from cron jobs so RPC-retargeted routines link to their origin chat. */
+export function syncRoutineOriginsFromJobs(jobs: readonly RoutineJobLike[], storage: StorageLike | null = defaultStorage()): RoutineOriginMap {
+  const map = readRoutineOrigins(storage)
+  let changed = false
+  for (const job of jobs) {
+    if (!job?.id) continue
+    const prompt = job.payload?.message || job.payload?.text || ''
+    const targetKindValue = targetKind(job.sessionTarget)
+    const parsedOrigin = parseRoutineOriginFromPrompt(prompt)
+    // Main systemEvent jobs have no origin instruction; keep a metadata entry (empty origin) for promptHead folding.
+    if (!parsedOrigin && targetKindValue !== 'main') continue
+    const originSessionKey = parsedOrigin || ''
+    const targetSessionKeyValue = targetSessionKey(job.sessionTarget)
+    const promptHead = routinePromptHead(prompt)
+    const prev = map[job.id]
+    if (prev?.originSessionKey === originSessionKey
+      && prev.routineName === job.name
+      && prev.targetSessionKey === targetSessionKeyValue
+      && prev.promptHead === promptHead) continue
+    map[job.id] = {
+      originSessionKey,
+      ...(job.name ? { routineName: job.name } : {}),
+      targetSessionKey: targetSessionKeyValue,
+      ...(promptHead ? { promptHead } : {}),
+      updatedAt: Date.now(),
+    }
+    changed = true
+  }
+  if (changed) writeRoutineOrigins(map, storage)
+  return map
+}
+
+/** Detect a cron-injected user message (task prompt or sessions_send report) that should be folded in chat. */
+export function detectRoutinePrompt(text: string | undefined, sessionKey: string, storage: StorageLike | null = defaultStorage()): RoutinePromptInfo | null {
+  const raw = text || ''
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  const origins = Object.values(readRoutineOrigins(storage))
+  const sessionName = () => origins.find((o) => o.targetSessionKey === sessionKey || o.originSessionKey === sessionKey)?.routineName
+  const reportBody = trimmed.replace(/^\[From:[^\]]+\]\s*/i, '')
+  if (reportBody.startsWith('Routine report:') || reportBody.startsWith(ROUTINE_REPORT_PREFIX.trim())) {
+    return { kind: 'report', routineName: origins.find((o) => o.originSessionKey === sessionKey)?.routineName || sessionName() }
+  }
+  if (raw.includes('Routine delivery (internal)') || /sessions_send tool with key/i.test(raw)) {
+    return { kind: 'prompt', routineName: sessionName() }
+  }
+  if (/^Events occurred since your last check\./.test(trimmed) || /\[cron:[^\]]+\]/.test(trimmed) || /Cron job fired \[cron:/i.test(trimmed)) {
+    return { kind: 'prompt', routineName: sessionName() }
+  }
+  if (isRoutineSessionKey(sessionKey)) return { kind: 'prompt', routineName: sessionName() }
+  const flat = trimmed.replace(/\s+/g, ' ')
+  const match = origins.find((o) => {
+    const head = (o.promptHead || '').slice(0, 80)
+    return head.length >= 24 && (flat.startsWith(head) || flat.includes(head))
+  })
+  if (match) return { kind: 'prompt', routineName: match.routineName }
+  return null
 }
 
 export function stripOriginDelivery(prompt: string): string {
@@ -239,6 +325,7 @@ export function planRoutineCreation(input: {
       originSessionKey,
       routineName: input.name,
       targetSessionKey: `cron:${sessionName}`,
+      promptHead: routinePromptHead(input.prompt),
       updatedAt: Date.now(),
     },
   }
@@ -271,6 +358,7 @@ export function planRetarget(job: RoutineJobLike, originSessionKey: string, opts
       originSessionKey,
       routineName: job.name,
       targetSessionKey: `cron:${sessionName}`,
+      promptHead: routinePromptHead(base),
       updatedAt: Date.now(),
     },
   }
@@ -359,12 +447,9 @@ export function summarizeRoutineRun(job: RoutineJobLike, run: RoutineRunLike, or
   const routineSessionKey = targetSessionKey(job.sessionTarget)
     ?? (run.sessionKey?.startsWith('cron:') ? run.sessionKey : null)
   const originSessionKey = origin?.originSessionKey || null
-  let openSessionKey: string | null = null
-  if (isMainTarget) {
-    openSessionKey = originSessionKey && originSessionKey !== 'main' ? originSessionKey : null
-  } else {
-    openSessionKey = (run.sessionKey?.startsWith('cron:') ? run.sessionKey : null) || routineSessionKey || originSessionKey
-  }
+  const originChat = originSessionKey && originSessionKey !== 'main' ? originSessionKey : null
+  const fallbackRoutine = (run.sessionKey?.startsWith('cron:') ? run.sessionKey : null) || routineSessionKey
+  const openSessionKey = originChat || (isMainTarget ? null : fallbackRoutine)
   return {
     jobId: job.id,
     name: job.name || origin?.routineName || 'Routine',

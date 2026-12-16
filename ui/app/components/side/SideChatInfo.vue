@@ -5,7 +5,7 @@ import { errMsg } from '~/api/shared'
 import { useSessions } from '~/api/sessions'
 import { useProjects } from '~/api/projects'
 import { useRoutines, cronExpr, type CronJob, type CronSchedule } from '~/api/routines'
-import { getRoutineOrigin, isMainRoutine, isUnsupportedTargetError, planRetarget, setRoutineOrigin, targetKind } from '~/utils/routineDelivery'
+import { getRoutineOrigin, isMainRoutine, isUnsupportedTargetError, planRetarget, setRoutineOrigin, targetKind, targetSessionKey } from '~/utils/routineDelivery'
 
 const props = withDefaults(defineProps<{ sessionKey: string; lastPrompt?: string }>(), { lastPrompt: '' })
 // The panel's Overview shows the count / next run without loading routines a second time.
@@ -216,6 +216,10 @@ async function schedule() {
 }
 
 const retargeting = ref<string | null>(null)
+function routineChatHref(j: CronJob): string | undefined {
+  const key = targetSessionKey(j.sessionTarget)
+  return key?.startsWith('cron:') ? `/c/${encodeURIComponent(key)}` : undefined
+}
 function needsDeliverHere(j: CronJob): boolean {
   const origin = getRoutineOrigin(j.id)
   return !(origin?.originSessionKey === props.sessionKey && targetKind(j.sessionTarget) === 'named' && j.payload.kind !== 'systemEvent')
@@ -327,6 +331,13 @@ async function removeJob(j: CronJob) {
                 {{ scheduleText(j.schedule) }}{{ isMainRoutine(j) ? ' · Launchpad' : '' }}{{ j.enabled ? '' : ' · paused' }}
               </p>
             </div>
+            <UiIconButton
+              v-if="routineChatHref(j)"
+              :to="routineChatHref(j)"
+              icon="lucide:alarm-clock"
+              label="Open routine chat"
+              size="sm"
+            />
             <UiIconButton
               :icon="j.enabled ? 'lucide:pause' : 'lucide:play'"
               :label="j.enabled ? `Pause ${j.name}` : `Resume ${j.name}`"
