@@ -5,7 +5,7 @@ import { buildRecap } from '~/utils/ephemeral'
 import { crewColor } from '~/utils/crew'
 
 interface Media { url: string; name?: string }
-interface Status { replying: boolean; thinking: boolean; thinkingText: string; voicePending: boolean; retry: { at: number; inMs: number; rateLimited: boolean } | null }
+interface Status { replying: boolean; thinking: boolean; thinkingText: string; retry: { at: number; inMs: number; rateLimited: boolean } | null }
 const props = defineProps<{
   messages: ChatMessage[]
   queue?: ChatMessage[]
@@ -233,13 +233,12 @@ defineExpose({ toBottom })
         </template>
 
         <Transition name="rise">
-          <div v-if="status.thinking || status.voicePending || retryIn" class="flex items-start gap-3" role="status">
+          <div v-if="status.thinking || retryIn" class="flex items-start gap-3" role="status">
             <UiAgentAvatar v-if="!retryIn" :id="currentId" :name="nameOf(currentId)" :size="32" accent busy />
             <UiOrb v-else state="error" :size="34" class="-ml-0.5" />
             <div class="min-w-0 flex-1 pt-1.5">
               <p class="flex items-center gap-2 text-[14px] font-medium text-muted">
                 <template v-if="retryIn">{{ status.retry?.rateLimited ? 'The provider asked me to slow down' : 'Hit a hiccup' }}. Trying again in {{ retryIn }}s</template>
-                <template v-else-if="status.voicePending">Warming up my voice</template>
                 <template v-else-if="toolRunning || visibleMessages.some((m) => m.streaming)">Working…</template>
                 <template v-else>Processing…</template>
                 <UiDots v-if="!retryIn" class="text-accent" />

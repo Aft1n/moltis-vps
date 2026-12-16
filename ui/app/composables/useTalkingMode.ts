@@ -206,10 +206,10 @@ export function useTalkingMode(sessionKey: string) {
   }
 
   /** The audio element we can pause. 'blocked' means the browser wants a gesture first. */
-  async function startPlayback(url: string, owned: boolean): Promise<'started' | 'blocked' | 'failed'> {
+  async function startPlayback(url: string): Promise<'started' | 'blocked' | 'failed'> {
     releaseAudio()
     const el = ensurePlayer()
-    ownedUrl = owned ? url : null
+    ownedUrl = url
     el.volume = 1 // the unlock pass played silence at volume 0
     el.src = url
     el.onended = finishSpeaking
@@ -229,7 +229,7 @@ export function useTalkingMode(sessionKey: string) {
   async function playBase64(b64: string, mime: string) {
     const normalized = b64.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(b64.length / 4) * 4, '=')
     const bytes = Uint8Array.from(atob(normalized), (c) => c.charCodeAt(0))
-    return startPlayback(URL.createObjectURL(new Blob([bytes], { type: mime })), true)
+    return startPlayback(URL.createObjectURL(new Blob([bytes], { type: mime })))
   }
 
   async function speakText(msg: ChatMessage) {
@@ -243,13 +243,6 @@ export function useTalkingMode(sessionKey: string) {
     vadState = { ...VAD_INITIAL }
     await probeVoiceCapabilities()
     if (seq !== speechSeq || !speakerEnabled.value) return
-
-    if (msg.audio) {
-      const state = await startPlayback(msg.audio, false)
-      if (state === 'blocked') handleBlocked(msg)
-      if (state === 'started') return
-      if (seq !== speechSeq || !speakerEnabled.value) return
-    }
 
     // Ordered client chain: pinned provider → configured fallbacks → On-device.
     const voice = await fetchVoiceProviders()
@@ -335,7 +328,7 @@ export function useTalkingMode(sessionKey: string) {
     if (phase.value === 'thinking') phase.value = next(phase.value, live.value && !muted.value ? 'resume' : 'silent')
   }
 
-  async function sendText(text: string, source: 'dictate' | 'transcribed', audioFilename?: string) {
+  async function sendText(text: string, source: 'dictate' | 'transcribed') {
     const clean = text.trim()
     interim.value = ''
     if (!clean) {
@@ -361,7 +354,6 @@ export function useTalkingMode(sessionKey: string) {
       text: clean,
       sessionKey,
       ...(model ? { model } : {}),
-      ...(audioFilename ? { voice: { audioFilename } } : {}),
     }
     if (mode === 'steer') steering = true
     try {
@@ -405,8 +397,8 @@ export function useTalkingMode(sessionKey: string) {
       if (provider.device) break
       try {
         const opts = provider.id ? { provider: provider.id } : {}
-        const { text, filename } = await transcribe(sessionKey, blob, opts)
-        await sendText(text, 'transcribed', filename || undefined)
+        const { text } = await transcribe(blob, opts)
+        await sendText(text, 'transcribed')
         return
       } catch (e) {
         lastError = e
@@ -495,7 +487,7 @@ export function useTalkingMode(sessionKey: string) {
     if (!stream || recorder || deviceDictation.value) return
     const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : MediaRecorder.isTypeSupported('audio/mp4') ? 'audio/mp4' : ''
     try {
-      recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined)
+      recorder = new MediaRecorder(stream, mimeType ? { mimeType, audioBitsPerSecond: 24_000 } : undefined)
       chunks = []
       utteranceSend = false
       recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data) }

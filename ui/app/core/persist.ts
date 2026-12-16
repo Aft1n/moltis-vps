@@ -55,12 +55,15 @@ export async function del(key: string): Promise<void> {
   await run('readwrite', (s) => s.delete(key))
 }
 
+/** Keys of every IndexedDB entry matching `predicate` (schema migration). */
+export async function keys(predicate: (key: string) => boolean): Promise<string[]> {
+  const all = await run<IDBValidKey[]>('readonly', (s) => s.getAllKeys())
+  return (all ?? []).filter((key): key is string => typeof key === 'string' && predicate(key))
+}
+
 /** Delete every IndexedDB entry whose key matches `predicate` (schema migration). */
 export async function delWhere(predicate: (key: string) => boolean): Promise<void> {
-  const keys = await run<IDBValidKey[]>('readonly', (s) => s.getAllKeys())
-  for (const key of keys ?? []) {
-    if (typeof key === 'string' && predicate(key)) await run('readwrite', (s) => s.delete(key))
-  }
+  for (const key of await keys(predicate)) await run('readwrite', (s) => s.delete(key))
 }
 
 export const persist = { get, set, del }

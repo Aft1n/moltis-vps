@@ -50,12 +50,12 @@ test('media caveat only for media retained by the rewind', () => {
   const messages = [
     { historyIndex: 0, images: [{ url: 'a.png' }] },
     { historyIndex: 1 },
-    { historyIndex: 2, audio: 'a.ogg' },
+    { historyIndex: 2, documents: [{ url: 'a.pdf' }] },
     { historyIndex: 3, tool: { result: { screenshot: 'shot.png' } } },
   ]
   assert.equal(retainedHasMedia(messages, 1), true, 'image at index 0 is kept')
   assert.equal(retainedHasMedia(messages, 3), true)
-  assert.equal(retainedHasMedia([{ historyIndex: 4, audio: 'late.ogg' }], 3), false, 'media after the point is deleted anyway')
+  assert.equal(retainedHasMedia([{ historyIndex: 4, documents: [{ url: 'late.pdf' }] }], 3), false, 'media after the point is deleted anyway')
   assert.equal(retainedHasMedia([{ historyIndex: 0 }, { historyIndex: 1, images: [] }], 1), false)
 })
 

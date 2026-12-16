@@ -2,7 +2,7 @@
 // Stubs the gateway's rpc(), then drives the real Pinia chat store the composable uses.
 import assert from 'node:assert/strict'
 import { createPinia, setActivePinia } from 'pinia'
-import { computed, reactive, ref, shallowRef } from 'vue'
+import { computed, reactive, ref, shallowRef, watch } from 'vue'
 import { moltis } from '~/core/rpc'
 import { useChatStore } from '~/stores/chat'
 import { withoutReasoning } from '../app/utils/voice-state.ts'
@@ -22,6 +22,7 @@ Object.assign(globalThis, {
   computed,
   reactive,
   shallowRef,
+  watch,
 })
 
 const sent: Array<{ method: string; params: Record<string, unknown> }> = []
@@ -49,6 +50,11 @@ await chat.setModel(REASONING, 'main')
 await chat.send({ text: 'normal turn', sessionKey: 'main', model: REASONING })
 const normal = sent.at(-1)!.params
 assert.equal(normal.model, REASONING)
+for (const call of sent.filter((c) => c.method === 'chat.send')) {
+  assert.equal(call.params._input_medium, 'text')
+  assert.equal('_audio_filename' in call.params, false)
+  assert.equal('_stt_provider' in call.params, false)
+}
 
 // Talking mode passes the base id for this one send only.
 await chat.send({ text: 'voice turn', sessionKey: 'main', model: withoutReasoning(REASONING) })

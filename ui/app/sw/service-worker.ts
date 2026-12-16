@@ -19,6 +19,9 @@ const ASSET_MAX = 400
 const MEDIA_MAX = 300
 const MEDIA_TTL = 30 * 24 * 60 * 60 * 1000
 const ASSET_PATH = /^\/_nuxt\/.*\.(js|css|woff2)$/
+// Audio is transient by policy: never cache it in CacheStorage (including legacy media URLs).
+const AUDIO_PATH = /\.(mp3|mp4|m4a|wav|ogg|oga|opus|webm|aac|flac)$/i
+const isAudioRequest = (req: Request, pathname: string) => req.destination === 'audio' || AUDIO_PATH.test(pathname)
 
 // Hashed build files, capped so an unusual build cannot balloon install.
 // Manifest entries are root-relative without the leading slash; requests arrive with one.
@@ -48,10 +51,18 @@ sw.addEventListener('install', (event) => {
   })())
 })
 
+async function pruneCachedAudio() {
+  const cache = await caches.open(MEDIA)
+  for (const req of await cache.keys()) {
+    if (isAudioRequest(req, new URL(req.url).pathname)) await cache.delete(req).catch(() => false)
+  }
+}
+
 sw.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
       .then((keys) => Promise.all(keys.filter((k) => k !== PRECACHE && k !== ASSETS && k !== MEDIA).map((k) => caches.delete(k))))
+      .then(pruneCachedAudio)
       .then(() => sw.clients.claim()),
   )
 })
@@ -87,7 +98,7 @@ async function cacheFirst(request: Request, cacheName: string, ttl?: number) {
     const res = await fetch(request)
     // Only plain 2xx responses are cached; opaque (status 0) and errors go straight back untouched.
     // Media must really be media: an HTML error page cached as an image would never recover.
-    const media = !cacheName.startsWith('moltis-media') || /^(image|audio|video)\//i.test(res?.headers.get('content-type') || '')
+    const media = !cacheName.startsWith('moltis-media') || /^(image|video)\//i.test(res?.headers.get('content-type') || '')
     if (res && res.ok && media) {
       try {
         // A network response's headers are immutable (even on a clone), so rebuild with new Headers.
@@ -123,8 +134,9 @@ sw.addEventListener('fetch', (event) => {
     event.respondWith(networkFirst(req, ASSETS))
     return
   }
-  // Agent media only; everything else goes straight to the network.
+  // Agent media only; audio is never cached (transient by policy).
   if (url.pathname.startsWith('/api/sessions/') && url.pathname.includes('/media/')) {
+    if (isAudioRequest(req, url.pathname)) return // fall through to the network, uncached
     event.respondWith(cacheFirst(req, MEDIA, MEDIA_TTL))
   }
 })

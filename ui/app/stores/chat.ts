@@ -10,7 +10,7 @@ import type {
   ApprovalRequest, ChatContext, ChatErrorInfo, ChatMessage, ChatPayload, CompactInfo, RetryKind, SendInput,
   SessionStatus, SessionView, UploadedDocument,
 } from '~/api/chat'
-import { asArray, baseName, errMsg, uuid, whenConnected } from '~/api/shared'
+import { asArray, errMsg, uuid, whenConnected } from '~/api/shared'
 import { del as cacheDel, get as cacheGet, set as cacheSet, loadSync, saveSync } from '~/core/persist'
 import { useMoltis } from '~/composables/useMoltis'
 import { moltis, RpcFailure } from '~/core/rpc'
@@ -20,6 +20,7 @@ import { deviceSpeechSupported, speechTextFromMessage, speakOnDevice } from '~/u
 import { VoiceFailover, isVoiceRetryable, sttAttempts, ttsAttempts } from '~/utils/voice-chain'
 import { useConnection } from '~/stores/connection'
 import { compressImage } from '~/utils/images'
+import { isAudioFile } from '~/utils/audio'
 import { ChainFailover, modelParts, orderChain, readChain, retryThroughChain, type ChainEntry, type FallbackTarget, type ModelRef } from '~/utils/provider-chain'
 import { useOutbox } from '~/stores/outbox'
 import { shouldQueueSend, type OutboxFile, type OutboxItem, type OutboxOutcome } from '~/utils/outbox'
@@ -39,7 +40,7 @@ const COMPACT_DEBOUNCE_MS = 500
 const CHAT_CACHE_CAP = 400
 const CHAT_CACHE_KEYS = 40
 // Bump when message derivation changes (e.g. folded routine prompt detection) to discard stale cached shapes.
-const CHAT_CACHE_VERSION = 'v2'
+const CHAT_CACHE_VERSION = 'v3'
 const CHAT_KEYS_INDEX = `chat-keys-${CHAT_CACHE_VERSION}`
 // Launchpad ("entry") chat hygiene: compact when it is 70% full, digest every 20 user messages.
 const ENTRY_COMPACT_PCT = 70
@@ -62,7 +63,7 @@ const emptyView = (key: string): SessionView => ({
   hasMore: false, nextCursor: null, total: null, lastHistoryIndex: -1, lastSeq: 0, commandMode: false,
   historyLoaded: false,
 })
-const idleStatus = (): SessionStatus => ({ replying: false, runId: null, thinking: false, thinkingText: '', voicePending: false, retry: null, unread: false, routine: false })
+const idleStatus = (): SessionStatus => ({ replying: false, runId: null, thinking: false, thinkingText: '', retry: null, unread: false, routine: false })
 const IDLE: Readonly<SessionStatus> = Object.freeze(idleStatus())
 const EMPTY_VIEW: Readonly<SessionView> = Object.freeze(emptyView(''))
 
@@ -70,7 +71,6 @@ interface SwitchPayload {
   entry?: { key?: string; model?: string | null; messageCount?: number }
   replying?: boolean
   thinkingText?: string
-  voicePending?: boolean
 }
 interface PeekPayload { active?: boolean; thinkingText?: string | null; toolCalls?: { id: string; name: string; arguments?: Record<string, unknown>; startedAt?: number }[] }
 interface SendResponse { ok?: boolean; runId?: string; queued?: boolean; rejected?: boolean; reason?: string }
@@ -160,7 +160,7 @@ export const useChatStore = defineStore('chat', () => {
     }
   }
   function settle(st: SessionStatus) {
-    Object.assign(st, { replying: false, runId: null, thinking: false, thinkingText: '', voicePending: false, retry: null })
+    Object.assign(st, { replying: false, runId: null, thinking: false, thinkingText: '', retry: null })
   }
 
   // ── provider failover (primary → fallbacks from the provider chain) ──
@@ -279,11 +279,11 @@ export const useChatStore = defineStore('chat', () => {
   /** Cache stores raw messages only; routine prompt flags are re-derived on load so they never go stale. */
   function cacheSafeMessages(messages: ChatMessage[]): ChatMessage[] {
     return messages.map((m) => {
-      if (!m.routinePrompt && !m.streaming && !m.pending) return m
-      const copy = { ...m }
+      const copy = { ...m } as ChatMessage & { audio?: unknown }
       delete copy.streaming
       delete copy.pending
       delete copy.routinePrompt
+      delete copy.audio
       return copy
     })
   }
@@ -514,7 +514,6 @@ export const useChatStore = defineStore('chat', () => {
         if (sw?.entry?.model) sessionModels[key] = sw.entry.model
         if (sw?.replying) {
           st.replying = true
-          st.voicePending = sw.voicePending === true
           if (sw.thinkingText) { st.thinkingText = sw.thinkingText; st.thinking = true }
           await resumeRun(key)
         } else {
@@ -566,17 +565,17 @@ export const useChatStore = defineStore('chat', () => {
     }))
   }
 
-  /** Send a message (text, images, files, voice) to the active (or given) session. */
+  /** Send a message (text, images, files) to the active (or given) session. Audio files are never uploaded. */
   async function send(input: SendInput & { resume?: ChatMessage; newSession?: boolean; agentId?: string }): Promise<SendOutcome> {
     const key = input.sessionKey || activeKey.value
     const v = viewOf(key)
     const st = statusFor(key)
     const typed = (input.text ?? '').trim()
-    const files = input.files ?? []
+    const files = (input.files ?? []).filter((f) => !isAudioFile(f))
     const hasAttachments = files.length > 0 || (input.images?.length ?? 0) > 0
     if (!typed && !hasAttachments) return 'failed'
 
-    const slash = !hasAttachments && !input.voice ? parseSlash(typed) : null
+    const slash = !hasAttachments ? parseSlash(typed) : null
     if (slash && isLocalSlash(slash.name, slash.args)) { runSlash(slash.name, slash.args); return 'sent' }
     const outgoing = v.commandMode && typed && !hasAttachments && slash?.name !== 'sh' ? `/sh ${typed}` : typed
     const resume = input.resume
@@ -605,7 +604,6 @@ export const useChatStore = defineStore('chat', () => {
       msg.pending = true
       msg.failed = false
     }
-    if (input.voice?.audioFilename) msg.audio = mediaUrl(key, input.voice.audioFilename)
     try {
       const imageSources: (File | string)[] = [...(input.images ?? [])]
       const docs: UploadedDocument[] = []
@@ -624,7 +622,7 @@ export const useChatStore = defineStore('chat', () => {
       }
       if (docs.length) msg.documents = docs.map((d) => ({ url: d.url || mediaUrl(key, d.stored_filename), name: d.display_name, mime: d.mime_type, size: d.size_bytes }))
 
-      const params: Record<string, unknown> = { _session_key: key, _seq: seq }
+      const params: Record<string, unknown> = { _session_key: key, _seq: seq, _input_medium: 'text' }
       let chosenModel = input.model || sessionModels[key] || preferredModel.value
       const known = useConnection().models
       // A remembered model that was since removed would fail the turn; let the server pick instead.
@@ -632,11 +630,6 @@ export const useChatStore = defineStore('chat', () => {
       if (chosenModel) params.model = chosenModel
       if (officialRichRepliesEnabled()) params.richReplies = true
       if (docs.length) params._document_files = docs
-      if (input.voice) {
-        params._input_medium = 'voice'
-        if (input.voice.audioFilename) params._audio_filename = input.voice.audioFilename
-        if (input.voice.sttProvider) params._stt_provider = input.voice.sttProvider
-      }
       if (imageSources.length) {
         for (let level = 0; ; level++) {
           const urls = await encodeImages(imageSources, level, firstPass)
@@ -732,7 +725,7 @@ export const useChatStore = defineStore('chat', () => {
     }
   }
 
-  /** Record → ordered STT chain → send as a voice message. Returns the transcript. */
+  /** Record → ordered STT chain → send the transcript as plain text. The recording is discarded. */
   async function sendVoice(blob: Blob, opts: { provider?: string; language?: string } = {}): Promise<string> {
     const key = activeKey.value
     const voice = await fetchVoiceProviders()
@@ -752,8 +745,8 @@ export const useChatStore = defineStore('chat', () => {
     while (provider) {
       if (provider.device) break
       try {
-        const { text, filename } = await transcribe(key, blob, { ...(provider.id ? { provider: provider.id } : {}), language: opts.language })
-        await send({ text, voice: { audioFilename: filename || undefined, sttProvider: provider.id || opts.provider }, sessionKey: key })
+        const { text } = await transcribe(blob, { ...(provider.id ? { provider: provider.id } : {}), language: opts.language })
+        await send({ text, sessionKey: key })
         return text
       } catch (e) {
         lastError = e
@@ -925,12 +918,6 @@ export const useChatStore = defineStore('chat', () => {
     void el.play().catch(() => {})
   }
 
-  async function playChatAudioUrl(url: string): Promise<void> {
-    const res = await fetch(url, { credentials: 'same-origin' })
-    if (!res.ok) throw new Error('Stored audio is unavailable')
-    await playChatAudioBlob(await res.blob())
-  }
-
   async function playChatAudioBlob(blob: Blob): Promise<void> {
     stopChatAudio()
     const el = chatTtsPlayer()
@@ -971,10 +958,6 @@ export const useChatStore = defineStore('chat', () => {
     if (!source) throw new Error('Nothing to read aloud')
     // Same gesture: unlock the shared player before the network round trip.
     unlockChatAudio()
-    // A reply that already has spoken audio is faster and uses the successful synthesis it was made with.
-    if (!text && msg.audio) {
-      try { await playChatAudioUrl(msg.audio); return } catch { /* stored file broken: synthesize below */ }
-    }
     await probeVoiceCapabilities()
     const key = activeKey.value
     const voice = await fetchVoiceProviders()
@@ -1008,7 +991,6 @@ export const useChatStore = defineStore('chat', () => {
     if (deviceSpeechSupported()) {
       try {
         await speakOnDevice(source)
-        // The stored spoken reply (if any) may be broken; on-device is still audible and must be announced.
         if (triedServer) notice(key, 'Server voice failed — used the device voice instead.')
         return
       } catch (deviceError) {
@@ -1192,9 +1174,6 @@ export const useChatStore = defineStore('chat', () => {
       }
       case 'thinking_done':
         return
-      case 'voice_pending':
-        st.voicePending = true
-        return
       case 'delta': {
         if (runId) st.runId = runId
         st.replying = true
@@ -1276,8 +1255,7 @@ export const useChatStore = defineStore('chat', () => {
         st.routine = false
         if (key !== activeKey.value) st.unread = true
         if (!v) return
-        const audio = p.channel?.audio_filename
-        v.messages.push({ id: localId(), role: 'user', text: stripChannelPrefix(p.text || ''), createdAt: Date.now(), channel: p.channel, ...(audio ? { audio: mediaUrl(key, audio) } : {}) })
+        v.messages.push({ id: localId(), role: 'user', text: stripChannelPrefix(p.text || ''), createdAt: Date.now(), channel: p.channel })
         return
       }
       case 'user_message': return onUserMessage(key, st, v, p)
@@ -1326,7 +1304,7 @@ export const useChatStore = defineStore('chat', () => {
     if (p.messageIndex !== undefined) v.lastHistoryIndex = p.messageIndex
     const text = p.text || ''
     let msg = streamOf(v, p.runId)
-    if (!(text.trim() || p.reasoning?.trim() || p.audio)) {
+    if (!(text.trim() || p.reasoning?.trim())) {
       closeStream(v, p.runId)
       return
     }
@@ -1344,9 +1322,8 @@ export const useChatStore = defineStore('chat', () => {
       replyMedium: p.replyMedium,
       usage: { input: p.inputTokens ?? 0, output: p.outputTokens ?? 0, cacheRead: p.cacheReadTokens ?? 0, cacheWrite: p.cacheWriteTokens ?? 0, durationMs: p.durationMs ?? 0 },
     })
-    if (p.audio) msg.audio = mediaUrl(p.sessionKey || key, baseName(p.audio))
-    // "Auto read replies": speak each final answer with the best engine (server or device).
-    if (key === activeKey.value && autoRead.value && msg.text.trim() && !msg.audio) {
+    // "Auto read replies": speak each final answer on demand (never stored).
+    if (key === activeKey.value && autoRead.value && msg.text.trim()) {
       speak(msg.text).catch(() => {})
     }
   }

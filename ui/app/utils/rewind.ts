@@ -44,7 +44,6 @@ export interface MediaMessage {
   historyIndex?: number
   images?: unknown[]
   documents?: unknown[]
-  audio?: string
   tool?: { result?: { screenshot?: unknown } | null }
 }
 
@@ -52,12 +51,12 @@ export interface MediaMessage {
 export function retainedHasMedia(messages: MediaMessage[], maxIndex: number): boolean {
   return messages.some((m) =>
     m.historyIndex !== undefined && m.historyIndex <= maxIndex &&
-    (!!m.images?.length || !!m.documents?.length || !!m.audio || !!m.tool?.result?.screenshot))
+    (!!m.images?.length || !!m.documents?.length || !!m.tool?.result?.screenshot))
 }
 
 /** Destructive confirmation; the media caveat shows only when a retained message has media. */
 export function rewindConfirmText(dropped: number, opts: { busy?: boolean; media?: boolean } = {}): string {
   return `Delete the ${dropped} message${dropped === 1 ? '' : 's'} after this point? This cannot be undone.`
     + (opts.busy ? ' The running reply will stop first.' : '')
-    + (opts.media ? ' Images or audio in the kept messages may stop loading: the server does not copy media files when a chat is rewound.' : '')
+    + (opts.media ? ' Images or files in the kept messages may stop loading: the server does not copy media files when a chat is rewound.' : '')
 }

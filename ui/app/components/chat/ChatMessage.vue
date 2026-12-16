@@ -207,7 +207,6 @@ function openImage(url: string, all?: Media[]) {
       <ChatMediaFrame v-for="m in images" :key="m.url" :url="m.url" :name="m.name" compact @open="openImage(m.url)" />
     </div>
     <ChatMediaFrame v-for="d in msg.documents ?? []" :key="d.url" :url="d.url" kind="file" :name="d.name" :mime="d.mime" :size="d.size" />
-    <ChatMediaFrame v-if="msg.audio" :url="msg.audio" kind="audio" name="Voice message" />
     <div v-if="msg.text" :class="['max-w-full rounded-[22px] rounded-br-md px-4 py-2.5 text-[16px] leading-relaxed break-words whitespace-pre-wrap text-fg', msg.failed ? 'bg-danger-soft' : 'bg-surface-3']">{{ msg.text }}</div>
     <div class="flex h-8 items-center gap-0.5 opacity-100 transition-opacity sm:opacity-0 sm:group-focus-within:opacity-100 sm:group-hover:opacity-100">
       <span v-if="msg.outboxId" class="flex items-center gap-1 px-1.5 text-[11px] text-muted"><Icon name="lucide:clock" class="size-3" aria-hidden="true" />Queued</span>
@@ -283,8 +282,7 @@ function openImage(url: string, all?: Media[]) {
       <div v-if="images.length" class="mt-2 flex flex-wrap gap-2">
         <ChatMediaFrame v-for="m in images" :key="m.url" :url="m.url" :name="m.name" @open="openImage(m.url)" />
       </div>
-      <div v-if="msg.documents?.length || msg.audio" class="mt-2 flex flex-col gap-2">
-        <ChatMediaFrame v-if="msg.audio" :url="msg.audio" kind="audio" name="Spoken reply" />
+      <div v-if="msg.documents?.length" class="mt-2 flex flex-col gap-2">
         <ChatMediaFrame v-for="d in msg.documents ?? []" :key="d.url" :url="d.url" kind="file" :name="d.name" :mime="d.mime" :size="d.size" />
       </div>
       <div v-if="!msg.streaming && msg.text" class="-ml-2 flex h-9 items-center gap-0.5 opacity-100 transition-opacity sm:opacity-0 sm:group-focus-within:opacity-100 sm:group-hover:opacity-100">

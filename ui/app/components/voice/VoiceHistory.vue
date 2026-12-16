@@ -32,9 +32,6 @@ const roleLabel = (msg: ChatMessage) => ({ user: 'You', assistant: 'Agent', erro
         >
           <ChatMarkdown v-if="m.role === 'assistant'" :text="m.text" />
           <p v-else class="whitespace-pre-wrap">{{ m.text }}</p>
-          <p v-if="m.audio" class="mt-1.5 flex items-center gap-1.5 text-[12px] text-faint">
-            <Icon name="lucide:audio-lines" class="size-3.5" aria-hidden="true" />Spoken
-          </p>
         </div>
       </div>
     </article>

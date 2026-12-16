@@ -5,9 +5,9 @@ The script has exactly one source: the command block of services.media-prune. Th
 extracts it (applying compose's `$$` -> `$` escaping), runs one pass over a fixture tree,
 and asserts the safety rules:
 
-  * generated `voice-msg-*.<audio ext>` older than the window is deleted
-  * fresh generated audio, near-boundary audio, and every non-generated file is kept
-  * a symlink named like generated audio is not followed and its target survives
+  * every audio file (`mp3|mp4|m4a|wav|ogg|webm|opus|aac|flac`) older than the window is deleted
+  * fresh audio, near-boundary audio and non-audio files are kept
+  * a symlink named like audio is not followed and its target survives
   * the run logs the removed count and freed bytes
 
 Run: python3 deploy/test_media_prune.py
@@ -72,13 +72,14 @@ class MediaPruneTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         return proc.stdout.strip()
 
-    def test_deletes_only_old_generated_audio(self):
+    def test_deletes_only_old_audio(self):
         old = self.put("voice-msg-1.mp3", 4000, self.old_seconds)
         near = self.put("voice-msg-2.mp3", 3000, self.near_seconds)
         fresh = self.put("voice-msg-3.ogg", 2000, 60)
-        # Same directory, not generated: must survive regardless of age.
+        # Same directory, any audio older than the window goes too.
         memo = self.put("voice-1796902426.webm", 5000, self.old_seconds)
         upload = self.put("d9f06ef5-0df1-4ced-abb4-e8b4fac498cb.ogg", 6000, self.old_seconds)
+        run_audio = self.put("run-abc.ogg", 2500, self.old_seconds)
         shot = self.put("call-map.png", 7000, self.old_seconds)
         doc = self.put("notes.txt", 1000, self.old_seconds)
 
@@ -90,11 +91,12 @@ class MediaPruneTest(unittest.TestCase):
 
         log = self.run_prune()
 
-        self.assertFalse(os.path.exists(old), "old generated audio should be deleted")
-        for kept in (near, fresh, memo, upload, shot, doc, link, outside.name):
+        for gone in (old, memo, upload, run_audio):
+            self.assertFalse(os.path.exists(gone), "old audio should be deleted")
+        for kept in (near, fresh, shot, doc, link, outside.name):
             self.assertTrue(os.path.exists(kept), f"should be kept: {kept}")
-        self.assertIn("removed 1 generated audio file(s)", log)
-        self.assertIn("freed 4000 bytes", log)
+        self.assertIn("removed 4 audio file(s)", log)
+        self.assertIn("freed 17500 bytes", log)
         self.assertIn("retention 24h", log)
         os.unlink(outside.name)
 
@@ -102,7 +104,7 @@ class MediaPruneTest(unittest.TestCase):
         self.put("voice-msg-1.mp3", 4000, self.old_seconds)
         self.run_prune()
         log = self.run_prune()
-        self.assertIn("removed 0 generated audio file(s), freed 0 bytes", log)
+        self.assertIn("removed 0 audio file(s), freed 0 bytes", log)
 
     def test_retention_hours_is_tunable(self):
         path = self.put("voice-msg-1.mp3", 4000, 2 * 3600)
