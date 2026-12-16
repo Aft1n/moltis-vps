@@ -52,7 +52,7 @@ const pulse = computed(() => props.listening && !props.muted && !busy.value)
                 ? 'border-line bg-surface-2 text-muted'
                 : mic === 'off'
                   ? 'border-line bg-surface-2 text-faint'
-                  : 'border-accent/50 bg-accent text-accent-fg shadow-glow',
+                  : 'border-accent/50 bg-accent text-accent-fg',
         ]"
         @click="emit('toggle')"
       >

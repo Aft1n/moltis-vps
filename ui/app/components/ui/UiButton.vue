@@ -19,7 +19,7 @@ const sizes = {
   lg: 'h-13 px-7 text-base gap-2.5',
 }
 const variants = {
-  solid: 'bg-accent text-accent-fg shadow-glow hover:brightness-[1.06]',
+  solid: 'bg-accent text-accent-fg hover:brightness-[1.06]',
   soft: 'bg-surface-2 text-fg border border-line hover:bg-surface-3 hover:border-line-strong',
   ghost: 'text-muted hover:text-fg hover:bg-surface-2',
   danger: 'bg-danger-soft text-danger hover:bg-danger hover:text-bg',

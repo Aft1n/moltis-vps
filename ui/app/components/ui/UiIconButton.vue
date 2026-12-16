@@ -15,7 +15,7 @@ const NuxtLink = resolveComponent('NuxtLink')
 const sizes = { sm: 'size-9', md: 'size-11', lg: 'size-13' }
 const icons = { sm: 'size-[17px]', md: 'size-5', lg: 'size-6' }
 const variants = {
-  solid: 'bg-accent text-accent-fg shadow-glow hover:brightness-[1.06]',
+  solid: 'bg-accent text-accent-fg hover:brightness-[1.06]',
   soft: 'bg-surface-2 text-fg border border-line hover:bg-surface-3',
   ghost: 'text-muted hover:text-fg hover:bg-surface-2',
   danger: 'text-danger hover:bg-danger-soft',
