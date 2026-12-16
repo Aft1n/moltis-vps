@@ -57,7 +57,7 @@ function fail(side: 'before' | 'after') {
 <template>
   <div v-if="before.url && after.url" class="min-w-0 rounded-2xl bg-surface-2/40 p-3.5">
     <p v-if="title" class="mb-2 text-[14px] font-medium break-words text-fg">{{ title }}</p>
-    <div class="relative min-w-0 overflow-hidden rounded-xl border border-line bg-surface-3">
+    <div class="relative min-w-0 overflow-hidden rounded-xl bg-surface-3">
       <img
         v-if="!afterFailed"
         :src="after.url"

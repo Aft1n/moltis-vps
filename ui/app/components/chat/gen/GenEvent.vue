@@ -2,7 +2,7 @@
 import type { GenBlock } from '~/utils/genui'
 
 const props = defineProps<{ block: GenBlock; blockId: string }>()
-defineEmits<{ action: [text: string] }>()
+const emit = defineEmits<{ action: [text: string]; detail: [] }>()
 
 const DAY_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/
 
@@ -96,10 +96,14 @@ function downloadIcs() {
   a.click()
   setTimeout(() => URL.revokeObjectURL(href), 1000)
 }
+function onCardClick(e: MouseEvent) {
+  if ((e.target as HTMLElement | null)?.closest('a,button,input,select,textarea,[role="button"]')) return
+  emit('detail')
+}
 </script>
 
 <template>
-  <div class="rounded-2xl bg-surface-2/40 p-4">
+  <div class="cursor-pointer rounded-2xl bg-surface-2/40 p-4 transition-colors hover:bg-surface-2/60" @click="onCardClick">
     <div class="flex gap-3.5">
       <div
         class="grid size-14 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent"
@@ -142,9 +146,10 @@ function downloadIcs() {
       </span>
     </div>
 
-    <div v-if="start || link" class="mt-4 flex flex-wrap gap-2">
-      <UiButton v-if="start" size="sm" icon="lucide:calendar-plus" @click="downloadIcs">Add to calendar</UiButton>
+    <div class="mt-4 flex flex-wrap gap-2">
+      <UiButton v-if="start" size="sm" icon="lucide:calendar-plus" @click.stop="downloadIcs">Add to calendar</UiButton>
       <UiButton v-if="link" size="sm" variant="ghost" :to="link" target="_blank" rel="noopener noreferrer" icon-right="lucide:external-link">Open link</UiButton>
+      <UiButton size="sm" variant="ghost" icon="lucide:info" @click.stop="emit('detail')">Details</UiButton>
     </div>
   </div>
 </template>

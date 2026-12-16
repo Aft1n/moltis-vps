@@ -71,6 +71,8 @@ export interface EphemeralPromptInput {
   recap: string[]
   sourceExcerpt: string
   selection: string
+  /** Overrides the default elaborate instruction (card detail lookups supply their own). */
+  instruction?: string
 }
 export interface EphemeralPrompt {
   prompt: string
@@ -83,14 +85,14 @@ const MAX_SOURCE = 3000
 const MAX_RECAP = 2500
 const MAX_TOTAL = 5000
 
-function buildPrompt(o: { title?: string; project?: string; recap: string[]; sourceExcerpt: string; selection: string }, recap: string[], source: string, selection: string) {
+function buildPrompt(o: { title?: string; project?: string; recap: string[]; sourceExcerpt: string; selection: string; instruction?: string }, recap: string[], source: string, selection: string) {
   const titleLine = recap.length && o.title ? `Chat: ${o.title}${o.project ? ` · Project: ${o.project}` : ''}` : ''
   return [
     titleLine,
     recap.length ? `Chat recap:\n${recap.join('\n')}` : '',
     `Source context:\n"""${source}"""`,
     `Selected excerpt:\n"""${selection}"""`,
-    INSTRUCTION,
+    o.instruction || INSTRUCTION,
   ].filter(Boolean).join('\n\n')
 }
 

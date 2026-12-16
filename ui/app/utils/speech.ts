@@ -98,7 +98,7 @@ function blockSpeech(b: GenBlock): string[] {
       for (const row of (b.rows ?? []).slice(0, 12)) for (const cell of row.slice(0, 6)) add(cell)
       break
     }
-    case 'checklist': add(b.title); for (const i of b.items ?? []) { add(i.text); add(i.hint) } break
+    case 'checklist': add(b.title); for (const i of b.items ?? []) { if (typeof i === 'string') add(i); else { add(i.text); add(i.hint) } } break
     case 'links': add(b.title); for (const l of b.links ?? []) { add(l.label); add(l.hint) } break
     case 'quote': add(b.text); add(b.by); add(b.title); break
     case 'kv': add(b.title); for (const p of b.pairs ?? []) { add(p.k); add(p.v) } break

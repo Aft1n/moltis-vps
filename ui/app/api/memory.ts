@@ -2,6 +2,19 @@
 import { ref, shallowRef } from 'vue'
 import { useMoltis } from '~/composables/useMoltis'
 import { createSharedComposable, errMsg } from './shared'
+import {
+  addMemoryEntry, parseMemoryTimeline, removeMemoryEntry, restoreMemoryEntry, serializeMemoryTimeline,
+  updateMemoryEntry, type MemoryEntry, type MemorySourceChat,
+} from '~/utils/memoryTimeline'
+
+/**
+ * UI-saved memories ("Remember this" / Save to memory) live in a normal memory Markdown file inside the
+ * main agent's workspace, which the memory watcher indexes (agents.files.get/set is the only direct memory
+ * file RPC on the gateway; /api/files is the separate Managed Files tree). Provenance links ride in the
+ * entry footer, so no server change is needed.
+ */
+export const MEMORY_TIMELINE_AGENT = 'main'
+export const MEMORY_TIMELINE_FILE = 'memory/timeline.md'
 
 export interface MemoryStatus {
   total_files?: number
@@ -88,6 +101,12 @@ export const useMemory = createSharedComposable(() => {
   const files = shallowRef<FileEntry[]>([])
   const filesLoading = ref(false)
   const filesError = ref<string | null>(null)
+
+  const timeline = shallowRef<MemoryEntry[]>([])
+  const timelineLoading = ref(false)
+  const timelineError = ref<string | null>(null)
+  const timelineLoaded = ref(false)
+  let timelineSeq = 0
 
   async function refresh() {
     loading.value = true
@@ -233,11 +252,80 @@ export const useMemory = createSharedComposable(() => {
     if (!res.ok) await fail(res, 'Could not create this folder')
   }
 
+  // ── remembered timeline (agents.files.get/set on memory/timeline.md) ──
+  async function loadTimeline(): Promise<MemoryEntry[]> {
+    const seq = ++timelineSeq
+    timelineLoading.value = true
+    try {
+      const res = await rpc<{ content?: string }>('agents.files.get', { agent_id: MEMORY_TIMELINE_AGENT, path: MEMORY_TIMELINE_FILE })
+      if (seq !== timelineSeq) return timeline.value
+      timeline.value = parseMemoryTimeline(res?.content ?? '')
+      timelineError.value = null
+      timelineLoaded.value = true
+    } catch (e) {
+      if (seq !== timelineSeq) return timeline.value
+      const msg = errMsg(e, 'Could not load memories')
+      // No file yet is the honest empty state; any other failure is shown as an error.
+      if (/not found|no such file|ENOENT/i.test(msg)) {
+        timeline.value = []
+        timelineError.value = null
+        timelineLoaded.value = true
+      } else {
+        timelineError.value = msg
+      }
+    } finally {
+      if (seq === timelineSeq) timelineLoading.value = false
+    }
+    return timeline.value
+  }
+
+  async function persistTimeline(next: MemoryEntry[]) {
+    await rpc('agents.files.set', { agent_id: MEMORY_TIMELINE_AGENT, path: MEMORY_TIMELINE_FILE, content: serializeMemoryTimeline(next) })
+    timeline.value = next
+    timelineError.value = null
+    timelineLoaded.value = true
+  }
+
+  async function ensureTimeline(): Promise<MemoryEntry[]> {
+    if (!timelineLoaded.value) await loadTimeline()
+    return timeline.value
+  }
+
+  async function addTimelineEntry(input: { text: string; chat?: MemorySourceChat | null; at?: number }): Promise<MemoryEntry> {
+    const current = await ensureTimeline()
+    const { entries, entry } = addMemoryEntry(current, input)
+    await persistTimeline(entries)
+    return entry
+  }
+
+  async function updateTimelineEntry(id: string, text: string): Promise<MemoryEntry> {
+    const current = await ensureTimeline()
+    const res = updateMemoryEntry(current, id, text)
+    if (!res) throw new Error('That memory is no longer there')
+    await persistTimeline(res.entries)
+    return res.entry
+  }
+
+  async function removeTimelineEntry(id: string): Promise<MemoryEntry | null> {
+    const current = await ensureTimeline()
+    const { entries, removed } = removeMemoryEntry(current, id)
+    if (!removed) return null
+    await persistTimeline(entries)
+    return removed
+  }
+
+  async function restoreTimelineEntry(entry: MemoryEntry): Promise<void> {
+    const current = await ensureTimeline()
+    await persistTimeline(restoreMemoryEntry(current, entry))
+  }
+
   onReady(refresh)
 
   return {
     status, config, qmd, loading, error, saving,
     filePath, files, filesLoading, filesError,
     refresh, save, loadFiles, readFile, writeFile, uploadFile, deleteEntry, makeFolder,
+    timeline, timelineLoading, timelineError, timelineLoaded,
+    loadTimeline, addTimelineEntry, updateTimelineEntry, removeTimelineEntry, restoreTimelineEntry,
   }
 })

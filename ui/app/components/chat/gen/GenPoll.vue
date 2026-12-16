@@ -81,17 +81,17 @@ function vote() {
         :aria-disabled="!!resolved || undefined"
         :tabindex="multiple || chosen(o.label) || (!picked.length && i === 0) ? 0 : -1"
         :class="[
-          'press flex min-h-11 w-full items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-[border-color,background-color,opacity]',
+          'press flex min-h-11 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left transition-[background-color,opacity]',
           'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent',
-          chosen(o.label) ? 'border-accent bg-accent-soft' : 'border-line bg-surface/60',
-          resolved ? 'cursor-default' : !chosen(o.label) && 'hover:border-line-strong hover:bg-surface-3/60',
+          chosen(o.label) ? 'bg-accent-soft' : 'bg-surface/60',
+          resolved ? 'cursor-default' : !chosen(o.label) && 'hover:bg-surface-3/60',
           resolved && !chosen(o.label) && 'opacity-45',
         ]"
         @click="toggle(o.label)"
       >
         <span
           :class="['grid size-5 shrink-0 place-items-center border transition-colors', multiple ? 'rounded-md' : 'rounded-pill',
-                   chosen(o.label) ? 'border-accent bg-accent text-accent-fg' : 'border-line-strong']"
+                   chosen(o.label) ? 'bg-accent text-accent-fg' : 'bg-line-strong']"
           aria-hidden="true"
         >
           <Icon v-if="chosen(o.label) && multiple" name="lucide:check" class="size-3.5" />

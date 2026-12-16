@@ -22,6 +22,50 @@ export interface CrewMeta {
   role?: string
   /** Present only on team personas (coalitions). */
   team?: TeamSpec
+  /** Tone preset id merged into the soul prompt on save. */
+  tone?: string
+}
+
+// ── tone presets: one-line voice overlays merged into the soul like local modes ──
+export interface TonePreset {
+  id: 'warm' | 'direct' | 'playful' | 'concise' | 'coach'
+  name: string
+  icon: string
+  /** One-line preview shown under the chips. */
+  line: string
+  /** Appended to the soul prompt when the tone is saved. */
+  prompt: string
+}
+
+export const TONE_PRESETS: TonePreset[] = [
+  { id: 'warm', name: 'Warm', icon: 'lucide:heart', line: 'Kind, encouraging and personal.', prompt: 'Tone: warm — be kind, encouraging and personal; acknowledge the person before the task.' },
+  { id: 'direct', name: 'Direct', icon: 'lucide:target', line: 'Answer first, no filler, candid.', prompt: 'Tone: direct — answer first with no filler; be candid and concise.' },
+  { id: 'playful', name: 'Playful', icon: 'lucide:sparkles', line: 'Light and witty, still useful.', prompt: 'Tone: playful — keep it light with a little wit while staying useful.' },
+  { id: 'concise', name: 'Concise', icon: 'lucide:minimize-2', line: 'The fewest words that fully answer.', prompt: 'Tone: concise — short sentences, no repetition; use the fewest words that fully answer.' },
+  { id: 'coach', name: 'Coach', icon: 'lucide:compass', line: 'Guides the next step and explains why.', prompt: 'Tone: coach — ask a clarifying question when it helps, encourage the next step and explain why.' },
+]
+
+export function toneById(id: string | null | undefined): TonePreset | undefined {
+  return id ? TONE_PRESETS.find((t) => t.id === id) : undefined
+}
+
+/** Append the tone prompt once; leaves the soul alone when it is already present. */
+export function applyTonePrompt(soul: string, id: string | null | undefined): string {
+  const tone = toneById(id)
+  if (!tone) return soul
+  const body = soul.trim()
+  if (body.includes(tone.prompt)) return soul
+  return body ? `${body}\n\n${tone.prompt}` : tone.prompt
+}
+
+/** Remove a tone prompt previously appended at the end (so changing tone does not stack prompts). */
+export function stripTonePrompt(soul: string, id: string | null | undefined): string {
+  const tone = toneById(id)
+  if (!tone) return soul
+  const body = (soul ?? '').trimEnd()
+  if (body === tone.prompt) return ''
+  if (body.endsWith(`\n\n${tone.prompt}`)) return body.slice(0, -(tone.prompt.length + 2)).trimEnd()
+  return soul
 }
 
 const META_RE = /\n*<!--crew:(\{[\s\S]*?\})-->\s*$/
@@ -46,6 +90,7 @@ export function composeSoul(text: string, meta: CrewMeta): string {
   if (starters.length) clean.starters = starters
   if (meta.role?.trim()) clean.role = meta.role.trim()
   if (meta.team?.members.length) clean.team = meta.team
+  if (meta.tone?.trim()) clean.tone = meta.tone.trim()
   const body = text.trim()
   if (!Object.keys(clean).length) return body
   return `${body}\n\n<!--crew:${JSON.stringify(clean).replace(/-->/g, '--\\u003e')}-->`

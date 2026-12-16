@@ -3,7 +3,7 @@ import type { GenBlock } from '~/utils/genui'
 import { markBroken } from '~/utils/media'
 
 const props = defineProps<{ block: GenBlock; blockId: string }>()
-const emit = defineEmits<{ action: [text: string]; image: [url: string, all?: { url: string; name?: string }[]] }>()
+const emit = defineEmits<{ action: [text: string]; image: [url: string, all?: { url: string; name?: string }[]]; detail: [] }>()
 
 function safeUrl(v: unknown): string | null {
   if (typeof v !== 'string') return null
@@ -66,16 +66,20 @@ function onImageError() {
   failed.value = true
   if (image.value) markBroken(image.value)
 }
+function onCardClick(e: MouseEvent) {
+  if ((e.target as HTMLElement | null)?.closest('a,button,input,select,textarea,[role="button"]')) return
+  emit('detail')
+}
 </script>
 
 <template>
-  <div class="min-w-0 overflow-hidden rounded-2xl bg-surface-2/40">
+  <div class="min-w-0 cursor-pointer overflow-hidden rounded-2xl bg-surface-2/40 transition-colors hover:bg-surface-2/60" @click="onCardClick">
     <button
       v-if="image && !failed"
       type="button"
       class="press relative block w-full"
       :aria-label="`Open image of ${name}`"
-      @click="openImage"
+      @click.stop="openImage"
     >
       <img :src="image" :alt="name" class="block max-h-64 w-full object-cover" loading="lazy" decoding="async" @error="onImageError">
     </button>
@@ -122,11 +126,12 @@ function onImageError() {
         <a
           v-if="phone"
           :href="`tel:${phone.tel}`"
-          class="press inline-flex h-9 items-center gap-1.5 rounded-pill border border-line bg-surface-2 px-3 text-[13px] font-medium text-fg hover:border-accent hover:text-accent"
+          class="press inline-flex h-9 items-center gap-1.5 rounded-pill bg-surface-2 px-3 text-[13px] font-medium text-fg hover:bg-surface-3 hover:text-accent"
         >
           <Icon name="lucide:phone" class="size-3.5" aria-hidden="true" />Call
         </a>
-        <UiButton v-if="send" size="sm" variant="ghost" icon="lucide:message-circle" @click="emit('action', send)">{{ send }}</UiButton>
+        <UiButton v-if="send" size="sm" variant="ghost" icon="lucide:message-circle" @click.stop="emit('action', send)">{{ send }}</UiButton>
+        <UiButton size="sm" variant="ghost" icon="lucide:info" @click.stop="emit('detail')">Details</UiButton>
       </div>
     </div>
   </div>

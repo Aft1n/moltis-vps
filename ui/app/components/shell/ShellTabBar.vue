@@ -1,18 +1,24 @@
 <script setup lang="ts">
-import { NAV, SETTINGS_HUB } from '~/nav'
+import { DOCK, NAV, SETTINGS_HUB } from '~/nav'
 
 const route = useRoute()
 const more = ref(false)
-const TAB_PATHS = ['/', '/agents', '/skills', '/routines']
-const tabs = TAB_PATHS.map((p) => NAV.find((n) => n.to === p)!).filter(Boolean)
-const rest = NAV.filter((n) => !TAB_PATHS.includes(n.to))
-// Settings owns the operational pages now; keep them reachable from More on mobile.
-const hub = SETTINGS_HUB
+const tabs = DOCK
+// Memory and Skills plus the operational hub stay reachable from More on mobile (deduped by route).
+const moreItems = computed(() => {
+  const seen = new Set<string>()
+  return [...NAV.filter((n) => !DOCK.some((d) => d.to === n.to)), ...SETTINGS_HUB].filter((n) => {
+    if (seen.has(n.to)) return false
+    seen.add(n.to)
+    return true
+  })
+})
+const rest = moreItems
 function isActive(to: string) {
   if (to === '/') return route.path === '/' || route.path.startsWith('/c/')
   return route.path === to || route.path.startsWith(`${to}/`)
 }
-const moreActive = computed(() => rest.some((n) => isActive(n.to)))
+const moreActive = computed(() => rest.value.some((n) => isActive(n.to)))
 watch(() => route.fullPath, () => (more.value = false))
 </script>
 
@@ -48,11 +54,11 @@ watch(() => route.fullPath, () => (more.value = false))
     <UiSheet v-model:open="more" side="bottom" title="Everything else">
       <div class="grid grid-cols-1 gap-1.5 pb-2">
         <NuxtLink
-          v-for="(n, i) in [...rest, ...hub]"
+          v-for="(n, i) in rest"
           :key="n.to"
           :to="n.to"
           :aria-current="isActive(n.to) ? 'page' : undefined"
-          class="press flex animate-fade-up items-center gap-3 rounded-2xl border border-line bg-surface-2/60 px-3.5 py-2.5 text-left aria-[current=page]:border-accent aria-[current=page]:bg-accent-soft"
+          class="press flex animate-fade-up items-center gap-3 rounded-2xl bg-surface-2/50 px-3.5 py-2.5 text-left aria-[current=page]:bg-accent-soft"
           :style="{ animationDelay: `${i * 30}ms` }"
         >
           <Icon :name="n.icon" class="size-5 shrink-0 text-accent" aria-hidden="true" />

@@ -121,7 +121,7 @@ const ring = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visib
         <p class="mt-3 flex items-center gap-2 rounded-xl bg-surface-3 px-3 py-2.5 text-[13px] font-medium text-fg">
           <Icon name="lucide:check" class="size-4 shrink-0 text-success" aria-hidden="true" />Submitted
         </p>
-        <dl v-if="submitted?.length" class="mt-2 divide-y divide-line rounded-xl border border-line bg-surface/50 px-3">
+        <dl v-if="submitted?.length" class="mt-2 divide-y divide-line rounded-xl bg-surface/50 px-3">
           <div v-for="(l, i) in submitted" :key="i" class="flex flex-col gap-0.5 py-2 text-[13px] sm:flex-row sm:gap-3">
             <dt class="shrink-0 text-faint sm:w-36 sm:truncate">{{ l.label }}</dt>
             <dd class="min-w-0 break-words whitespace-pre-line text-fg">{{ l.value }}</dd>
@@ -148,8 +148,8 @@ const ring = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visib
                   v-for="(o, oi) in f.options" :key="o.value" type="button" role="radio"
                   :aria-checked="values[f.name] === o.value"
                   :tabindex="values[f.name] === o.value || (!values[f.name] && oi === 0) ? 0 : -1"
-                  :class="['press min-h-11 rounded-pill border px-4 text-[14px] transition-colors', ring,
-                           values[f.name] === o.value ? 'border-accent bg-accent-soft text-fg' : 'border-line bg-surface/60 text-muted hover:border-line-strong hover:text-fg']"
+                  :class="['press min-h-11 rounded-pill px-4 text-[14px] transition-colors', ring,
+                           values[f.name] === o.value ? 'bg-accent-soft text-fg' : 'bg-surface-2/40 text-muted hover:bg-surface-2 hover:text-fg']"
                   @click="pick(f, o.value)"
                 >{{ o.label }}</button>
               </div>

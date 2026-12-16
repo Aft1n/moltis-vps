@@ -27,8 +27,8 @@ function toggle() { revealed.value = !revealed.value }
       <span class="ml-auto shrink-0 text-[12px] tabular-nums text-faint">{{ index + 1 }} / {{ cards.length }}</span>
     </div>
 
-    <div class="mt-3 rounded-xl border border-line bg-surface/60 p-4">
-      <p class="text-[11px] font-medium tracking-wide text-faint uppercase">{{ revealed ? 'Answer' : 'Question' }}</p>
+    <div class="mt-3 rounded-xl bg-surface/60 p-4">
+      <p class="text-[12px] font-medium text-faint">{{ revealed ? 'Answer' : 'Question' }}</p>
       <p class="mt-1.5 text-[15px] leading-relaxed break-words text-fg">{{ current.front }}</p>
       <p v-if="current.hint && !revealed" class="mt-2 text-[12px] leading-relaxed break-words text-faint">Hint: {{ current.hint }}</p>
       <div v-if="revealed" aria-live="polite" class="mt-3 border-t border-line pt-3">

@@ -25,6 +25,9 @@ const tones: Record<string, string> = {
           <p class="text-[15px] font-medium text-fg">{{ t.title }}</p>
           <p v-if="t.text" class="mt-0.5 text-[13px] leading-snug text-muted">{{ t.text }}</p>
         </div>
+        <NuxtLink v-if="t.link" :to="t.link.to" class="press inline-flex min-h-11 shrink-0 items-center rounded-pill px-3 text-sm font-medium text-muted hover:bg-surface-3 hover:text-fg" @click="dismiss(t.id)">
+          {{ t.link.label }}
+        </NuxtLink>
         <button v-if="t.action" type="button" class="press min-h-11 shrink-0 rounded-pill px-3 text-sm font-semibold text-accent hover:bg-accent-soft" @click="t.action.onSelect(); dismiss(t.id)">
           {{ t.action.label }}
         </button>

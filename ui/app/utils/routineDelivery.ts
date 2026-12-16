@@ -585,7 +585,7 @@ export function extractRoutineResult(output: string | undefined, storage: Storag
         if (b.title || b.text) push(b.title || b.text || '')
       } else if (b.type === 'checklist') {
         const items = b.items || []
-        const done = items.filter((i) => i?.done).length
+        const done = items.filter((i) => typeof i === 'object' && i?.done).length
         push(`${b.title || 'Checklist'}: ${done}/${items.length}`)
       } else if (b.type === 'progress') {
         push(`${b.title || 'Progress'}: ${b.percent ?? 0}%`)

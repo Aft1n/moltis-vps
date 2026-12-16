@@ -51,7 +51,7 @@ const files = computed(() => (Array.isArray(props.block.files) ? props.block.fil
           :target="f.url.startsWith('/') ? undefined : '_blank'"
           :rel="f.url.startsWith('/') ? undefined : 'noopener noreferrer'"
           :download="f.url.startsWith('/') ? f.name : undefined"
-          class="press flex min-w-0 items-center gap-3 rounded-xl border border-line bg-surface/60 px-3 py-2.5 hover:border-accent/50"
+          class="press flex min-w-0 items-center gap-3 rounded-xl bg-surface/60 px-3 py-2.5 transition-colors hover:bg-surface-2"
         >
           <span class="grid size-9 shrink-0 place-items-center rounded-lg bg-surface-3 text-muted" aria-hidden="true">
             <Icon :name="f.icon" class="size-4.5" />

@@ -3,6 +3,7 @@ import type { GenBlock } from '~/utils/genui'
 
 interface SourceRow { title: string; url: string; site: string; snippet: string; date: string }
 const props = defineProps<{ block: GenBlock; blockId: string }>()
+const emit = defineEmits<{ detail: [index: number] }>()
 const title = computed(() => (typeof props.block.title === 'string' ? props.block.title.trim() : ''))
 
 function safeUrl(v: unknown): string | null {
@@ -41,13 +42,12 @@ const sources = computed<SourceRow[]>(() => (Array.isArray(props.block.sources) 
       <span class="ml-auto shrink-0 text-[11.5px] tabular-nums text-faint">{{ sources.length }}</span>
     </div>
     <ol class="flex flex-col divide-y divide-line">
-      <li v-for="(s, i) in sources" :key="i" class="min-w-0">
-        <a
-          :href="s.url"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="press group flex min-w-0 items-start gap-3 px-4 py-3 hover:bg-surface-2"
-          :aria-label="`Source ${i + 1}: ${s.title} (${s.site || s.url})`"
+      <li v-for="(s, i) in sources" :key="i" class="flex min-w-0 items-start gap-1">
+        <button
+          type="button"
+          class="press group flex min-w-0 flex-1 items-start gap-3 px-4 py-3 text-left hover:bg-surface-2"
+          :aria-label="`Details for source ${i + 1}: ${s.title}`"
+          @click="emit('detail', i)"
         >
           <span class="mt-0.5 inline-flex min-w-5 shrink-0 justify-center rounded-md bg-surface-3 px-1 py-0.5 text-[11px] font-semibold tabular-nums text-muted" aria-hidden="true">{{ i + 1 }}</span>
           <span class="min-w-0 flex-1">
@@ -59,7 +59,15 @@ const sources = computed<SourceRow[]>(() => (Array.isArray(props.block.sources) 
             </span>
             <span v-if="s.snippet" class="mt-1 block text-[12px] leading-relaxed break-words text-muted">{{ s.snippet }}</span>
           </span>
-          <Icon name="lucide:arrow-up-right" class="mt-0.5 size-3.5 shrink-0 text-accent" aria-hidden="true" />
+        </button>
+        <a
+          :href="s.url"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="press mt-1.5 grid size-9 shrink-0 place-items-center rounded-xl text-accent hover:bg-surface-2"
+          :aria-label="`Open source ${i + 1}: ${s.title}`"
+        >
+          <Icon name="lucide:arrow-up-right" class="size-3.5" aria-hidden="true" />
         </a>
       </li>
     </ol>

@@ -1,7 +1,7 @@
 // Action chips send in the current chat; only `@new` opens a fresh chat with a carried prompt.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { carryPromptQuery, chipTarget, parseChatAction, promptFromQuery, stripPromptQuery } from './chatAction.ts'
+import { carryPromptQuery, chipTarget, hasShareQuery, parseChatAction, promptFromQuery, shareFromQuery, stripPromptQuery, stripShareQuery } from './chatAction.ts'
 
 test('regular chip text sends in the current chat', () => {
   assert.deepEqual(parseChatAction('Go deeper on the second point'), { kind: 'send', text: 'Go deeper on the second point' })
@@ -33,4 +33,16 @@ test('chip target keeps the current chat key for regular chips and carries its s
   assert.deepEqual(chipTarget(parseChatAction('Go deeper'), 'session:abc'), { kind: 'send', sessionKey: 'session:abc', text: 'Go deeper' })
   assert.deepEqual(chipTarget(parseChatAction('@new Fresh thread\nStart here'), 'main'), { kind: 'new-chat', sourceKey: 'main', title: 'Fresh thread', prompt: 'Start here' })
   assert.deepEqual(chipTarget(parseChatAction('  '), 'main'), { kind: 'noop' })
+})
+
+test('share target query combines title/text/url for composer prefill and strips itself', () => {
+  assert.equal(shareFromQuery({ url: 'https://example.com/a' }), 'https://example.com/a')
+  assert.equal(shareFromQuery({ title: 'Article', url: 'https://example.com/a' }), 'Article\n\nhttps://example.com/a')
+  assert.equal(shareFromQuery({ text: 'Read this https://example.com/a', url: 'https://example.com/a' }), 'Read this https://example.com/a')
+  assert.equal(shareFromQuery({ text: 'Note', url: 'https://example.com/a' }), 'Note\n\nhttps://example.com/a')
+  assert.equal(shareFromQuery({ title: 'Only title' }), '')
+  assert.equal(hasShareQuery({ text: 'x' }), true)
+  assert.equal(hasShareQuery({ q: 'x' }), false)
+  assert.deepEqual(stripShareQuery({ title: 'T', text: 'X', url: 'U', new: '1' }), { new: '1' })
+  assert.deepEqual(carryPromptQuery({ title: 'T', url: 'U', agent: 'writer' }), { title: 'T', url: 'U' })
 })

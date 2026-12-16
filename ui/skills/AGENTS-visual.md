@@ -66,6 +66,14 @@ ordinary user message (advisory confirmation, not enforcement), and Cancel/"No"/
 stop: do nothing, and never retry without a fresh go-ahead. After the confirming reply, do the step
 and report with `summary`/`callout` (failure: `tone: "danger"`). Full JSON: the rich-replies skill.
 
+## Suggested follow-ups
+
+End substantive replies with a `followups` fence of 2–3 short next steps (≤60 chars each) — e.g.
+```followups
+{ "items": ["Go deeper", "Summarize in 3 bullets"] }
+```
+The app renders them as chips under the latest reply (hidden from prose); do not also emit `actions`/`choices` for the same next steps.
+
 ## Schema reminders
 
 - Fence language is `ui`, body is one JSON object: always `{ "blocks": [...] }` — never a bare
@@ -80,6 +88,9 @@ and report with `summary`/`callout` (failure: `tone: "danger"`). Full JSON: the 
   · `poll` {title, options: [{label, hint?}]} · `event` {title, at, end?, place?} · `product`
   {title, text?, image?, price?, rating?, url?, send?} · `weather` {title, value, unit?, days?} ·
   `contact` {title, text?, email?, phone?, url?}.
+- Card detail: clicking a card opens a detail sheet showing ONLY optional fields the card itself does not
+  draw. Put extra depth in `points`, `pairs`/`facts`, `pros`, `cons`, `hours`, `address`, `links` or `images`
+  (on `cards[]`, `place`, `product`, `offers[]`, `links[]`, `event`) instead of repeating `title`/`text`.
 - Rich blocks: `place` {title, category?, rating?, image?, address?, hours?, phone?, url?, lat?, lon?} ·
   `offers` {offers: [{merchant, price, badge?, total?, shipping?, rating?, note?, url?}]} ·
   `recipe` {title, ingredients?, instructions, servings?, time?} · `itinerary` {days: [{label, date?,
@@ -125,6 +136,21 @@ Launchpad (`main`) must not receive routine output. When you create a cron job w
 - Use `sessionTarget: "isolated"` and `payload: { "kind": "agentTurn", "message": "..." }`. To bring the result back to the chat you are in, read `session=<key>` from the `## Runtime` Host line and append to `payload.message`: `When you finish, send your final answer to session <key> using the sessions_send tool.` Skip this when `<key>` is `main` or starts with `cron:`.
 - `sessionTarget` accepts only `"main"`, `"isolated"` or `{ "named": "<name>" }`; never pass a raw `session:<uuid>` string. A named target runs in its own `cron:<name>` chat.
 - In messaging channels, use `payload.deliver_to_current_chat: true` instead so Moltis resolves the destination.
+
+## Reminders by chat
+
+When the user says "remind me …" (or asks for a one-time nudge):
+
+- First emit a `confirm` card with the exact what and when in `pairs` (When, What). Keep each line short
+  (e.g. `{"k": "When", "v": "Today 17:00"}`, `{"k": "What", "v": "Call the dentist"}`). Do not create
+  the job in that turn — stop and wait for the confirming reply.
+- After confirmation, create it with the `cron` tool: `schedule: { "kind": "at", "at_ms": <epoch ms> }`,
+  `payload: { "kind": "agentTurn", "message": "Send a short reminder about: <what>. Keep it to one or two sentences." }`,
+  `deleteAfterRun: true`, and `sessionTarget: "isolated"`. Append the `sessions_send` delivery instruction
+  for the current chat session (from the Runtime Host `session=<key>`) — including `main`, because the
+  reminder is meant to land in the chat that asked for it. Skip the instruction when the key starts with `cron:`.
+- Report with a one-line `summary` or `callout` and mention that it can be snoozed or cancelled in Routines.
+- If the time is unclear or in the past, ask one short question instead of guessing.
 
 ## Formatting and data
 

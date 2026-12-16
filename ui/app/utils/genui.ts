@@ -34,12 +34,29 @@ export interface GenTestResult {
   error?: string
   file?: string
 }
+export interface GenPair {
+  k: string
+  v: string
+}
+export interface GenLink {
+  label: string
+  href: string
+  hint?: string
+  /** Extra text not shown on the links card; visible in its detail view. */
+  text?: string
+  site?: string
+  date?: string
+  points?: string[]
+  pairs?: GenPair[]
+}
 export interface GenSource {
   title: string
   url: string
   site?: string
   snippet?: string
   date?: string
+  points?: string[]
+  pairs?: GenPair[]
 }
 export interface GenOffer {
   merchant: string
@@ -50,6 +67,36 @@ export interface GenOffer {
   badge?: string
   rating?: number
   url?: string
+  points?: string[]
+  pairs?: GenPair[]
+}
+export interface GenCardItem {
+  title: string
+  text?: string
+  icon?: string
+  to?: string
+  /** Extra detail fields not drawn on the card; shown in its detail sheet. */
+  points?: string[]
+  pairs?: GenPair[]
+  pros?: string[]
+  cons?: string[]
+  links?: GenLink[]
+  images?: { url: string; name?: string }[]
+  sources?: GenSource[]
+  address?: string
+  hours?: string
+  phone?: string
+  price?: string
+  badge?: string
+  condition?: string
+}
+export interface GenGalleryImage {
+  url: string
+  name?: string
+  caption?: string
+  text?: string
+  points?: string[]
+  pairs?: GenPair[]
 }
 export interface GenReceiptLine {
   label: string
@@ -75,6 +122,16 @@ export interface GenItineraryStop {
   icon?: string
 }
 
+export interface GenItem {
+  text?: string
+  done?: boolean
+  hint?: string
+  label?: string
+  value?: number
+  x?: number
+  y?: number
+}
+
 export interface GenBlock {
   type: 'stat' | 'chart' | 'table' | 'checklist' | 'timeline' | 'cards' | 'progress' | 'kv' | 'callout' | 'gallery' | 'links' | 'html'
     | 'actions' | 'choices' | 'gauge' | 'donut' | 'heatmap' | 'kanban' | 'quote' | 'audio' | 'diff' | 'map' | 'embed'
@@ -87,6 +144,8 @@ export interface GenBlock {
     // Structured rich blocks (code, tests, references, docs & media).
     | 'code' | 'terminal' | 'test-results' | 'sources' | 'place' | 'offers'
     | 'recipe' | 'itinerary' | 'receipt' | 'files' | 'before-after' | 'flashcards'
+    // Suggested next steps under a reply (rendered by the chip row, never inline).
+    | 'followups'
   title?: string
   // stat
   value?: string | number
@@ -101,19 +160,19 @@ export interface GenBlock {
   // table
   columns?: (string | { title: string; items?: string[]; cards?: string[] })[]
   rows?: (string | number | null)[][]
-  // checklist
-  items?: { text?: string; done?: boolean; hint?: string; label?: string; value?: number; x?: number; y?: number }[]
+  // checklist / followups
+  items?: (GenItem | string)[]
   // timeline
   events?: { title: string; at?: string; text?: string; tone?: 'default' | 'success' | 'warning' | 'danger' }[]
   // cards
-  cards?: { title: string; text?: string; icon?: string; to?: string }[]
+  cards?: GenCardItem[]
   // progress
   percent?: number
   // kv
-  pairs?: { k: string; v: string }[]
+  pairs?: GenPair[]
   // gallery / links
-  images?: { url: string; name?: string }[]
-  links?: { label: string; href: string; hint?: string }[]
+  images?: GenGalleryImage[]
+  links?: GenLink[]
   // interactive: chips and choice cards that send a message when clicked
   actions?: { label: string; send?: string; icon?: string; tone?: string }[]
   choices?: { title: string; text?: string; send?: string; icon?: string }[]
@@ -146,6 +205,8 @@ export interface GenBlock {
   left?: { title: string; points?: string[] } // comparison
   right?: { title: string; points?: string[] } // comparison
   verdict?: string // comparison
+  pros?: string[] // product/card detail extras
+  cons?: string[] // product/card detail extras
   headline?: string // summary
   points?: string[] // summary / comparison sides use nested points
   tasks?: { label: string; start: number | string; end: number | string }[] // gantt
@@ -235,7 +296,10 @@ export interface GenUiSpec {
 }
 
 /** Languages whose fenced blocks we treat as generative UI, not code. */
-export const GENUI_LANGS: Record<string, true> = { ui: true, 'moltis-ui': true, moltis_ui: true, genui: true, a2ui: true }
+export const GENUI_LANGS: Record<string, true> = {
+  ui: true, 'moltis-ui': true, moltis_ui: true, genui: true, a2ui: true,
+  followups: true, suggestions: true,
+}
 
 export interface GenSegment {
   kind: 'md' | 'ui' | 'ui-loading'
@@ -569,6 +633,22 @@ function splitTrailingPartialFence(tail: string, streaming: boolean): { keep: st
   return { keep: tail }
 }
 
+/** A `followups`/`suggestions` fence may hold JSON or one plain suggestion per line; normalize to `{items}`. */
+function followupsFenceBody(body: string): string {
+  const t = body.trim()
+  if (!t) return body
+  try {
+    const data: unknown = JSON.parse(t)
+    if (Array.isArray(data) && data.every((x) => typeof x === 'string')) return JSON.stringify({ items: data })
+    if (data && typeof data === 'object' && !Array.isArray(data)) {
+      const o = data as Record<string, unknown>
+      if (Array.isArray(o.items) || Array.isArray(o.suggestions)) return JSON.stringify(o)
+    }
+  } catch { /* plain lines below */ }
+  const items = t.split(/\r?\n/).map((l) => l.replace(/^\s*(?:[-*\u2022]|\d+[.)])\s*/, '').trim()).filter(Boolean)
+  return JSON.stringify({ items })
+}
+
 /** Split assistant text into markdown and ui-fenced segments (fences stay out of the markdown renderer). */
 export function splitGenUi(text: string, opts: { streaming?: boolean } = {}): GenSegment[] {
   const src = text || ''
@@ -604,6 +684,7 @@ export function splitGenUi(text: string, opts: { streaming?: boolean } = {}): Ge
       lineIdx = lines.length
     }
     const isUiLang = !!GENUI_LANGS[op.lang]
+    if (isUiLang && (op.lang === 'followups' || op.lang === 'suggestions')) body = followupsFenceBody(body)
     const jsonFence = !!JSON_LANGS[op.lang]
     const genShape = jsonFence && looksGenUiJson(body, !closed)
     if (isUiLang || (jsonFence && genShape)) {
@@ -676,12 +757,18 @@ export function parseGenUi(raw: string): GenBlock[] {
     if (Array.isArray(data)) {
       // A2UI streams arrive as a list of envelope messages; anything else is a native block list.
       if (data.some(isEnvelope)) return renderEnvelopes(data)
+      if (data.length && data.every((x) => typeof x === 'string')) return normalizeBlocks([{ type: 'followups', items: data }])
       return normalizeBlocks(data as AnyBlock[])
     }
     const spec = obj(data)
     if (!spec) return []
     if (isEnvelope(spec)) return renderEnvelopes([spec])
     if (Array.isArray(spec.blocks)) return normalizeBlocks(spec.blocks as unknown as AnyBlock[])
+    // A bare followups/suggestions payload (`{items:[...]}` / `{suggestions:[...]}`).
+    const bareItems = Array.isArray(spec.items) ? spec.items : Array.isArray(spec.suggestions) ? spec.suggestions : null
+    if (bareItems && bareItems.length && bareItems.every((x) => typeof x === 'string')) {
+      return normalizeBlocks([{ type: 'followups', items: bareItems }])
+    }
     if (Array.isArray(spec.components)) {
       const comps = spec.components
       // A2UI surface list: wrappers carry `component`; the lite path carries `type`/`props`.
@@ -701,7 +788,7 @@ export function parseGenUi(raw: string): GenBlock[] {
   }
 }
 
-const KNOWN: Record<string, true> = { flow: true, funnel: true, treemap: true, radar: true, scatter: true, waterfall: true, bullet: true, tree: true, stepper: true, comparison: true, summary: true, gantt: true, matrix: true, sessions: true, stat: true, chart: true, table: true, checklist: true, timeline: true, cards: true, progress: true, kv: true, callout: true, gallery: true, links: true, html: true, actions: true, choices: true, gauge: true, donut: true, heatmap: true, kanban: true, quote: true, audio: true, diff: true, map: true, embed: true, browser: true, handoff: true, confirm: true, draft: true, form: true, poll: true, event: true, product: true, weather: true, contact: true, code: true, terminal: true, 'test-results': true, sources: true, place: true, offers: true, recipe: true, itinerary: true, receipt: true, files: true, 'before-after': true, flashcards: true }
+const KNOWN: Record<string, true> = { flow: true, funnel: true, treemap: true, radar: true, scatter: true, waterfall: true, bullet: true, tree: true, stepper: true, comparison: true, summary: true, gantt: true, matrix: true, sessions: true, stat: true, chart: true, table: true, checklist: true, timeline: true, cards: true, progress: true, kv: true, callout: true, gallery: true, links: true, html: true, actions: true, choices: true, gauge: true, donut: true, heatmap: true, kanban: true, quote: true, audio: true, diff: true, map: true, embed: true, browser: true, handoff: true, confirm: true, draft: true, form: true, poll: true, event: true, product: true, weather: true, contact: true, code: true, terminal: true, 'test-results': true, sources: true, place: true, offers: true, recipe: true, itinerary: true, receipt: true, files: true, 'before-after': true, flashcards: true, followups: true }
 /** Cheap numeric coercion: accepts 60.1, "60.1" and " 60.1 "; anything else is undefined. */
 function finite(v: unknown): number | undefined {
   if (typeof v === 'number') return Number.isFinite(v) ? v : undefined
@@ -838,6 +925,141 @@ function hostOf(url: string): string {
   try { return new URL(url).hostname.replace(/^www\./, '') } catch { return '' }
 }
 
+/** Card/detail extra fields: normalized, capped and URL-sanitised so detail views never render junk. */
+function safeLinkHref(v: unknown): string | undefined {
+  const s = clip(v, 500)
+  if (!s) return undefined
+  if (s.startsWith('/') && !s.startsWith('//')) return s
+  return safeUrl(s)
+}
+function genPairs(v: unknown, max = 12): GenPair[] | undefined {
+  const out: GenPair[] = []
+  const push = (k: unknown, val: unknown) => {
+    if (out.length >= max) return
+    const key = clip(k, 60)
+    const value = clip(val, 400)
+    if (key && value) out.push({ k: key, v: value })
+  }
+  if (Array.isArray(v)) {
+    for (const raw of v) {
+      if (out.length >= max) break
+      if (raw && typeof raw === 'object') {
+        const o = raw as AnyBlock
+        push(alias(o, ['k', 'key', 'label', 'name', 'title', 'field']), alias(o, ['v', 'value', 'text', 'description', 'detail']))
+      } else {
+        const s = str(raw).trim()
+        const i = s.indexOf(':')
+        if (i > 0) push(s.slice(0, i), s.slice(i + 1))
+      }
+    }
+  } else {
+    const o = obj(v)
+    if (o) {
+      for (const [k, val] of Object.entries(o)) {
+        if (out.length >= max) break
+        if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
+          const label = k.replace(/[_-]+/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').trim()
+          push(label ? label[0]!.toUpperCase() + label.slice(1) : '', val)
+        }
+      }
+    }
+  }
+  return out.length ? out : undefined
+}
+function genPoints(v: unknown): string[] | undefined {
+  const arr = Array.isArray(v) ? v : typeof v === 'string' ? [v] : []
+  const out = stringList(arr, 12, 400)
+  return out.length ? out : undefined
+}
+function genLinks(v: unknown, max = 12): GenLink[] | undefined {
+  const arr = list(v)
+  if (!arr) return undefined
+  const out: GenLink[] = []
+  for (const raw of arr) {
+    if (out.length >= max) break
+    const o = obj(raw)
+    if (!o) continue
+    const href = safeLinkHref(alias(o, ['href', 'url', 'link']))
+    if (!href) continue
+    const label = clip(alias(o, ['label', 'title', 'name', 'text']), 120) || hostOf(href)
+    if (!label) continue
+    const link: GenLink = { label, href }
+    copyCapped(o, link as unknown as AnyBlock, { hint: 180, text: 1000, site: 80, date: 40 })
+    const points = genPoints(alias(o, ['points', 'highlights']))
+    if (points) link.points = points
+    const pairs = genPairs(alias(o, ['pairs', 'facts', 'details']))
+    if (pairs) link.pairs = pairs
+    out.push(link)
+  }
+  return out.length ? out : undefined
+}
+function genImages(v: unknown, max = 8): GenBlock['images'] | undefined {
+  const arr = list(v)
+  if (!arr) return undefined
+  const out: NonNullable<GenBlock['images']> = []
+  for (const raw of arr) {
+    if (out.length >= max) break
+    const o = obj(raw) ?? { url: raw }
+    const url = safeMediaUrl(alias(o, ['url', 'src', 'image', 'href']))
+    if (!url) continue
+    const img: AnyBlock = { url, name: clip(alias(o, ['name', 'title', 'caption', 'alt']), 120) || `Image ${out.length + 1}` }
+    copyCapped(o, img, { caption: 200, text: 500 })
+    const points = genPoints(alias(o, ['points', 'highlights']))
+    if (points) img.points = points
+    const pairs = genPairs(alias(o, ['pairs', 'facts', 'details']))
+    if (pairs) img.pairs = pairs
+    out.push(img as unknown as NonNullable<GenBlock['images']>[number])
+  }
+  return out.length ? out : undefined
+}
+function genSources(v: unknown, max = 12): GenSource[] | undefined {
+  const arr = list(v)
+  if (!arr) return undefined
+  const out: GenSource[] = []
+  for (const raw of arr) {
+    if (out.length >= max) break
+    const s = obj(raw)
+    if (!s) continue
+    const url = safeUrl(alias(s, ['url', 'href', 'link']))
+    if (!url) continue
+    const title = clip(alias(s, ['title', 'label', 'name']), 160) || hostOf(url)
+    if (!title) continue
+    const source: GenSource = { title, url }
+    copyCapped(s, source as unknown as AnyBlock, { site: 80, snippet: 300, date: 40 })
+    if (!source.site) {
+      const host = hostOf(url)
+      if (host) source.site = host
+    }
+    const points = genPoints(alias(s, ['points', 'highlights']))
+    if (points) source.points = points
+    const pairs = genPairs(alias(s, ['pairs', 'facts', 'details']))
+    if (pairs) source.pairs = pairs
+    out.push(source)
+  }
+  return out.length ? out : undefined
+}
+const OFFER_BREAKDOWN: [string, string][] = [
+  ['tax', 'Tax'], ['fees', 'Fees'], ['fee', 'Fees'], ['discount', 'Discount'], ['deposit', 'Deposit'],
+  ['warranty', 'Warranty'], ['returns', 'Returns'], ['returnPolicy', 'Returns'],
+  ['cancellation', 'Cancellation'], ['finePrint', 'Fine print'], ['availability', 'Availability'],
+]
+function copyExtras(from: AnyBlock, to: AnyBlock): void {
+  const points = genPoints(alias(from, ['points', 'highlights', 'tips']))
+  if (points) to.points = points
+  const pairs = genPairs(alias(from, ['pairs', 'facts', 'details', 'specs', 'info']))
+  if (pairs) to.pairs = pairs
+  const pros = genPoints(alias(from, ['pros', 'advantages']))
+  if (pros) to.pros = pros.slice(0, 8)
+  const cons = genPoints(alias(from, ['cons', 'caveats', 'drawbacks']))
+  if (cons) to.cons = cons.slice(0, 8)
+  const links = genLinks(from.links)
+  if (links) to.links = links
+  const images = genImages(alias(from, ['images', 'gallery']))
+  if (images) to.images = images
+  const sources = genSources(alias(from, ['sources', 'citations']))
+  if (sources) to.sources = sources
+}
+
 /** Accept the new block types only when required data is present; returns null to drop the block. */
 function sanitizeGen(b: AnyBlock, type: string): AnyBlock | null {
   switch (type) {
@@ -895,19 +1117,21 @@ function sanitizeGen(b: AnyBlock, type: string): AnyBlock | null {
       if (attendees?.length) o.attendees = attendees
       const url = safeUrl(b.url)
       if (url) o.url = url
+      copyExtras(b, o)
       return o
     }
     case 'product': {
       const title = clip(b.title, 120)
       if (!title) return null
       const o: AnyBlock = { title }
-      copyCapped(b, o, { text: 4000, price: 60, badge: 40, hint: 120, send: 4000 })
+      copyCapped(b, o, { text: 4000, price: 60, badge: 40, hint: 120, send: 4000, condition: 200 })
       const image = safeImage(b.image)
       if (image) o.image = image
       const url = safeUrl(b.url)
       if (url) o.url = url
       const rating = finite(b.rating)
       if (rating !== undefined) o.rating = Math.min(5, Math.max(0, rating))
+      copyExtras(b, o)
       return o
     }
     case 'weather': {
@@ -995,26 +1219,16 @@ function sanitizeGen(b: AnyBlock, type: string): AnyBlock | null {
       return o
     }
     case 'sources': {
-      const raw = list(alias(b, ['sources', 'items', 'references', 'citations'])) ?? []
-      const sources: GenSource[] = []
-      for (const item of raw) {
-        if (sources.length >= 12) break
-        const s = obj(item)
-        if (!s) continue
-        const url = safeUrl(alias(s, ['url', 'href', 'link']))
-        if (!url) continue
-        const title = clip(alias(s, ['title', 'label', 'name']), 160) || hostOf(url)
-        if (!title) continue
-        const source: GenSource = { title, url }
-        copyCapped(s, source as unknown as AnyBlock, { site: 80, snippet: 300, date: 40 })
-        if (!source.site) {
-          const host = hostOf(url)
-          if (host) source.site = host
-        }
-        sources.push(source)
-      }
-      if (!sources.length) return null
+      const sources = genSources(list(alias(b, ['sources', 'items', 'references', 'citations'])) ?? [])
+      if (!sources?.length) return null
       const o: AnyBlock = { sources }
+      copyCapped(b, o, { title: 120 })
+      return o
+    }
+    case 'links': {
+      const links = genLinks(list(alias(b, ['links', 'items'])) ?? [])
+      if (!links?.length) return null
+      const o: AnyBlock = { links }
       copyCapped(b, o, { title: 120 })
       return o
     }
@@ -1035,6 +1249,7 @@ function sanitizeGen(b: AnyBlock, type: string): AnyBlock | null {
       const lon = finite(alias(b, ['lon', 'lng', 'longitude']))
       if (lat !== undefined) o.lat = lat
       if (lon !== undefined) o.lon = lon
+      copyExtras(b, o)
       return o
     }
     case 'offers': {
@@ -1053,11 +1268,19 @@ function sanitizeGen(b: AnyBlock, type: string): AnyBlock | null {
         if (url) offer.url = url
         const rating = finite(r.rating)
         if (rating !== undefined) offer.rating = Math.min(5, Math.max(0, rating))
+        copyExtras(r, offer as unknown as AnyBlock)
+        const breakdown: GenPair[] = []
+        for (const [key, label] of OFFER_BREAKDOWN) {
+          const val = clip(r[key], 200)
+          if (val) breakdown.push({ k: label, v: val })
+        }
+        if (breakdown.length) offer.pairs = [...(offer.pairs ?? []), ...breakdown].slice(0, 12)
         offers.push(offer)
       }
       if (!offers.length) return null
       const o: AnyBlock = { offers }
       copyCapped(b, o, { title: 120, hint: 200 })
+      copyExtras(b, o)
       return o
     }
     case 'recipe': {
@@ -1167,6 +1390,11 @@ function sanitizeGen(b: AnyBlock, type: string): AnyBlock | null {
       copyCapped(b, o, { title: 120, text: 500 })
       return o
     }
+    case 'followups': {
+      const items = [...new Set(stringList(alias(b, ['items', 'suggestions', 'followups']), 12, 60))].slice(0, 3)
+      if (!items.length) return null
+      return { items }
+    }
     case 'flashcards': {
       const raw = list(alias(b, ['flashcards', 'cards', 'deck'])) ?? []
       const flashcards: GenFlashcard[] = []
@@ -1207,23 +1435,24 @@ function normalizeBlock(b: AnyBlock, type: GenBlock['type']): AnyBlock {
     }
     case 'gallery': {
       const imgs = entries(alias(b, ['images', 'items', 'photos']))
-      if (imgs) {
-        o.images = imgs
-          .map((im, i) => ({
-            url: str(im.url ?? im.src ?? im.href),
-            name: str(im.name ?? im.title ?? im.caption) || `Image ${i + 1}`,
-          }))
-          .filter((im) => im.url)
-      }
+      if (imgs) o.images = genImages(imgs) ?? []
       break
     }
     case 'cards': {
       const cards = entries(alias(b, ['cards', 'items']))
       if (cards) {
-        o.cards = cards.filter((c) => str(c.title)).map((c) => {
-          const text = str(alias(c, ['text', 'description', 'subtitle', 'body']))
-          return { ...c, title: str(c.title), ...(text ? { text } : {}) }
-        })
+        const out: AnyBlock[] = []
+        for (const c of cards) {
+          if (!c || !str(c.title)) continue
+          const card: AnyBlock = { ...c, title: clip(c.title, 120) || str(c.title).slice(0, 120) }
+          const desc = clip(alias(c, ['text', 'description', 'subtitle', 'body']), 4000)
+          if (desc) card.text = desc
+          else delete card.description
+          copyExtras(c, card)
+          copyCapped(c, card, { address: 200, hours: 200, phone: 60, price: 40, badge: 40, condition: 200 })
+          out.push(card)
+        }
+        o.cards = out
       }
       break
     }
@@ -1331,6 +1560,7 @@ function hasVisibleContent(b: AnyBlock): boolean {
     case 'files': return arr('files').length > 0
     case 'before-after': return !!obj(b.before)?.url && !!obj(b.after)?.url
     case 'flashcards': return arr('flashcards').length > 0
+    case 'followups': return arr('items').length > 0
     case 'html': return str('html')
     default: return true
   }
@@ -1344,6 +1574,7 @@ function normalizeBlocks(blocks: AnyBlock[]): GenBlock[] {
     if (type === 'items' && entries(b.items)?.some((it) => it.key !== undefined || it.id !== undefined)) type = 'sessions'
     // `handoff` is the agent-friendly alias for the browser card.
     if (type === 'handoff') type = 'browser'
+    if (type === 'suggestions') type = 'followups'
     if (!KNOWN[type]) continue
     // New action/display cards are validated (required data, caps, http(s) URLs) before they render.
     const clean = sanitizeGen(b, type)

@@ -62,7 +62,7 @@ function send() {
     <div v-if="to || original.subject" class="mt-3 flex flex-col gap-2">
       <div v-if="to" class="flex items-center gap-2 text-[13px]">
         <span class="w-14 shrink-0 text-faint">To</span>
-        <span class="min-w-0 truncate rounded-pill border border-line bg-surface-3 px-2.5 py-1 text-fg" :title="to">{{ to }}</span>
+        <span class="min-w-0 truncate rounded-pill bg-surface-3 px-2.5 py-1 text-fg" :title="to">{{ to }}</span>
       </div>
       <div v-if="original.subject" class="flex items-center gap-2 text-[13px]">
         <span class="w-14 shrink-0 text-faint">Subject</span>
@@ -81,7 +81,7 @@ function send() {
       :aria-label="`${title} text`"
     />
     <p v-else-if="editedElsewhere" class="mt-3 text-[12.5px] text-faint">The edited text is in the message you sent.</p>
-    <p v-else class="mt-3 rounded-xl border border-line bg-surface/50 px-3.5 py-3 text-[14px] leading-relaxed break-words whitespace-pre-wrap text-muted">{{ body }}</p>
+    <p v-else class="mt-3 rounded-xl bg-surface/50 px-3.5 py-3 text-[14px] leading-relaxed break-words whitespace-pre-wrap text-muted">{{ body }}</p>
 
     <div aria-live="polite">
       <p v-if="resolved" class="mt-3 flex items-center gap-2 rounded-xl bg-success-soft px-3 py-2.5 text-[13px] font-medium text-success">

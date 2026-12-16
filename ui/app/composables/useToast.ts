@@ -7,6 +7,7 @@ export interface Toast {
   tone: ToastTone
   duration: number
   action?: { label: string; onSelect: () => void }
+  link?: { label: string; to: string }
 }
 
 export interface ToastInput {
@@ -16,6 +17,8 @@ export interface ToastInput {
   /** ms; 0 keeps it until dismissed */
   duration?: number
   action?: { label: string; onSelect: () => void }
+  /** Optional in-app link (e.g. "View memory"). */
+  link?: { label: string; to: string }
 }
 
 const toasts = ref<Toast[]>([])

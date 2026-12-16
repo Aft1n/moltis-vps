@@ -2,6 +2,9 @@
 import type { ChatMessage } from '~/api/chat'
 import { isHiddenTool } from '~/utils/tool-filter'
 import { buildRecap } from '~/utils/ephemeral'
+import { suggestFollowups } from '~/utils/followups'
+import { useFollowupsEnabled } from '~/composables/useFollowupsPref'
+import { useVariantsStore } from '~/stores/variants'
 
 interface Media { url: string; name?: string }
 interface Status { replying: boolean; thinking: boolean; thinkingText: string; retry: { at: number; inMs: number; rateLimited: boolean } | null }
@@ -16,9 +19,10 @@ const props = defineProps<{
   feedback?: boolean
 }>()
 const emit = defineEmits<{
-  loadOlder: []; retry: []; continue: []; share: []
+  loadOlder: []; retry: [msg: ChatMessage]; continue: []; share: []
   rewind: [msg: ChatMessage]; split: [msg: ChatMessage]; speak: [msg: ChatMessage, text?: string]; rate: [msg: ChatMessage, signal: 'positive' | 'negative']
   edit: [text: string]; dismiss: [id: string]; image: [url: string, all?: Media[]]; action: [text: string]; quote: [text: string, kind: 'reply' | 'ask' | 'memory']
+  card: [text: string]
   cancelQueued: [msg: ChatMessage]
 }>()
 
@@ -45,6 +49,34 @@ watch(() => props.messages.length, () => {
     primed = true
   }
 }, { immediate: true })
+
+const variants = useVariantsStore()
+const followupsOn = useFollowupsEnabled()
+const dismissedFollowups = ref<Record<string, true>>({})
+watch(() => props.sessionKey, () => { dismissedFollowups.value = {} })
+const followupsKey = (m: ChatMessage) => `${props.sessionKey}:${m.id}`
+// Suggested chips live under the latest completed assistant reply only.
+const lastAssistant = computed<ChatMessage | null>(() => {
+  if (props.status.replying) return null
+  const msgs = visibleMessages.value
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const m = msgs[i]!
+    if (m.role === 'tool') continue
+    return m.role === 'assistant' && !m.streaming && !m.aborted && variants.display(props.sessionKey, m).trim()
+      ? m : null
+  }
+  return null
+})
+const followups = computed<{ msgId: string; items: string[] } | null>(() => {
+  if (!followupsOn.value) return null
+  const m = lastAssistant.value
+  if (!m || dismissedFollowups.value[followupsKey(m)]) return null
+  const items = suggestFollowups(variants.display(props.sessionKey, m))
+  return items.length ? { msgId: m.id, items } : null
+})
+function dismissFollowups(m: ChatMessage) {
+  dismissedFollowups.value = { ...dismissedFollowups.value, [followupsKey(m)]: true }
+}
 
 const lastRetryable = computed(() => {
   for (let i = props.messages.length - 1; i >= 0; i--) {
@@ -210,7 +242,7 @@ defineExpose({ toBottom })
               :feedback="feedback"
               :busy="status.replying"
               :recap="recapFor(b.msg)"
-              @retry="emit('retry')"
+              @retry="emit('retry', b.msg)"
               @continue="emit('continue')"
               @share="emit('share')"
               @rewind="emit('rewind', b.msg)"
@@ -222,8 +254,36 @@ defineExpose({ toBottom })
               @image="(u, all) => emit('image', u, all)"
               @action="(t) => emit('action', t)"
               @quote="(t, k) => emit('quote', t, k)"
+              @card="(t) => emit('card', t)"
               @cancel-queued="emit('cancelQueued', b.msg)"
             />
+            <div
+              v-if="b.kind === 'one' && followups?.msgId === b.msg.id"
+              class="mt-1 flex flex-wrap items-center gap-1.5"
+              role="group"
+              aria-label="Suggested follow-ups"
+            >
+              <button
+                v-for="(item, fi) in followups.items"
+                :key="fi"
+                type="button"
+                class="press flex min-h-11 max-w-full items-center gap-1.5 rounded-pill bg-surface-2/60 px-3 py-1.5 text-left text-[13px] font-medium text-fg hover:bg-surface-2"
+                :title="item"
+                :aria-label="`Send follow-up: ${item}`"
+                @click="emit('action', item)"
+              >
+                <Icon name="lucide:arrow-up-right" class="size-3.5 shrink-0 text-accent" aria-hidden="true" />
+                <span class="truncate">{{ item }}</span>
+              </button>
+              <button
+                type="button"
+                class="press grid size-11 shrink-0 place-items-center rounded-pill text-faint hover:bg-surface-2 hover:text-fg"
+                aria-label="Dismiss suggested follow-ups"
+                @click="dismissFollowups(b.msg)"
+              >
+                <Icon name="lucide:x" class="size-3.5" aria-hidden="true" />
+              </button>
+            </div>
           </Motion>
         </template>
 

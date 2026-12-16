@@ -4,7 +4,8 @@ import { useSessions } from '~/api/sessions'
 import { useProjects } from '~/api/projects'
 import { useRoutines, cronExpr } from '~/api/routines'
 import { errMsg } from '~/api/shared'
-import { promptFromQuery, stripPromptQuery } from '~/utils/chatAction'
+import { hasShareQuery, promptFromQuery, shareFromQuery, stripPromptQuery, stripShareQuery } from '~/utils/chatAction'
+import ReminderSheet from '~/components/reminders/ReminderSheet.vue'
 
 useHead({ title: 'New chat' })
 const chat = useChatStore()
@@ -39,7 +40,7 @@ const sending = ref(false)
 const composer = useTemplateRef<{ focus: () => void }>('composer')
 
 const tourDone = useLocalStorage('moltis-tour-done', false)
-onMounted(() => { if (!tourDone.value && !promptFromQuery(route.query)) navigateTo('/welcome') })
+onMounted(() => { if (!tourDone.value && !promptFromQuery(route.query) && !hasShareQuery(route.query)) navigateTo('/welcome') })
 
 // ── default-chat actions ──
 // These only exist on "/", the entry surface of the pinned Assistant chat.
@@ -93,6 +94,8 @@ async function createWeekly() {
     toast.error("Couldn't create the routine", errMsg(e))
   } finally { savingRoutine.value = false }
 }
+
+const reminderOpen = ref(false)
 
 const projectOpen = ref(false)
 const projectDraft = reactive({ label: '', goal: '' })
@@ -166,6 +169,19 @@ function send() {
   }
   start(async (k) => { await useAgentOnce(k); await chat.send(payload) })
 }
+// First-turn paths can arrive before the socket finishes connecting on a cold load: wait briefly so the
+// turn goes through the normal send instead of being treated as offline.
+async function socketReady(timeoutMs = 4000): Promise<boolean> {
+  if (!online.value) return false
+  const started = Date.now()
+  while (Date.now() - started < timeoutMs) {
+    if (conn.status === 'connected') return true
+    if (conn.status === 'unauthorized') return false
+    await new Promise((r) => setTimeout(r, 100))
+  }
+  return conn.status === 'connected'
+}
+
 // `?q=` / `?prompt=` opens a fresh chat and sends its first turn once, then the chat page takes over.
 let promptTaken = ''
 async function consumePromptQuery() {
@@ -175,7 +191,7 @@ async function consumePromptQuery() {
   if (promptTaken === stamp) return
   promptTaken = stamp
   await navigateTo({ path: '/', query: stripPromptQuery(route.query), hash: route.hash }, { replace: true })
-  if (online.value && conn.status === 'connected') {
+  if (await socketReady()) {
     await start(async (k) => { await useAgentOnce(k); await chat.send({ text: prompt, sessionKey: k }) })
     return
   }
@@ -189,10 +205,48 @@ async function consumePromptQuery() {
     await navigateTo(`/c/${encodeURIComponent(key)}`)
   } finally { sending.value = false }
 }
-onMounted(() => { void consumePromptQuery() })
+// PWA share target lands on `/?title=&text=&url=`: prefill the composer instead of auto-sending,
+// unless the local setting `moltis-share-autosend` is on. `?q=` keeps its auto-send first-turn flow.
+const SHARE_AUTOSEND_KEY = 'moltis-share-autosend'
+let shareTaken = ''
+async function consumeShareQuery() {
+  if (!hasShareQuery(route.query)) return
+  const content = shareFromQuery(route.query)
+  const stamp = `${route.fullPath}|${content}`
+  if (shareTaken === stamp) return
+  shareTaken = stamp
+  await navigateTo({ path: '/', query: stripShareQuery(route.query), hash: route.hash }, { replace: true })
+  if (!content) return
+  let autosend = false
+  try { autosend = localStorage.getItem(SHARE_AUTOSEND_KEY) === '1' } catch { /* private mode */ }
+  text.value = content
+  if (!autosend) {
+    nextTick(() => composer.value?.focus?.())
+    return
+  }
+  if (await socketReady()) {
+    await start(async (k) => { await useAgentOnce(k); await chat.send({ text: content, sessionKey: k }) })
+    text.value = ''
+    return
+  }
+  const key = `session:${crypto.randomUUID()}`
+  crew.stamp(key, baseAgent.value)
+  sending.value = true
+  try {
+    const outcome = await chat.send({ text: content, sessionKey: key, newSession: true, agentId: mentionAgent.value || undefined })
+    if (outcome === 'failed') { toast.error("Couldn't send it", 'The shared content was not queued.'); return }
+    text.value = ''
+    await navigateTo(`/c/${encodeURIComponent(key)}`)
+  } finally { sending.value = false }
+}
+onMounted(() => { void consumePromptQuery(); void consumeShareQuery() })
 watch(() => route.query.q ?? route.query.prompt, () => {
   if (!promptFromQuery(route.query)) { promptTaken = ''; return }
   void consumePromptQuery()
+})
+watch(() => [route.query.title, route.query.text, route.query.url], () => {
+  if (!hasShareQuery(route.query)) { shareTaken = ''; return }
+  void consumeShareQuery()
 })
 
 function steer() {
@@ -232,8 +286,11 @@ function command(action: string) {
 
 <template>
   <div class="relative flex h-full flex-col">
-    <div class="scroll-y flex min-h-0 flex-1 flex-col py-8">
-      <div class="chat-col chat-pad my-auto">
+    <div class="scroll-y flex min-h-0 flex-1 flex-col py-4 sm:py-6">
+      <div class="chat-col chat-pad shrink-0 pb-2">
+        <HomeTodayCard origin-session-key="main" />
+      </div>
+      <div class="chat-col chat-pad flex flex-1 flex-col justify-center py-4 sm:py-8">
         <ChatEmptyState :orb-state="orbState" :level="voiceLevel" :agent-name="agentName" :agent-id="baseAgent" :user-name="userName" @pick="pick">
           <template #extras>
             <div class="mt-5 flex max-w-xl flex-wrap justify-center gap-2">
@@ -242,6 +299,9 @@ function command(action: string) {
               </button>
               <button type="button" class="press inline-flex h-10 items-center gap-1.5 rounded-pill border border-line bg-surface/70 px-3.5 text-[13.5px] text-muted hover:border-line-strong hover:text-fg" @click="openRoutine">
                 <Icon name="lucide:alarm-clock" class="size-4" aria-hidden="true" />Weekly routine
+              </button>
+              <button type="button" class="press inline-flex h-10 items-center gap-1.5 rounded-pill border border-line bg-surface/70 px-3.5 text-[13.5px] text-muted hover:border-line-strong hover:text-fg" @click="reminderOpen = true">
+                <Icon name="lucide:bell-ring" class="size-4" aria-hidden="true" />Remind me
               </button>
               <button type="button" class="press inline-flex h-10 items-center gap-1.5 rounded-pill border border-line bg-surface/70 px-3.5 text-[13.5px] text-muted hover:border-line-strong hover:text-fg" @click="openProject">
                 <Icon name="lucide:folder-kanban" class="size-4" aria-hidden="true" />New project
@@ -301,5 +361,7 @@ function command(action: string) {
         <UiButton variant="solid" icon="lucide:folder-kanban" :loading="savingProject" :disabled="!projectDraft.label.trim()" @click="createProject">Create project</UiButton>
       </div>
     </UiSheet>
+
+    <ReminderSheet v-model:open="reminderOpen" origin-session-key="main" :prefill="text" />
   </div>
 </template>

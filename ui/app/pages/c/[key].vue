@@ -1,19 +1,25 @@
 <script setup lang="ts">
 import { onBeforeRouteLeave } from 'vue-router'
-import type { ChatMessage } from '~/api/chat'
+import { fetchHistory, type ChatMessage } from '~/api/chat'
 import { useProjects } from '~/api/projects'
 import { useRoutines, cronExpr, SCHEDULE_PRESETS, TIMED_PRESETS } from '~/api/routines'
 import { useModels, parseModelId, withReasoning } from '~/api/models'
 import { useSessions } from '~/api/sessions'
+import { useMemory } from '~/api/memory'
 import { errMsg } from '~/api/shared'
 import { deriveActivity, deriveArtifacts } from '~/utils/activity'
-import { retainedHasMedia, rewindConfirmText, rewindPatch, rewindPlan, rewindPoint } from '~/utils/rewind'
+import { retainedHasMedia, rewindConfirmText, rewindPatch, rewindPlan, rewindPoint, undoForkPoint } from '~/utils/rewind'
+import { findUndoHistoryIndex, undoDecision } from '~/utils/undo'
+import { useVariantsStore } from '~/stores/variants'
 import { chatMedia, mediaList } from '~/utils/media'
 import type { BrowserHandoffRequest } from '~/composables/useBrowserHandoff'
 import { PORTAL_CHANNEL, useBrowserHandoff } from '~/composables/useBrowserHandoff'
 import { useGenResolved } from '~/composables/useGenResolved'
 import { useChatAction } from '~/composables/useChatAction'
 import { promptFromQuery, stripPromptQuery } from '~/utils/chatAction'
+import ReminderSheet from '~/components/reminders/ReminderSheet.vue'
+import { useNeedsInbox } from '~/composables/useNeedsInbox'
+import { copyTextAsCard } from '~/utils/shareCard'
 
 const route = useRoute()
 const chat = useChatStore()
@@ -22,6 +28,9 @@ const toast = useToast()
 const { confirm } = useConfirm()
 const { choices } = useModels()
 const sessions = useSessions()
+const memory = useMemory()
+const variants = useVariantsStore()
+const { count: needsCount, openInbox } = useNeedsInbox()
 
 const key = computed(() => decodeURIComponent(String(route.params.key ?? 'main')))
 const session = computed(() => sessions.sessions.value.find((s) => s.key === key.value))
@@ -29,7 +38,12 @@ const title = computed(() => key.value === 'main' ? 'Launchpad' : session.value?
 useHead({ title })
 
 let opening: Promise<void> = Promise.resolve()
+let lastUndoToast: number | null = null
+let undoToastTimer: ReturnType<typeof setTimeout> | null = null
 watch(key, (k) => {
+  void variants.load(k)
+  if (lastUndoToast !== null) { toast.dismiss(lastUndoToast); lastUndoToast = null }
+  if (undoToastTimer) { clearTimeout(undoToastTimer); undoToastTimer = null }
   // Always open: on a cold boot activeKey already defaults to `main`, so a guard here skipped loading it.
   opening = chat.open(k).then(() => {}, (e) => { toast.error("Couldn't open this chat", errMsg(e)) })
 }, { immediate: true })
@@ -193,6 +207,9 @@ async function createProjectAndAssign() {
   finally { savingProject.value = false }
 }
 
+// One-shot reminder creation from this chat.
+const reminderOpen = ref(false)
+
 // Turn this chat into a routine (a scheduled follow-up in the same session).
 const routineOpen = ref(false)
 const routineDraft = reactive({ name: '', preset: 'daily', time: '09:00', every: 30, prompt: '' })
@@ -230,11 +247,48 @@ function applyModel(base: string | null, e: string) {
   chat.setModel(base ? withReasoning(base, e) : '', key.value).catch((err) => toast.error("Couldn't switch model", errMsg(err)))
 }
 
+/** Explicit "Save to memory": writes the fact (with chat provenance) to the memory timeline file. */
+async function remember(raw: string) {
+  const fact = raw.trim()
+  if (!fact) return
+  try {
+    const entry = await memory.addTimelineEntry({ text: fact, chat: { key: key.value, title: title.value }, at: Date.now() })
+    toast.push({
+      title: 'Saved to memory',
+      text: fact.length > 90 ? `${fact.slice(0, 89)}…` : fact,
+      tone: 'success',
+      duration: 8000,
+      action: {
+        label: 'Undo',
+        onSelect: () => {
+          void memory.removeTimelineEntry(entry.id)
+            .then(() => toast.success('Removed from memory'))
+            .catch((e) => toast.error("Couldn't undo that", errMsg(e)))
+        },
+      },
+      link: { label: 'View memory', to: '/memory' },
+    })
+  } catch (e) {
+    toast.error("Couldn't save to memory", errMsg(e))
+  }
+}
 function quoteInto(quotedText: string, kind: 'reply' | 'ask' | 'memory') {
+  if (kind === 'memory') { void remember(quotedText); return }
   const quoted = quotedText.split('\n').map((l) => `> ${l}`).join('\n')
-  const prefix = kind === 'memory' ? `Remember this:\n\n${quoted}\n\n` : kind === 'ask' ? `${quoted}\n\nQuestion: ` : `${quoted}\n\n`
+  const prefix = kind === 'ask' ? `${quoted}\n\nQuestion: ` : `${quoted}\n\n`
   text.value = prefix + text.value
   nextTick(() => composer.value?.focus?.())
+}
+async function copyCard(raw: string) {
+  const body = (raw ?? '').trim()
+  if (!body) return
+  try {
+    const outcome = await copyTextAsCard(body, { title: title.value, subtitle: agentName.value })
+    if (outcome === 'copied') toast.success('Card copied', 'Pasted as an image.')
+    else toast.success('Card downloaded', 'Clipboard images are unavailable here, so it was saved as a PNG.')
+  } catch (e) {
+    toast.error("Couldn't make a card", errMsg(e))
+  }
 }
 const action = useChatAction()
 async function quickSend(text: string) {
@@ -265,7 +319,27 @@ async function consumePromptQuery() {
   const sent = await action.sendToChat(prompt, { sessionKey: k, beforeSend: bindAgent })
   if (sent) nextTick(() => list.value?.toBottom())
 }
-onMounted(() => { void consumePromptQuery() })
+const COMPOSER_RESTORE_PREFIX = 'moltis:composer-restore:'
+function stashComposerRestore(sessionKey: string, t: string) {
+  try { sessionStorage.setItem(COMPOSER_RESTORE_PREFIX + sessionKey, t) } catch { /* private mode */ }
+}
+function takeComposerRestore(sessionKey: string): string | null {
+  try {
+    const k = COMPOSER_RESTORE_PREFIX + sessionKey
+    const v = sessionStorage.getItem(k)
+    if (v !== null) { sessionStorage.removeItem(k); return v }
+  } catch { /* private mode */ }
+  return null
+}
+onMounted(() => {
+  void consumePromptQuery()
+  // Route keys include the chat id, so a rewind/undo replacement mounts a fresh page instance.
+  const restored = takeComposerRestore(key.value)
+  if (restored !== null) {
+    text.value = restored
+    nextTick(() => composer.value?.focus?.())
+  }
+})
 watch(() => route.query.q ?? route.query.prompt, () => {
   if (!promptFromQuery(route.query)) { lastPromptConsumed = ''; return }
   void consumePromptQuery()
@@ -281,7 +355,9 @@ async function send() {
   list.value?.toBottom()
   try {
     if (!await bindAgent()) return
-    await chat.send(payload)
+    let sent: ChatMessage | undefined
+    const outcome = await chat.send({ ...payload, onMessage: (m) => { sent = m } })
+    if (outcome !== 'failed' && sent) offerUndo(sent, payload.text, key.value)
     if (pendingProject.value) {
       await sessions.organizeSession(key.value, { projectId: pendingProject.value })
       pendingProject.value = ''
@@ -349,6 +425,32 @@ async function splitFrom(m: ChatMessage) {
     await navigateTo(`/c/${encodeURIComponent(k)}`)
   })
 }
+async function applyFork(oldKey: string, newKey: string, label: string, old = session.value) {
+  let patched = false
+  let patchError = ''
+  try {
+    await sessions.patch(newKey, rewindPatch(old, label))
+    patched = true
+  } catch (e) {
+    patchError = errMsg(e)
+  }
+  let deleted = false
+  let deleteError = ''
+  if (patched) {
+    try {
+      await sessions.remove(oldKey)
+      deleted = true
+    } catch (e) {
+      deleteError = errMsg(e)
+    }
+  }
+  await variants.copySession(oldKey, newKey)
+  await variants.removeSession(oldKey)
+  await sessions.refresh({ silent: true })
+  await navigateTo(`/c/${encodeURIComponent(newKey)}`, { replace: true })
+  return { patched, deleted, deleteError, patchError }
+}
+
 async function rewindTo(m: ChatMessage) {
   const localTotal = chat.messages.reduce((n, x) => Math.max(n, (x.historyIndex ?? -1) + 1), 0)
   const plan = rewindPlan(m, chat.view.total ?? session.value?.messageCount ?? (localTotal || null))
@@ -366,28 +468,131 @@ async function rewindTo(m: ChatMessage) {
     const old = session.value
     const label = old?.label?.trim() || title.value
     const newKey = await chat.rewindTo(m, label)
-    let patched = false
-    try {
-      await sessions.patch(newKey, rewindPatch(old, label))
-      patched = true
-    } catch (e) {
-      toast.error("Rewound, but settings didn't carry over", `The old chat was kept. ${errMsg(e)}`)
-    }
-    let deleted = false
-    let deleteError = ''
-    if (patched) {
-      try {
-        await sessions.remove(oldKey)
-        deleted = true
-      } catch (e) {
-        deleteError = errMsg(e)
-      }
-    }
-    await sessions.refresh({ silent: true })
-    await navigateTo(`/c/${encodeURIComponent(newKey)}`, { replace: true })
+    const res = await applyFork(oldKey, newKey, label, old)
     nextTick(() => window.dispatchEvent(new CustomEvent('moltis:focus-composer')))
-    if (deleted) toast.success('Rewound', `${plan.dropped} later message${plan.dropped === 1 ? '' : 's'} deleted.`)
-    else if (patched) toast.error("The old chat couldn't be deleted", `${deleteError}. Both chats are still available; your rewound copy is open.`)
+    if (res.patchError) toast.error("Rewound, but settings didn't carry over", `The old chat was kept. ${res.patchError}`)
+    if (res.deleted) toast.success('Rewound', `${plan.dropped} later message${plan.dropped === 1 ? '' : 's'} deleted.`)
+    else if (res.patched) toast.error("The old chat couldn't be deleted", `${res.deleteError}. Both chats are still available; your rewound copy is open.`)
+  })
+}
+
+function restoreComposer(t: string) {
+  text.value = t
+  nextTick(() => composer.value?.focus?.())
+}
+
+function offerUndo(msg: ChatMessage, restore: string, sessionKey: string) {
+  if (lastUndoToast !== null) toast.dismiss(lastUndoToast)
+  if (undoToastTimer) clearTimeout(undoToastTimer)
+  const id = toast.push({
+    title: 'Message sent',
+    text: 'Undo within 5 seconds.',
+    duration: 5000,
+    action: { label: 'Undo', onSelect: () => { void undoSend(msg, restore, sessionKey) } },
+  })
+  lastUndoToast = id
+  undoToastTimer = setTimeout(() => { if (lastUndoToast === id) lastUndoToast = null }, 5000)
+}
+
+async function undoSend(msg: ChatMessage, restore: string, sessionKey: string) {
+  const decision = undoDecision(msg, chat.views[sessionKey]?.messages ?? [])
+  if (decision === 'cancel-outbox') {
+    if (msg.outboxId) chat.cancelOutbox(msg.outboxId)
+    restoreComposer(restore)
+    return
+  }
+  if (decision === 'cancel-queued') {
+    try {
+      await chat.cancelQueued(sessionKey)
+    } catch (e) {
+      toast.error("Couldn't undo", errMsg(e))
+      return
+    }
+    restoreComposer(restore)
+    return
+  }
+  if (decision === 'stop') {
+    try {
+      await chat.abort(sessionKey)
+    } catch (e) {
+      toast.error("Couldn't stop the reply", errMsg(e))
+      return
+    }
+    toast.info('Stopped', 'The reply had already started, so your message stays in the chat.')
+    return
+  }
+  try {
+    await chat.abort(sessionKey).catch(() => {})
+    let idx = undoForkPoint(msg)
+    if (idx === null) {
+      const page = await fetchHistory(sessionKey, { limit: 120 })
+      idx = findUndoHistoryIndex(page.history, { seq: msg.seq, runId: msg.runId, text: msg.text })
+    }
+    if (idx === null) {
+      chat.removeLocal(sessionKey, msg.id)
+      restoreComposer(restore)
+      toast.success('Message undone', 'Your text is back in the composer.')
+      return
+    }
+    const old = session.value
+    const label = old?.label?.trim() || title.value
+    const newKey = await chat.rewindAt(idx, label)
+    stashComposerRestore(newKey, restore)
+    const res = await applyFork(sessionKey, newKey, label, old)
+    if (res.patchError) toast.error("Undone, but settings didn't carry over", `The old chat was kept. ${res.patchError}`)
+    if (res.deleted) toast.success('Message undone', 'Your text is back in the composer.')
+    else if (res.patched) toast.error("The old chat couldn't be deleted", `${res.deleteError}. Both chats are still available; your undone copy is open.`)
+  } catch (e) {
+    toast.error("Couldn't undo the send", errMsg(e))
+  }
+}
+
+function retryMessage(m: ChatMessage) {
+  if (m.role === 'assistant') return regenerate(m)
+  return run(`Couldn't retry`, () => chat.retry('again'))
+}
+
+async function waitForRegeneratedReply(sessionKey: string, afterIndex: number, timeoutMs = 60_000): Promise<ChatMessage | null> {
+  const end = Date.now() + timeoutMs
+  while (Date.now() < end) {
+    const v = chat.views[sessionKey]
+    const msgs = v?.messages ?? []
+    const reply = msgs.findLast((x) => x.role === 'assistant' && !x.streaming && x.historyIndex !== undefined && x.historyIndex > afterIndex && x.text.trim())
+    if (reply && !chat.statusOf(sessionKey).replying) return reply
+    const last = msgs.at(-1)
+    if (!chat.statusOf(sessionKey).replying && last?.role === 'error') return null
+    await new Promise((r) => setTimeout(r, 100))
+  }
+  return null
+}
+
+async function regenerate(m: ChatMessage) {
+  const k = key.value
+  if (status.value.replying) return
+  const msgs = chat.messages
+  const idx = msgs.findIndex((x) => x.id === m.id)
+  const user = idx > 0 ? msgs.slice(0, idx).findLast((x) => x.role === 'user') : undefined
+  const forkPoint = user?.historyIndex
+  // No persisted user turn to fork from: fall back to the plain canned retry.
+  if (!user || forkPoint === undefined || m.historyIndex === undefined) {
+    run(`Couldn't retry`, () => chat.retry('again'))
+    return
+  }
+  const oldText = variants.display(k, m)
+  const prev = variants.get(k, m)?.variants ?? [oldText]
+  const old = session.value
+  const label = old?.label?.trim() || title.value
+  run("Couldn't regenerate", async () => {
+    const newKey = await chat.rewindAt(forkPoint, label)
+    await applyFork(k, newKey, label, old)
+    await nextTick()
+    await opening
+    if (!await bindAgent()) return
+    const ok = await action.sendToChat(user.text, { sessionKey: newKey })
+    if (!ok) return
+    const reply = await waitForRegeneratedReply(newKey, forkPoint)
+    if (!reply) return
+    await variants.regenerate(newKey, reply, prev, reply.text)
   })
 }
 async function shareChat(visibility: 'public' | 'private' = 'public') {
@@ -454,14 +659,18 @@ async function suggestName() {
 }
 
 const menu = computed(() => [
+  { label: needsCount.value ? `Needs you · ${needsCount.value}` : 'Needs you', icon: 'lucide:inbox', onSelect: openInbox },
+  'divider' as const,
   { label: 'Rename chat', icon: 'lucide:pencil', onSelect: startRename },
   { label: projectOf.value ? 'Change project' : 'Add to project', icon: 'lucide:folder-kanban', onSelect: () => { projectOpen.value = true } },
+  { label: 'Remind me', icon: 'lucide:bell-ring', onSelect: () => { reminderOpen.value = true } },
   { label: 'Make a routine', icon: 'lucide:alarm-clock', onSelect: openRoutine },
   { label: 'Split chat', icon: 'lucide:split', onSelect: splitSession },
   { label: 'Share link', icon: 'lucide:share', onSelect: () => shareChat('public') },
   { label: 'Share privately', icon: 'lucide:lock', onSelect: () => shareChat('private') },
   { label: 'Summarise to save memory', icon: 'lucide:shrink', onSelect: () => run("Couldn't compact", () => chat.compact()) },
   { label: 'Export as Markdown', icon: 'lucide:download', onSelect: exportChat },
+  { label: 'Export as PDF', icon: 'lucide:printer', onSelect: () => navigateTo({ path: `/export/${encodeURIComponent(key.value)}`, query: { print: '1' } }) },
   'divider' as const,
   { label: 'Clear messages', icon: 'lucide:eraser', danger: true, onSelect: clearChat },
   ...(key.value !== 'main' ? [{ label: 'Delete chat', icon: 'lucide:trash-2', danger: true, onSelect: deleteChat }] : []),
@@ -530,6 +739,10 @@ function openImage(url: string, all?: { url: string; name?: string }[]) {
         <UiMenu :items="menu" label="Chat options" />
       </div>
     </header>
+
+    <div v-if="key === 'main'" class="chat-col chat-pad shrink-0 pt-2">
+      <HomeTodayCard class="w-full" origin-session-key="main" />
+    </div>
 
     <UiDialog v-model:open="renameOpen" title="Rename chat" description="This name shows in your chat list.">
       <form id="rename-chat" class="flex flex-col gap-3" @submit.prevent="saveRename">
@@ -635,7 +848,7 @@ function openImage(url: string, all?: { url: string; name?: string }[]) {
       :loading-older="view?.loadingOlder"
       :feedback="chat.feedbackEnabled"
       @load-older="chat.loadOlder()"
-      @retry="run(`Couldn't retry`, () => chat.retry('again'))"
+      @retry="retryMessage"
       @continue="run(`Couldn't continue`, () => chat.continueRun())"
       @share="shareChat()"
       @rewind="rewindTo"
@@ -648,10 +861,21 @@ function openImage(url: string, all?: { url: string; name?: string }[]) {
       @cancel-queued="(m) => chat.cancelOutbox(m.outboxId!)"
           @action="quickSend"
           @quote="quoteInto"
+          @card="copyCard"
     />
 
     <div class="chat-col chat-pad shrink-0 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-5">
       <ChatRoutineStrip v-if="key === 'main'" />
+      <div class="mb-1.5 flex items-center gap-1.5 px-1">
+        <button
+          type="button"
+          class="press inline-flex h-7 items-center gap-1.5 rounded-pill border border-line bg-surface/70 px-2.5 text-[12px] font-medium text-muted transition-colors hover:border-line-strong hover:text-fg"
+          aria-label="Remind me"
+          @click="reminderOpen = true"
+        >
+          <Icon name="lucide:bell-ring" class="size-3.5" aria-hidden="true" />Remind me
+        </button>
+      </div>
       <ChatOutboxLine :session-key="key" />
       <Transition name="rise">
         <div v-if="chat.queue.length" class="mb-2 flex items-center justify-between gap-2 rounded-2xl bg-accent-soft px-3.5 py-2 text-[13px] text-accent">
@@ -685,6 +909,7 @@ function openImage(url: string, all?: { url: string; name?: string }[]) {
       />
     </div>
 
+    <ReminderSheet v-model:open="reminderOpen" :origin-session-key="key" :prefill="text" />
     <ChatApprovalSheet :approvals="chat.activeApprovals" @resolve="(id, ok) => run(`Couldn't answer`, () => chat.resolveApproval(id, ok ? 'approved' : 'denied'))" />
     <ChatLightbox v-model:open="lightbox.open" v-model:index="lightbox.index" :images="lightbox.images" />
   </div>

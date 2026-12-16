@@ -26,6 +26,8 @@ export interface CrewMember {
   preset: PresetSummary
   /** Set on team personas (coalitions). */
   team: TeamSpec | null
+  /** Tone preset id (from the soul metadata) when one is set. */
+  tone: string
   /** Soul + preset have been fetched; until then only name/emoji/theme are real. */
   loaded: boolean
 }
@@ -80,6 +82,7 @@ export const useCrew = createSharedComposable(() => {
       caps: capabilitiesOf(preset, team),
       preset,
       team,
+      tone: p?.meta.tone ?? '',
       loaded: !!p,
     }
   }))

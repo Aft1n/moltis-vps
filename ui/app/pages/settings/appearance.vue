@@ -17,7 +17,13 @@ const lean = useLocalStorage('moltis-entry-lean', true)
 const genUi = useLocalStorage<string>('moltis-genui', 'native')
 const genUiOn = ref(true)
 const officialRich = ref(false)
+const followupsOn = useFollowupsEnabled()
+const shareAutosend = ref(false)
 const btwSync = ref(false)
+function saveShareAutosend() {
+  try { localStorage.setItem('moltis-share-autosend', shareAutosend.value ? '1' : '0') } catch { /* private mode */ }
+  toast.success(shareAutosend.value ? 'Shared links open in chat' : 'Shared links wait in the composer', shareAutosend.value ? 'New shared links start a chat right away.' : 'Shared text lands in the composer so you can edit it first.')
+}
 function saveBtwSync() {
   setSidechatSync(btwSync.value)
   toast.success(btwSync.value ? 'Sidechats will sync' : 'Sidechats stay local', btwSync.value ? 'New sidechats use archived server sessions, visible on signed-in devices.' : 'Only this browser stores sidechats.')
@@ -38,6 +44,7 @@ onMounted(() => {
   try {
     genUiOn.value = localStorage.getItem('moltis-genui-enabled') !== '0'
     officialRich.value = localStorage.getItem('moltis-official-rich-replies') === '1'
+    shareAutosend.value = localStorage.getItem('moltis-share-autosend') === '1'
   } catch { /* private mode */ }
 })
 
@@ -94,6 +101,8 @@ const motionOptions = [
           ]" @update:model-value="saveGenUi" />
         </UiField>
         <UiSwitch v-model="officialRich" label="Official rich replies" description="Send richReplies: true with each message so Moltis v2 can emit its native reply directives. Ignored by v1 servers; off by default." @update:model-value="saveOfficialRich" />
+        <UiSwitch v-model="followupsOn" label="Suggested follow-ups" description="Auto shows up to 3 next-step chips under the latest reply; Off hides them." />
+        <UiSwitch v-model="shareAutosend" label="Open shared links in chat automatically" description="When you share a link to Moltis, send it as a new chat right away. Off puts the shared text in the composer so you can edit first." @update:model-value="saveShareAutosend" />
         <UiButton size="sm" variant="soft" icon="lucide:layout-gallery" to="/ui-preview">See every block in the UI gallery</UiButton>
         <p class="text-[12.5px] leading-relaxed text-faint">Install the <strong class="text-fg">rich-replies</strong> skill in your agent so it actually uses these blocks; the skill ships with this stack.</p>
       </UiCard>

@@ -24,5 +24,6 @@ const showTabs = computed(() => !route.path.startsWith('/c/'))
       <ShellTabBar v-if="showTabs" class="lg:hidden" />
     </div>
     <ShellInstallBanner />
+    <ShellCommandPalette />
   </div>
 </template>

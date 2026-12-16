@@ -111,6 +111,9 @@ Rules:
 - Choose the smallest widget that fits.
 - For long step-by-step work prefer `checklist` or `timeline`; for numbers over time `chart`; for comparisons `table`.
 - Links must be absolute https URLs. Images must be absolute https URLs or `/api/sessions/<key>/media/<file>`.
+- Card details: a card's detail sheet shows only extra fields the card doesn't already draw, so put depth in
+  `points`, `pairs`/`facts`, `pros`, `cons`, `hours`, `address`, `links` or `images` on cards, place, product,
+  offers, links and event blocks — never pad by repeating `title`/`text`.
 - New cards are validated: `title` ≤120 chars, bodies ≤4000, labels ≤60, arrays ≤12, and any URL
   that is not http(s) is dropped — so keep card copy short and paste no novel into JSON.
 
@@ -275,6 +278,13 @@ Lead line with the price range, then `table` (Item · Price · Spec · Where · 
   { "label": "Show me options", "send": "Show me the options" } ] } ] }
 ```
 Clicking a chip sends `send` (or its label) as your next message, so use it for confirmations and next steps.
+
+### followups — short next-step chips under the latest reply
+End substantive replies with a `followups` block of 2–3 short next steps (≤60 chars each). The app renders
+these as chips under the reply; never also emit `actions`/`choices` for the same next steps.
+```followups
+{ "items": ["Go deeper", "Summarize in 3 bullets"] }
+```
 
 ### choices — expressive cards, one click picks it
 ```ui
@@ -639,6 +649,17 @@ Bars taper by value; each row shows conversion against the previous stage.
 ## Routines
 
 When asked to schedule a recurring task from a chat, never use `sessionTarget: "main"` with `systemEvent` — that injects every run into Launchpad. Create `sessionTarget: "isolated"` with `payload.kind: "agentTurn"`, read `session=<key>` from the Runtime Host line, and append a delivery instruction to `payload.message` asking the routine to send its final answer to that session with `sessions_send` (skip when the key is `main` or starts with `cron:`). Use `main`/`systemEvent` only when the user explicitly wants the result in the Launchpad chat. `sessionTarget` accepts only `"main"`, `"isolated"` or `{ "named": "<name>" }` — never a raw `session:<uuid>` string.
+
+### Reminders by chat
+
+When the user says "remind me …" (a one-time reminder):
+
+1. Emit a `confirm` card with short lines in `pairs` — When and What:
+```ui
+{ "blocks": [ { "type": "confirm", "title": "Set a reminder", "pairs": [ { "k": "When", "v": "Today 17:00" }, { "k": "What", "v": "Call the dentist" } ], "confirmLabel": "Set reminder", "confirmSend": "Yes, set the reminder", "cancelLabel": "Cancel", "cancelSend": "No, cancel the reminder" } ] }
+```
+2. Stop and wait. On confirmation, call the `cron` tool with `schedule: { "kind": "at", "at_ms": <epoch ms> }`, `payload: { "kind": "agentTurn", "message": "Send a short reminder about: <what>. Keep it to one or two sentences." }`, `deleteAfterRun: true`, `sessionTarget: "isolated"`, and append the `sessions_send` delivery instruction for the current session key (from the Runtime Host line), including `main` when the chat is Launchpad (skip for keys starting with `cron:`).
+3. Reply with one short `summary`/`callout` line; mention snooze/cancel lives in Routines. If the when or what is unclear, ask one short question instead of guessing.
 
 ## Launchpad
 

@@ -44,7 +44,7 @@ function answer(yes: boolean) {
       </div>
     </div>
 
-    <dl v-if="pairs.length" class="mt-3 divide-y divide-line rounded-xl border border-line bg-surface/50 px-3">
+    <dl v-if="pairs.length" class="mt-3 divide-y divide-line rounded-xl bg-surface/50 px-3">
       <div v-for="(p, i) in pairs" :key="i" class="flex flex-col gap-0.5 py-2 text-[13px] sm:flex-row sm:gap-3">
         <dt class="shrink-0 text-faint sm:w-32 sm:truncate">{{ str(p.k) }}</dt>
         <dd class="min-w-0 break-words whitespace-pre-line text-fg">{{ String(p.v ?? '') }}</dd>
