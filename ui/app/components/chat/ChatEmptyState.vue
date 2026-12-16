@@ -9,16 +9,17 @@ const greeting = (() => {
   return h < 5 ? 'Still up' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'
 })()
 const SUGGESTIONS = [
-  { label: 'Plan my week', text: 'Help me plan my week. Ask me a few questions first.' },
-  { label: 'Explain it simply', text: 'Explain something to me like I am curious but new to it: ' },
-  { label: 'Draft a message', text: 'Help me write a friendly message to ' },
+  { icon: 'lucide:calendar-days', label: 'Plan my week', text: 'Help me plan my week. Ask me a few questions first.' },
+  { icon: 'lucide:lightbulb', label: 'Explain it simply', text: 'Explain something to me like I am curious but new to it: ' },
+  { icon: 'lucide:mail', label: 'Draft a message', text: 'Help me write a friendly message to ' },
+  { icon: 'lucide:sparkles', label: 'What can you do?', text: 'What can you do for me? Show me a few surprising things.' },
 ]
 
 const crew = useCrew()
 const agent = computed(() => (props.agentId ? crew.byId(props.agentId) : undefined))
-const suggestions = computed(() => (agent.value?.starters.length
-  ? agent.value.starters.slice(0, 3).map((s) => ({ label: s.length > 48 ? `${s.slice(0, 48)}…` : s, text: s }))
-  : SUGGESTIONS))
+const suggestions = computed(() => agent.value?.starters.length
+  ? agent.value.starters.slice(0, 4).map((s) => ({ icon: 'lucide:corner-down-right', label: s.length > 48 ? `${s.slice(0, 48)}…` : s, text: s }))
+  : SUGGESTIONS)
 </script>
 
 <template>
@@ -42,17 +43,21 @@ const suggestions = computed(() => (agent.value?.starters.length
       </h1>
       <p class="mt-1 text-[15px] text-muted">What's on your mind?</p>
     </template>
-    <div class="mt-5 flex w-full max-w-sm flex-col gap-0.5">
-      <button
-        v-for="s in suggestions"
+    <slot name="extras" />
+    <div class="mt-7 flex max-w-xl flex-wrap justify-center gap-2">
+      <Motion
+        v-for="(s, i) in suggestions"
         :key="s.text"
+        as="button"
         type="button"
-        class="press flex min-h-11 w-full items-center gap-2.5 rounded-xl px-3 text-left text-[14px] text-muted transition-colors hover:bg-surface-2 hover:text-fg"
+        class="press inline-flex h-11 max-w-full items-center gap-2 rounded-pill border border-line/50 bg-surface/30 px-4 text-[15px] text-faint transition-colors hover:border-line-strong hover:bg-surface-2 hover:text-fg"
+        :initial="{ opacity: 0, y: 14 }"
+        :animate="{ opacity: 1, y: 0 }"
+        :transition="{ delay: 0.2 + i * 0.045, type: 'spring', stiffness: 380, damping: 26 }"
         @click="emit('pick', s.text)"
       >
-        <Icon name="lucide:arrow-right" class="size-3.5 shrink-0 text-faint" aria-hidden="true" /><span class="truncate">{{ s.label }}</span>
-      </button>
+        <Icon :name="s.icon" class="size-4 shrink-0 opacity-70" aria-hidden="true" /><span class="truncate">{{ s.label }}</span>
+      </Motion>
     </div>
-    <slot name="extras" />
   </div>
 </template>

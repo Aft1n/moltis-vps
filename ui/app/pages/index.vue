@@ -199,29 +199,28 @@ function command(action: string) {
   if (action === 'new') text.value = ''
   else toast.info('Start chatting first', 'That command works inside a conversation.')
 }
-const startItems = [
-  { label: 'New themed chat', icon: 'lucide:sparkles', onSelect: openThemed },
-  { label: 'Weekly routine', icon: 'lucide:alarm-clock', onSelect: openRoutine },
-  { label: 'New project', icon: 'lucide:folder-kanban', onSelect: openProject },
-]
 </script>
 
 <template>
   <div class="relative flex h-full flex-col">
-    <div class="scroll-y flex min-h-0 flex-1 flex-col justify-center py-8">
-      <ChatEmptyState :orb-state="orbState" :level="voiceLevel" :agent-name="agentName" :agent-id="baseAgent" :user-name="userName" @pick="pick">
-        <template #extras>
-          <div class="mt-3 flex justify-center">
-            <UiMenu :items="startItems" align="center" label="Start something">
-              <template #trigger>
-                <button type="button" class="press inline-flex h-11 items-center gap-1.5 rounded-pill px-3 text-[13px] font-medium text-muted hover:bg-surface-2 hover:text-fg">
-                  Start something<Icon name="lucide:chevron-down" class="size-3.5" aria-hidden="true" />
-                </button>
-              </template>
-            </UiMenu>
-          </div>
-        </template>
-      </ChatEmptyState>
+    <div class="scroll-y flex min-h-0 flex-1 flex-col py-8">
+      <div class="my-auto">
+        <ChatEmptyState :orb-state="orbState" :level="voiceLevel" :agent-name="agentName" :agent-id="baseAgent" :user-name="userName" @pick="pick">
+          <template #extras>
+            <div class="mt-5 flex max-w-xl flex-wrap justify-center gap-2">
+              <button type="button" class="press inline-flex h-10 items-center gap-1.5 rounded-pill border border-line bg-surface/70 px-3.5 text-[13.5px] text-muted hover:border-line-strong hover:text-fg" @click="openThemed">
+                <Icon name="lucide:sparkles" class="size-4" aria-hidden="true" />New themed chat
+              </button>
+              <button type="button" class="press inline-flex h-10 items-center gap-1.5 rounded-pill border border-line bg-surface/70 px-3.5 text-[13.5px] text-muted hover:border-line-strong hover:text-fg" @click="openRoutine">
+                <Icon name="lucide:alarm-clock" class="size-4" aria-hidden="true" />Weekly routine
+              </button>
+              <button type="button" class="press inline-flex h-10 items-center gap-1.5 rounded-pill border border-line bg-surface/70 px-3.5 text-[13.5px] text-muted hover:border-line-strong hover:text-fg" @click="openProject">
+                <Icon name="lucide:folder-kanban" class="size-4" aria-hidden="true" />New project
+              </button>
+            </div>
+          </template>
+        </ChatEmptyState>
+      </div>
     </div>
     <div class="mx-auto w-full max-w-3xl shrink-0 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-6">
       <ChatComposer

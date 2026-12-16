@@ -5,7 +5,7 @@ import { createReusableTemplate } from '@vueuse/core'
 import type { CrewMember } from '~/composables/useCrew'
 import { TEAM_MODES } from '~/utils/crew'
 
-const props = withDefaults(defineProps<{ sessionKey?: string; modelValue?: string; chip?: boolean }>(), { chip: false })
+const props = defineProps<{ sessionKey?: string; modelValue?: string }>()
 const emit = defineEmits<{ 'update:modelValue': [id: string] }>()
 
 const crew = useCrew()
@@ -67,7 +67,6 @@ const teamLine = (m: CrewMember) => `Team of ${m.team?.members.length ?? 0} · $
 
 onClickOutside(pop, () => { if (open.value && !mobile.value) close(false) }, { ignore: [trigger] })
 useEventListener('resize', () => { if (open.value && !mobile.value) close(false) })
-defineExpose({ open: show, close })
 </script>
 
 <template>
@@ -124,16 +123,16 @@ defineExpose({ open: show, close })
     <button
       ref="trigger"
       type="button"
-      :class="['press flex h-11 min-w-0 items-center gap-1 rounded-pill text-[13px] font-medium text-muted hover:bg-surface-3 hover:text-fg', chip ? 'max-w-32 pr-1.5 pl-1' : 'max-w-44 gap-1.5 pr-2.5 pl-1.5']"
+      class="press flex h-9 min-w-0 max-w-44 items-center gap-1.5 rounded-pill pr-2.5 pl-1.5 text-[13px] font-medium text-muted hover:bg-surface-2 hover:text-fg"
       :aria-label="`Answering: ${activeName}. Change who answers`"
       aria-haspopup="menu"
       :aria-expanded="open"
       :aria-controls="open ? listId : undefined"
       @click="show"
     >
-      <UiAgentAvatar :id="activeId" :name="activeName" :size="chip ? 18 : 22" accent :busy="switching" />
-      <span :class="['min-w-0 truncate', !chip && 'max-sm:hidden']">{{ activeName }}</span>
-      <Icon name="lucide:chevron-down" :class="['shrink-0 opacity-60', chip ? 'size-3' : 'size-3.5']" aria-hidden="true" />
+      <UiAgentAvatar :id="activeId" :name="activeName" :size="22" accent :busy="switching" />
+      <span class="min-w-0 truncate max-sm:hidden">{{ activeName }}</span>
+      <Icon name="lucide:chevron-down" class="size-3.5 shrink-0 opacity-60" aria-hidden="true" />
     </button>
 
     <UiSheet v-if="mobile" v-model:open="open" side="bottom" title="Who answers">
