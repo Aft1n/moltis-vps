@@ -445,7 +445,7 @@ const artifacts = computed(() => deriveArtifacts(props.messages))
 const screenshots = computed(() => activity.value.screenshots)
 const sources = computed(() => activity.value.sources)
 const lastPrompt = computed(() => {
-  const m = props.messages.findLast((x) => x.role === 'user' && x.text.trim())
+  const m = props.messages.findLast((x) => x.role === 'user' && x.text.trim() && !x.routinePrompt)
   return m?.text.trim() || ''
 })
 const siteCount = computed(() => {

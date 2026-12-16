@@ -5,7 +5,7 @@ import { api, mediaUrl } from '~/core/api'
 import { moltis } from '~/core/rpc'
 import { baseName, errMsg } from './shared'
 import { useChatStore } from '~/stores/chat'
-import { detectRoutinePrompt, type RoutinePromptInfo } from '~/utils/routineDelivery'
+import { detectRoutinePrompt, rederiveRoutinePrompts, type RoutinePromptInfo } from '~/utils/routineDelivery'
 
 export type ChatRole = 'user' | 'assistant' | 'tool' | 'notice' | 'error'
 
@@ -507,7 +507,7 @@ export function historyToMessages(entries: HistoryEntry[], sessionKey: string): 
       out.push({ ...base, role: 'notice', text: parseContent(e.content).text })
     }
   }
-  return out
+  return rederiveRoutinePrompts(out, sessionKey)
 }
 
 /** One page of history, newest last. `cursor` = load entries older than this historyIndex. */

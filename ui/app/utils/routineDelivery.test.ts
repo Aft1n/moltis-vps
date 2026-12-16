@@ -139,8 +139,10 @@ test('routine prompt detection folds cron prompts, sessions_send reports and old
   assert.deepEqual(detectRoutinePrompt(liveOriginMessage, origin, storage), { kind: 'report', routineName: 'Solis routine' })
   // Older sessions_send message into a known origin without the Routine report prefix still folds.
   assert.deepEqual(detectRoutinePrompt('[From: routine]\n\nNothing new.', origin, storage), { kind: 'report', routineName: 'Solis routine' })
-  // Legacy systemEvent in main: user role, no marker, matching by normalized hash/head.
+  // Legacy systemEvent in main: user role, no marker, matching by normalized hash/head keeps the routine name.
   assert.deepEqual(detectRoutinePrompt('  MORNING TASK:   scan the second-hand marketplaces of Europe for a tank. ', 'main', storage), { kind: 'prompt', routineName: 'Old Launchpad report' })
+  // Wrapped cron prefixes fold.
+  assert.deepEqual(detectRoutinePrompt('[Cron: morning scan]\n\nCheck the tank.', 'main', storage), { kind: 'prompt', routineName: 'Old Launchpad report' })
   // A long prompt in a cron:* session with no marker still folds.
   assert.deepEqual(detectRoutinePrompt('x'.repeat(600), 'cron:routine-legacy', storage), { kind: 'prompt', routineName: undefined })
   assert.equal(isRoutinePromptText('Morning task: scan the second-hand marketplaces of Europe for a tank.', storage), true)
@@ -161,6 +163,36 @@ test('routine prompt detection folds cron prompts, sessions_send reports and old
     { role: 'assistant', text: 'The tank is steady.' },
   ], 2)
   assert.deepEqual(recap.lines, ['Assistant: The tank is steady.'])
+})
+
+test('edited prompt after a run still folds via prompt signature history', () => {
+  const storage = memoryStorage()
+  syncRoutineOriginsFromJobs([
+    { id: 'job-edit', name: 'Tank scan', sessionTarget: 'main', payload: { kind: 'systemEvent', text: 'Original long prompt about the tank.' } },
+  ], storage)
+  // Job prompt is edited later; old runs in main still carry the original prompt.
+  syncRoutineOriginsFromJobs([
+    { id: 'job-edit', name: 'Tank scan', sessionTarget: 'main', payload: { kind: 'systemEvent', text: 'Edited prompt with different opening words.' } },
+  ], storage)
+  assert.deepEqual(detectRoutinePrompt('Original long prompt about the tank.', 'main', storage), { kind: 'prompt', routineName: 'Tank scan' })
+  assert.deepEqual(detectRoutinePrompt('Edited prompt with different opening words.', 'main', storage), { kind: 'prompt', routineName: 'Tank scan' })
+})
+
+test('first user message of each run in a routine-targeted session folds even without a text match', () => {
+  const storage = memoryStorage()
+  setRoutineOrigin('job-target', { originSessionKey: '', routineName: 'Daily report', targetSessionKey: 'session:custom-target' }, storage)
+  const msgs: Array<{ role: string; text?: string; routinePrompt?: { kind: 'prompt' | 'report'; routineName?: string } }> = [
+    { role: 'user', text: 'Any custom prompt text' },
+    { role: 'user', text: 'Another consecutive user line' },
+    { role: 'assistant', text: 'Report reply' },
+    { role: 'user', text: 'Next run prompt' },
+    { role: 'assistant', text: 'Next reply' },
+  ]
+  const out = rederiveRoutinePrompts(msgs, 'session:custom-target', storage)
+  assert.equal(out[0]?.routinePrompt?.kind, 'prompt')
+  assert.equal(out[0]?.routinePrompt?.routineName, 'Daily report')
+  assert.equal(out[1]?.routinePrompt, undefined)
+  assert.equal(out[3]?.routinePrompt?.kind, 'prompt')
 })
 
 test('creation plans a named routine target and records its origin', () => {

@@ -142,7 +142,11 @@ ephemeral threads never see the injected prompt as user context.
 
 Legacy `systemEvent` injections (plain user messages in `main` with no marker) are matched against
 the synced cron jobs' normalized prompt hash and head (`promptHash`/`promptHead` stored in
-`moltis:routine-origins` on every `cron.list` refresh). `ChatMessage.vue` also derives the folded
+`moltis:routine-origins` on every `cron.list` refresh; historical signatures also accumulate in
+`moltis:routine-prompts` so prompts edited after a run still fold). In a routine-targeted session
+(`cron:*` or a recorded target key), the first user message of each run is folded even without a
+text match. Side-panel Overview turns/wrap-up and the Plans prefill skip routine prompts, and
+Voice history omits them. `ChatMessage.vue` also derives the folded
 state at render time from current origin metadata, so cached or late-synced messages fold without
 waiting for a reload. The IndexedDB chat cache is versioned (`chat:v2:<key>`), stores raw messages
 without routine flags, and re-derives them on hydrate/merge (schema bump discards pre-fix copies).

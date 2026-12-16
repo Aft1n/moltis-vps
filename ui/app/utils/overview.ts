@@ -330,10 +330,13 @@ function buildTurn(user: ChatMessage, items: ChatMessage[], live: boolean, input
   if (firstAssistant) {
     try { agentId = input.agentAt(firstAssistant.createdAt) } catch { /* attribution is optional */ }
   }
+  const ask = user.routinePrompt
+    ? `${user.routinePrompt.kind === 'report' ? 'Routine report' : 'Routine ran'} · ${user.routinePrompt.routineName || 'Routine'}`
+    : clip(plain(user.text), 280)
   return {
     id: user.id,
     msgId: user.id,
-    ask: clip(plain(user.text), 280),
+    ask,
     at: user.createdAt,
     steps,
     reply: reply || undefined,

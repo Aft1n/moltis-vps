@@ -1419,7 +1419,10 @@ export const useChatStore = defineStore('chat', () => {
     }
     if (p.runId && v.messages.some((m) => m.role === 'user' && m.runId === p.runId)) return
     const text = p.text || ''
-    const routinePrompt = detectRoutinePrompt(text, key)
+    const prev = v.messages.at(-1)
+    const candidate: ChatMessage = { id: localId(), role: 'user', text, createdAt: Date.now() }
+    const probe = rederiveRoutinePrompts([...(prev ? [prev] : []), candidate], key).at(-1)
+    const routinePrompt = probe?.routinePrompt ?? detectRoutinePrompt(text, key)
     v.messages.push({ id: localId(), role: 'user', text, createdAt: Date.now(), seq, runId: p.runId, ...(routinePrompt ? { routinePrompt } : {}) })
     if (seq !== undefined && seq > v.lastSeq) v.lastSeq = seq
     st.routine = incomingRoutine
