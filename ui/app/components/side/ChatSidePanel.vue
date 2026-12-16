@@ -1,7 +1,6 @@
 <script setup lang="ts">
-// The chat's side panel: Overview (who answers, what is going on), Crew, Artifacts, Questions (side questions about this chat)
-// and Plans (project + recurring). Detail views (artifact, live browser, a sidechat) replace the tabs
-// with a back header to the tab they came from.
+// The chat's side panel: three text tabs — Overview, Artifacts, Questions — with Crew and Plans
+// reachable as views from Overview. Detail views replace the tabs with a back header.
 import type { ChatMessage } from '~/api/chat'
 import { fetchHistory } from '~/api/chat'
 import { errMsg } from '~/api/shared'
@@ -63,24 +62,30 @@ async function setMode(id: string | number | null | undefined) {
     settingMode.value = false
   }
 }
-type Tab = 'overview' | 'crew' | 'artifacts' | 'threads' | 'plans'
+type Tab = 'overview' | 'artifacts' | 'threads'
 const TABS = [
-  { value: 'overview', label: 'Overview', icon: 'lucide:panel-right' },
-  { value: 'crew', label: 'Crew', icon: 'lucide:users-round' },
-  { value: 'artifacts', label: 'Artifacts', icon: 'lucide:layout-grid' },
-  { value: 'threads', label: 'Questions', icon: 'lucide:message-circle-question' },
-  { value: 'plans', label: 'Plans', icon: 'lucide:calendar-clock' },
+  { value: 'overview', label: 'Overview' },
+  { value: 'artifacts', label: 'Artifacts' },
+  { value: 'threads', label: 'Questions' },
 ] as const
 const TAB_KEY = 'moltis:canvas-tab'
-// Values stored by the earlier five-tab layout map onto the new tabs.
-const LEGACY_TAB: Record<string, Tab> = { chat: 'overview', canvas: 'artifacts', tasks: 'plans', projects: 'plans' }
+// Values stored by the earlier layouts map onto the three tabs; Crew and Plans are views inside Overview.
+const LEGACY_TAB: Record<string, Tab> = { chat: 'overview', canvas: 'artifacts', crew: 'overview', plans: 'overview', tasks: 'overview', projects: 'overview' }
+const overviewPane = ref<'summary' | 'crew' | 'plans'>('summary')
+function onOverviewTab(t: 'crew' | 'artifacts' | 'threads' | 'plans') {
+  if (t === 'crew' || t === 'plans') overviewPane.value = t
+  else { overviewPane.value = 'summary'; tab.value = t }
+}
 function storedTab(): Tab {
   let v = ''
   try { v = localStorage.getItem(TAB_KEY) || '' } catch { /* private mode */ }
   return LEGACY_TAB[v] ?? (TABS.some((t) => t.value === v) ? (v as Tab) : 'overview')
 }
 const tab = ref<Tab>(storedTab())
-watch(tab, (v) => { try { localStorage.setItem(TAB_KEY, v) } catch { /* private mode */ } }, { immediate: true })
+watch(tab, (v) => {
+  if (v !== 'overview') overviewPane.value = 'summary'
+  try { localStorage.setItem(TAB_KEY, v) } catch { /* private mode */ }
+}, { immediate: true })
 const tabBar = useTemplateRef<HTMLElement>('tabBar')
 function onTabKey(e: KeyboardEvent) {
   const i = TABS.findIndex((t) => t.value === tab.value)
@@ -89,11 +94,11 @@ function onTabKey(e: KeyboardEvent) {
   e.preventDefault()
   const next = TABS[(to + TABS.length) % TABS.length]!
   tab.value = next.value
+  overviewPane.value = 'summary'
   nextTick(() => tabBar.value?.querySelector<HTMLElement>(`[data-tab="${next.value}"]`)?.focus())
 }
 const agent = computed(() => crew.sessionAgent(props.sessionKey) ?? null)
 const crewLoading = crew.loading
-const chatTitle = computed(() => session.value?.title || 'Canvas')
 const project = computed(() => projects.value.find((p) => p.id === (session.value?.projectId ?? '')) || null)
 const modelChip = computed(() => {
   const id = session.value?.model || agent.value?.preset.model || ''
@@ -548,7 +553,7 @@ const plansValue = computed(() => {
   if (j) return `${j.name} · ${formatWhen(j.state!.nextRunAtMs)}`
   return jobs.value.length ? `${jobs.value.length} scheduled` : 'Nothing scheduled'
 })
-const tabCount = (t: Tab) => (t === 'artifacts' ? mediaCount.value : t === 'threads' ? threads.value.length : t === 'plans' ? jobs.value.length : 0)
+const tabCount = (t: Tab) => (t === 'artifacts' ? mediaCount.value : t === 'threads' ? threads.value.length : needCount.value)
 const detailBack = computed(() => (selected.value && !browserPane.value && !artifactDetail.value ? 'Questions' : 'Artifacts'))
 
 const threadInput = useTemplateRef<{ focus: () => void }>('threadInput')
@@ -561,13 +566,13 @@ watch(() => selected.value?.messages.length, () => {
 
 <template>
   <div class="flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden bg-surface">
-    <!-- Title + underline tab strip -->
+    <!-- Title + text-only tab strip -->
     <header v-if="!selected && !browserPane && !artifactDetail" class="shrink-0 border-b border-line">
       <div class="flex h-12 items-center gap-2 pr-2 pl-4">
-        <h2 class="min-w-0 flex-1 truncate text-[15px] font-semibold tracking-tight text-fg">{{ chatTitle }}</h2>
+        <h2 class="min-w-0 flex-1 truncate text-[15px] font-semibold tracking-tight text-fg">Side panel</h2>
         <UiIconButton icon="lucide:x" label="Close side panel" size="sm" @click="emit('close')" />
       </div>
-      <div ref="tabBar" role="tablist" aria-label="Side panel sections" class="flex w-full min-w-0" @keydown="onTabKey">
+      <div ref="tabBar" role="tablist" aria-label="Side panel sections" class="flex w-full min-w-0 px-1" @keydown="onTabKey">
         <button
           v-for="t in TABS"
           :id="`tab-${t.value}`"
@@ -575,26 +580,19 @@ watch(() => selected.value?.messages.length, () => {
           :data-tab="t.value"
           type="button"
           role="tab"
-          :aria-selected="tab === t.value"
+          :aria-selected="tab === t.value && (t.value !== 'overview' || overviewPane === 'summary')"
           :aria-controls="`panel-${t.value}`"
           :tabindex="tab === t.value ? 0 : -1"
           :aria-label="`${t.label}${tabCount(t.value) ? ` (${tabCount(t.value)})` : ''}${t.value === 'threads' && unreadCount ? ', unread replies' : ''}${t.value === 'overview' && needCount ? `, ${needCount} waiting for you` : ''}`"
           :class="[
-            'relative flex min-h-12 min-w-0 flex-1 basis-0 flex-col items-center justify-center gap-1 px-0.5 pt-1.5 pb-2 text-[11.5px] font-medium transition-colors focus-visible:bg-surface-2 focus-visible:outline-none',
-            tab === t.value ? 'text-fg' : 'text-faint hover:text-muted',
+            'relative flex min-h-11 min-w-0 flex-1 items-center justify-center gap-1.5 px-1 text-[13px] font-medium transition-colors focus-visible:bg-surface-2 focus-visible:outline-none',
+            tab === t.value ? 'text-fg' : 'text-muted hover:text-fg',
           ]"
-          @click="tab = t.value"
+          @click="tab = t.value; overviewPane = 'summary'"
         >
-          <span class="relative">
-            <Icon :name="t.icon" class="size-4" :class="tab === t.value ? 'text-accent' : ''" aria-hidden="true" />
-            <span v-if="t.value === 'threads' && unreadCount" class="absolute -top-0.5 -right-0.5 size-1.5 rounded-pill bg-accent ring-2 ring-surface" aria-hidden="true" />
-            <span v-if="t.value === 'overview' && needCount" class="absolute -top-1.5 -right-2.5 grid h-4 min-w-4 place-items-center rounded-pill bg-accent px-1 text-[10px] leading-none font-semibold tabular-nums text-accent-fg ring-2 ring-surface" aria-hidden="true">{{ needCount }}</span>
-          </span>
-          <span class="flex max-w-full min-w-0 items-baseline gap-1">
-            <span class="truncate">{{ t.label }}</span>
-            <span v-if="tabCount(t.value)" class="shrink-0 text-[10.5px] tabular-nums text-faint" aria-hidden="true">{{ tabCount(t.value) }}</span>
-          </span>
-          <span v-if="tab === t.value" class="absolute inset-x-2 -bottom-px h-0.5 bg-accent" aria-hidden="true" />
+          <span class="truncate">{{ t.label }}</span>
+          <span v-if="tabCount(t.value)" class="shrink-0 text-[12px] tabular-nums text-faint">{{ tabCount(t.value) }}</span>
+          <span v-if="tab === t.value && (t.value !== 'overview' || overviewPane === 'summary')" class="absolute inset-x-2 bottom-0 h-0.5 bg-accent" aria-hidden="true" />
         </button>
       </div>
     </header>
@@ -669,13 +667,24 @@ watch(() => selected.value?.messages.length, () => {
       </div>
     </div>
 
-    <!-- Overview: the calm helper; "This chat" setup (who answers, mode, where things are) sits in its slot -->
-    <div v-show="!selected && !browserPane && !artifactDetail && tab === 'overview'" id="panel-overview" role="tabpanel" aria-labelledby="tab-overview" class="scroll-y min-h-0 flex-1">
+    <!-- Overview: the calm helper; Crew and Plans open as views inside it -->
+    <div v-show="!selected && !browserPane && !artifactDetail && tab === 'overview'" id="panel-overview" role="tabpanel" aria-labelledby="tab-overview" :class="overviewPane === 'summary' ? 'scroll-y min-h-0 flex-1' : 'flex min-h-0 flex-1 flex-col'">
+      <template v-if="overviewPane !== 'summary'">
+        <div class="flex h-11 shrink-0 items-center gap-1 border-b border-line px-2">
+          <button type="button" class="press flex min-h-11 items-center gap-0.5 rounded-lg px-1.5 text-[13px] font-medium text-muted hover:text-fg" @click="overviewPane = 'summary'">
+            <Icon name="lucide:chevron-left" class="size-4" aria-hidden="true" />Overview
+          </button>
+          <span class="ml-auto pr-2 text-[13px] font-medium text-fg">{{ overviewPane === 'crew' ? 'Crew' : 'Plans' }}</span>
+        </div>
+        <div v-if="overviewPane === 'crew'" class="scroll-y min-h-0 flex-1"><SideCrew :session-key="sessionKey" :messages="messages" /></div>
+        <div v-else class="min-h-0 flex-1"><SideChatInfo :session-key="sessionKey" :last-prompt="lastPrompt" @jobs="jobs = $event" /></div>
+      </template>
       <SideOverview
+        v-else
         :model="model"
         :session-key="sessionKey"
         @jump="(id: string) => emit('jump', id)"
-        @tab="(t: Tab) => { tab = t }"
+        @tab="onOverviewTab"
         @action="(t: string) => emit('action', t)"
         @image="(u: string) => openImage(u)"
         @btw="newSidechat()"
@@ -685,15 +694,15 @@ watch(() => selected.value?.messages.length, () => {
           <template v-if="agent">
             <UiAgentAvatar :id="agent.id" :name="agent.name" :size="32" accent />
             <div class="min-w-0 flex-1">
-              <p class="truncate text-[13px] font-medium" :style="{ color: agent.color }">{{ agent.name }}</p>
+              <p class="truncate text-[13px] font-medium text-fg">{{ agent.name }}</p>
               <p v-if="agent.role" class="truncate text-[12px] text-faint">{{ agent.role }}</p>
             </div>
-            <UiButton size="sm" variant="ghost" icon="lucide:arrow-left-right" @click="tab = 'crew'">Switch</UiButton>
+            <UiButton size="sm" variant="ghost" icon="lucide:arrow-left-right" @click="overviewPane = 'crew'">Switch</UiButton>
           </template>
           <UiSkeleton v-else-if="crewLoading" class="h-8 w-full" />
           <template v-else>
             <p class="min-w-0 flex-1 text-[12px] text-faint">No crew member on this chat yet.</p>
-            <UiButton size="sm" variant="ghost" icon="lucide:users-round" @click="tab = 'crew'">Pick one</UiButton>
+            <UiButton size="sm" variant="ghost" icon="lucide:users-round" @click="overviewPane = 'crew'">Pick one</UiButton>
           </template>
         </div>
 
@@ -720,7 +729,7 @@ watch(() => selected.value?.messages.length, () => {
           <div class="flex min-w-0 items-center gap-3 py-1.5">
             <dt class="w-20 shrink-0 text-faint">Project</dt>
             <dd class="min-w-0 flex-1 text-right">
-              <button type="button" class="press max-w-full truncate rounded-md px-1 py-1 text-fg hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent" @click="tab = 'plans'">
+              <button type="button" class="press max-w-full truncate rounded-md px-1 py-1 text-fg hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent" @click="overviewPane = 'plans'">
                 <template v-if="project">{{ project.label }}</template>
                 <span v-else class="text-accent">Add to a project</span>
               </button>
@@ -729,7 +738,7 @@ watch(() => selected.value?.messages.length, () => {
           <div class="flex min-w-0 items-center gap-3 py-1.5">
             <dt class="w-20 shrink-0 text-faint">Routines</dt>
             <dd class="min-w-0 flex-1 text-right">
-              <button type="button" class="press max-w-full truncate rounded-md px-1 py-1 text-muted hover:bg-surface-2 hover:text-fg focus-visible:outline-2 focus-visible:outline-accent" @click="tab = 'plans'">
+              <button type="button" class="press max-w-full truncate rounded-md px-1 py-1 text-muted hover:bg-surface-2 hover:text-fg focus-visible:outline-2 focus-visible:outline-accent" @click="overviewPane = 'plans'">
                 {{ plansValue }}
               </button>
             </dd>
@@ -747,6 +756,13 @@ watch(() => selected.value?.messages.length, () => {
             <span v-if="threads.length" class="tabular-nums text-faint">{{ threads.length }}</span>
             <span v-if="unreadCount" class="size-1.5 rounded-pill bg-accent"><span class="sr-only">{{ unreadCount }} unread</span></span>
           </button>
+          <button type="button" class="press inline-flex items-center gap-1.5 rounded-md text-muted hover:text-fg focus-visible:outline-2 focus-visible:outline-accent" @click="overviewPane = 'crew'">
+            <Icon name="lucide:users-round" class="size-3.5 text-faint" aria-hidden="true" />Crew
+          </button>
+          <button type="button" class="press inline-flex items-center gap-1.5 rounded-md text-muted hover:text-fg focus-visible:outline-2 focus-visible:outline-accent" @click="overviewPane = 'plans'">
+            <Icon name="lucide:calendar-clock" class="size-3.5 text-faint" aria-hidden="true" />Plans
+            <span v-if="jobs.length" class="tabular-nums text-faint">{{ jobs.length }}</span>
+          </button>
           <button
             type="button"
             class="press inline-flex items-center gap-1.5 rounded-md text-muted hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
@@ -762,11 +778,6 @@ watch(() => selected.value?.messages.length, () => {
           <SideSourceGroups :sources="sources" />
         </div>
       </SideOverview>
-    </div>
-
-    <!-- Crew -->
-    <div v-show="!selected && !browserPane && !artifactDetail && tab === 'crew'" id="panel-crew" role="tabpanel" aria-labelledby="tab-crew" class="scroll-y min-h-0 flex-1">
-      <SideCrew :session-key="sessionKey" :messages="messages" />
     </div>
 
     <!-- Artifacts: live browser, screenshots and cards -->
@@ -880,11 +891,6 @@ watch(() => selected.value?.messages.length, () => {
         </form>
         <p class="mt-1.5 text-[12px] text-faint">{{ syncOn ? 'New questions are saved to your account' : 'Saved on this device only' }} · ephemeral replies</p>
       </div>
-    </div>
-
-    <!-- Plans: project, then recurring tasks and reminders -->
-    <div v-show="!selected && !browserPane && !artifactDetail && tab === 'plans'" id="panel-plans" role="tabpanel" aria-labelledby="tab-plans" class="min-h-0 flex-1">
-      <SideChatInfo :session-key="sessionKey" :last-prompt="lastPrompt" @jobs="jobs = $event" />
     </div>
 
     <!-- Sidechat thread -->

@@ -181,7 +181,7 @@ function moveToSidechat() {
     syncMode.value ? key : undefined,
   )
   removeEphemeralThread(record.value.id)
-  toast.success('Moved to sidechat', 'Saved in Canvas as a sidechat.')
+  toast.success('Moved to sidechat', 'Saved in the side panel as a sidechat.')
   open.value = false
   emit('close')
   try { window.dispatchEvent(new CustomEvent('moltis:btw', { detail: { question: '' } })) } catch { /* SSR */ }

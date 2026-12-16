@@ -60,7 +60,7 @@ function resetAnswered() {
 
       <div data-testid="browser-handoff" class="flex flex-col gap-3 rounded-3xl border border-line bg-surface/50 p-4">
         <div class="flex items-center justify-between gap-2">
-          <p class="text-[12.5px] text-faint">Bot-wall handoff (Solve opens the Canvas Browser pane; Done emits the page digest once):</p>
+          <p class="text-[12.5px] text-faint">Bot-wall handoff (Solve opens the side panel browser pane; Done emits the page digest once):</p>
           <span class="rounded-pill bg-surface-2 px-2 py-0.5 font-mono text-[11px] text-muted">actions <span data-testid="action-count">{{ actions.length }}</span></span>
         </div>
         <ChatGenUi :blocks="browserSample" variant="native" @action="onAction" />

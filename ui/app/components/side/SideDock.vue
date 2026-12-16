@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// The chat's side panel: a flush, square column. The chat header toggles it; ≥768px it slides in on the
+// The chat's side panel: a flush column. The chat header toggles it; ≥768px it slides in on the
 // right at full height (the page pads its content), below that a full-height pane slides over the chat.
 import type { ChatMessage } from '~/api/chat'
 import { BROWSER_OPEN_EVENT, useBrowserHandoff, type BrowserHandoffRequest } from '~/composables/useBrowserHandoff'
@@ -25,7 +25,7 @@ const panel = useTemplateRef<HTMLElement>('panel')
 const STORAGE = 'moltis:canvas-open'
 let restore: HTMLElement | null = null
 
-// A "/btw" or a status pill calls show(): open Canvas, with a fresh sidechat when a question arrives.
+// A "/btw" or a status pill calls show(): open the side panel, with a fresh sidechat when a question arrives.
 function show(q = '') {
   question.value = q
   open.value = true
@@ -40,7 +40,7 @@ onMounted(() => {
 })
 onUnmounted(() => window.removeEventListener(BROWSER_OPEN_EVENT, onBrowserOpen))
 
-// A `browser` block hands a live page to Canvas: the dock opens on the browser pane.
+// A `browser` block hands a live page to the side panel: the dock opens on the browser pane.
 function onBrowserOpen() {
   browserRequest.value = handoff.state.request
   open.value = true
@@ -144,7 +144,7 @@ defineExpose({ show })
       id="canvas-dock"
       ref="panel"
       role="dialog"
-      aria-label="Chat panel"
+      aria-label="Side panel"
       tabindex="-1"
       class="absolute inset-y-0 right-0 z-[var(--z-panel)] flex max-w-[92vw] flex-col overflow-hidden border-l border-line bg-surface outline-none"
       :style="{ width: `${width}px` }"
@@ -183,7 +183,7 @@ defineExpose({ show })
       ref="panel"
       role="dialog"
       aria-modal="true"
-      aria-label="Chat panel"
+      aria-label="Side panel"
       tabindex="-1"
       class="fixed top-0 right-0 bottom-0 z-[var(--z-sheet)] flex w-full max-w-md flex-col overflow-hidden border-l border-line bg-surface pt-[env(safe-area-inset-top)] outline-none"
       :style="kbInset ? { bottom: `${kbInset}px` } : undefined"

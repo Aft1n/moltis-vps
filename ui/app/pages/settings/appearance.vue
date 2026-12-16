@@ -71,7 +71,7 @@ const motionOptions = [
       </UiCard>
     </UiSection>
 
-    <UiSection title="Sidechats" description="Where Canvas sidechats live. Local is private to this browser; synced sidechats are ordinary server history, available on every signed-in device.">
+    <UiSection title="Sidechats" description="Where side panel sidechats live. Local is private to this browser; synced sidechats are ordinary server history, available on every signed-in device.">
       <UiCard class="flex flex-col gap-3">
         <UiSwitch v-model="btwSync" label="Sync sidechats across devices" description="On: new sidechats and moved Elaborate threads become archived server sessions (“↳ btw · <title>”), hidden from your main chat list. Off: only this browser has them." @update:model-value="saveBtwSync" />
         <p class="text-[12.5px] leading-relaxed text-faint">Turning this off never deletes server copies; they are simply hidden here. Existing local threads are not uploaded automatically.</p>
