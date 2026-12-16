@@ -2,41 +2,59 @@
 const route = useRoute()
 const motion = useLocalStorage<'full' | 'reduced'>('moltis-motion', 'full')
 
-const sections = [
+interface SettingsGroup {
+  group: string
+  collapsible?: boolean
+  items: { to: string; label: string; icon: string }[]
+}
+
+// Five groups, defaults first; Advanced is collapsed until asked for (or when a deep link lands in it).
+const sections: SettingsGroup[] = [
   { group: 'Assistant', items: [
+    { to: '/models', label: 'Models & providers', icon: 'lucide:cpu' },
     { to: '/skills', label: 'Skills', icon: 'lucide:sparkles' },
     { to: '/routines', label: 'Routines', icon: 'lucide:alarm-clock' },
-    { to: '/channels', label: 'Channels', icon: 'lucide:messages-square' },
-    { to: '/tools', label: 'Tools & MCP', icon: 'lucide:plug-zap' },
-    { to: '/settings/browser', label: 'Browser', icon: 'lucide:globe' },
-    { to: '/settings/plugins', label: 'Plugins & add-ons', icon: 'lucide:puzzle' },
-    { to: '/models', label: 'Models & providers', icon: 'lucide:cpu' },
-    { to: '/advanced', label: 'Advanced', icon: 'lucide:wrench' },
+    { to: '/memory', label: 'Memory', icon: 'lucide:brain' },
   ] },
-  { group: 'General', items: [
+  { group: 'Personalization', items: [
     { to: '/settings/profile', label: 'Profile', icon: 'lucide:user-round' },
     { to: '/settings/appearance', label: 'Appearance', icon: 'lucide:palette' },
     { to: '/settings/voice', label: 'Voice', icon: 'lucide:mic' },
     { to: '/settings/notifications', label: 'Notifications', icon: 'lucide:bell' },
   ] },
+  { group: 'Connected apps', items: [
+    { to: '/channels', label: 'Channels', icon: 'lucide:messages-square' },
+    { to: '/tools', label: 'Tools & MCP', icon: 'lucide:plug-zap' },
+  ] },
   { group: 'Security', items: [
     { to: '/settings/security', label: 'Authentication', icon: 'lucide:key-round' },
     { to: '/settings/vault', label: 'Encryption', icon: 'lucide:lock' },
-    { to: '/settings/ssh', label: 'SSH', icon: 'lucide:terminal' },
-    { to: '/settings/remote', label: 'Remote access', icon: 'lucide:globe' },
-  ] },
-  { group: 'Workspace', items: [
     { to: '/settings/sandbox', label: 'Tools & sandbox', icon: 'lucide:box' },
-    { to: '/settings/files', label: 'Files', icon: 'lucide:folder' },
-    { to: '/settings/import', label: 'Imports', icon: 'lucide:download' },
     { to: '/settings/data', label: 'Backup & restore', icon: 'lucide:database' },
   ] },
-  { group: 'System', items: [
+  { group: 'Advanced', collapsible: true, items: [
+    { to: '/settings/browser', label: 'Browser', icon: 'lucide:globe' },
+    { to: '/settings/plugins', label: 'Plugins & add-ons', icon: 'lucide:puzzle' },
+    { to: '/settings/ssh', label: 'SSH', icon: 'lucide:terminal' },
+    { to: '/settings/remote', label: 'Remote access', icon: 'lucide:globe' },
     { to: '/settings/config', label: 'Configuration', icon: 'lucide:file-cog' },
     { to: '/settings/instrumentation', label: 'Instrumentation', icon: 'lucide:activity' },
+    { to: '/settings/files', label: 'Files', icon: 'lucide:folder' },
+    { to: '/settings/import', label: 'Imports', icon: 'lucide:download' },
     { to: '/settings/about', label: 'About', icon: 'lucide:info' },
+    { to: '/advanced', label: 'Advanced tools', icon: 'lucide:wrench' },
   ] },
 ]
+
+const advancedOpen = ref(false)
+const advancedPaths = sections.find((s) => s.collapsible)?.items.map((i) => i.to) ?? []
+watch(
+  () => route.path,
+  (path) => {
+    if (advancedPaths.some((to) => path === to || path.startsWith(`${to}/`))) advancedOpen.value = true
+  },
+  { immediate: true },
+)
 
 const active = (to: string) => route.path === to || (to !== '/settings/profile' && route.path.startsWith(`${to}/`))
 
@@ -60,8 +78,22 @@ useHead({
       <nav class="lg:sticky lg:top-8 lg:w-56 lg:shrink-0 lg:self-start" aria-label="Settings sections">
         <div class="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4 pb-1 lg:mx-0 lg:flex-col lg:gap-5 lg:overflow-visible lg:px-0">
           <div v-for="group in sections" :key="group.group" class="contents lg:block">
-            <p class="hidden px-3 pb-1.5 text-[11px] font-semibold tracking-[0.08em] text-faint uppercase lg:block">{{ group.group }}</p>
-            <div class="contents lg:flex lg:flex-col lg:gap-0.5">
+            <button
+              v-if="group.collapsible"
+              type="button"
+              :aria-expanded="advancedOpen"
+              aria-controls="settings-group-advanced"
+              class="press flex shrink-0 items-center gap-1.5 rounded-pill px-3.5 py-2 text-sm font-medium text-muted transition-colors hover:bg-surface-2 hover:text-fg lg:w-full lg:justify-between lg:rounded-xl lg:px-3 lg:py-2 lg:text-[11px] lg:font-semibold lg:tracking-[0.08em] lg:text-faint lg:uppercase"
+              @click="advancedOpen = !advancedOpen"
+            >
+              <span>{{ group.group }}</span>
+              <Icon name="lucide:chevron-down" :class="['size-4 shrink-0 transition-transform', advancedOpen && 'rotate-180']" aria-hidden="true" />
+            </button>
+            <p v-else class="hidden px-3 pb-1.5 text-[11px] font-semibold tracking-[0.08em] text-faint uppercase lg:block">{{ group.group }}</p>
+            <div
+              :id="group.collapsible ? 'settings-group-advanced' : undefined"
+              :class="[group.collapsible && !advancedOpen ? 'hidden' : 'contents lg:flex lg:flex-col lg:gap-0.5']"
+            >
               <NuxtLink
                 v-for="s in group.items"
                 :key="s.to"

@@ -56,7 +56,7 @@ function matches(e: KeyboardEvent, bind: string): boolean {
 
 /**
  * Install the global shortcut handler. Call once from the app shell.
- * `toggleSidebar` and `focusSearch` are shell/chat concerns passed in by the layout.
+ * `toggleSidebar` is a shell concern passed in by the layout; ⌘K opens the global command palette.
  */
 export function useShortcuts(opts: { toggleSidebar?: () => void } = {}) {
   const router = useRouter()
@@ -69,7 +69,7 @@ export function useShortcuts(opts: { toggleSidebar?: () => void } = {}) {
     if (matches(e, SHORTCUTS.newChat) || matches(e, SHORTCUTS.search) || matches(e, SHORTCUTS.settings) || matches(e, SHORTCUTS.sidebar)) {
       e.preventDefault()
       if (matches(e, SHORTCUTS.newChat)) { void router.push('/'); return }
-      if (matches(e, SHORTCUTS.search)) { window.dispatchEvent(new CustomEvent('moltis:focus-search')); return }
+      if (matches(e, SHORTCUTS.search)) { window.dispatchEvent(new CustomEvent('moltis:open-palette')); return }
       if (matches(e, SHORTCUTS.settings)) { void router.push('/settings'); return }
       opts.toggleSidebar?.()
       return

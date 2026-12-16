@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { NAV } from '~/nav'
+import { DOCK } from '~/nav'
 import { useBotFilter } from '~/composables/useBotFilter'
-import { SETTINGS_HUB } from '~/nav'
-import { SHORTCUTS, navShortcut, shortcutLabel } from '~/composables/useShortcuts'
+import { useCommandPalette } from '~/composables/useCommandPalette'
+import { SHORTCUTS, shortcutLabel } from '~/composables/useShortcuts'
 import ShellBots from '~/components/shell/ShellBots.vue'
 import ShellBotPicker from '~/components/shell/ShellBotPicker.vue'
 
@@ -10,22 +10,14 @@ const route = useRoute()
 const conn = useConnection()
 const collapsed = useLocalStorage('moltis-sidebar-collapsed', false)
 const onChat = computed(() => route.path === '/' || route.path.startsWith('/c/'))
-const bottomItems = ['/agents', '/memory', '/projects', '/routines']
 const crew = useCrew()
 const { botId } = useBotFilter()
 const bot = computed(() => crew.byId(botId.value))
 const newChatLabel = computed(() => (bot.value ? `New chat with ${bot.value.name}` : 'New chat'))
 const newChatTo = computed(() => (bot.value ? `/?agent=${encodeURIComponent(bot.value.id)}` : '/'))
-// The chat search field lives in the list and shows only while searching.
-const searching = ref(false)
-function openSearch() {
-  collapsed.value = false
-  searching.value = true
-}
-// ⌘K on a folded sidebar unfolds it first (the list handles the event itself when it is mounted).
-useEventListener(window, 'moltis:focus-search', () => { if (aside.value?.offsetWidth && collapsed.value) openSearch() })
-const bottom = bottomItems.map((p) => NAV.find((n) => n.to === p)!).filter(Boolean)
-const memory = NAV.find((n) => n.to === '/memory')!
+const { openPalette } = useCommandPalette()
+// Dock: Chat, Crew, Routines, Projects (Memory and Skills live in the palette and Settings).
+const bottom = DOCK
 
 function isActive(to: string) {
   if (to === '/') return onChat.value
@@ -98,8 +90,8 @@ onMounted(() => window.addEventListener('moltis:toggle-sidebar', () => { collaps
     <div class="shrink-0 px-3 pb-2">
       <div v-if="!collapsed" class="flex items-center gap-2">
         <UiButton variant="solid" icon="lucide:square-pen" :to="newChatTo" block class="min-w-0" :title="`${newChatLabel} · ${shortcutLabel(SHORTCUTS.newChat)}`">{{ newChatLabel }}</UiButton>
-        <UiTooltip :text="`Search chats · ${shortcutLabel(SHORTCUTS.search)}`" side="bottom">
-          <UiIconButton icon="lucide:search" label="Search chats" variant="soft" :active="searching" @click="searching = !searching" />
+        <UiTooltip :text="`Search or run a command · ${shortcutLabel(SHORTCUTS.search)}`" side="bottom">
+          <UiIconButton icon="lucide:search" label="Search or run a command" variant="soft" @click="openPalette" />
         </UiTooltip>
       </div>
       <div v-else class="flex flex-col items-center gap-2">
@@ -107,14 +99,14 @@ onMounted(() => window.addEventListener('moltis:toggle-sidebar', () => { collaps
           <UiIconButton icon="lucide:square-pen" :label="newChatLabel" variant="solid" :to="newChatTo" />
         </UiTooltip>
         <ShellBotPicker />
-        <UiTooltip :text="`Search chats · ${shortcutLabel(SHORTCUTS.search)}`" side="right">
-          <UiIconButton icon="lucide:search" label="Search chats" @click="openSearch" />
+        <UiTooltip :text="`Search or run a command · ${shortcutLabel(SHORTCUTS.search)}`" side="right">
+          <UiIconButton icon="lucide:search" label="Search or run a command" @click="openPalette" />
         </UiTooltip>
       </div>
     </div>
     <ShellBots v-if="!collapsed" />
 
-    <ChatSessionList v-if="!collapsed" v-model:searching="searching" class="flex min-h-0 flex-1 flex-col px-1 pt-1" />
+    <ChatSessionList v-if="!collapsed" class="flex min-h-0 flex-1 flex-col px-1 pt-1" />
     <ChatSessionRail v-else @navigate="() => {}" />
 
     <div class="shrink-0 border-t border-line pt-2">
