@@ -26,18 +26,17 @@ const items = computed(() => [
     <template #trigger>
       <button
         type="button"
-        :class="['press flex min-h-11 items-center gap-2.5 rounded-2xl text-left hover:bg-surface-2', compact ? 'p-1' : 'w-full px-2 py-1.5']"
+        :class="['press flex min-h-11 items-center gap-2.5 rounded-2xl text-left hover:bg-surface-2', compact ? 'p-1.5' : 'w-full px-2 py-1.5']"
         aria-label="Account menu"
       >
-        <span class="relative">
-          <UiAvatar :name="userName" :size="34" />
-          <ShellConnectionDot class="absolute -right-0.5 -bottom-0.5" />
+        <span class="relative inline-grid place-items-center">
+          <UiAvatar :name="userName" :size="compact ? 32 : 34" />
+          <ShellConnectionDot class="absolute right-0.5 bottom-0.5" />
         </span>
         <span v-if="!compact" class="min-w-0 flex-1">
           <span class="block truncate text-sm font-medium text-fg">{{ userName }}</span>
           <span class="block truncate text-xs text-faint">{{ conn.serverVersion ? `Moltis ${conn.serverVersion}` : 'Moltis' }}</span>
         </span>
-        <Icon v-if="!compact" name="lucide:chevrons-up-down" class="size-4 text-faint" aria-hidden="true" />
       </button>
     </template>
   </UiMenu>

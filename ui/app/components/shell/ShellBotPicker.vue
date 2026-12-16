@@ -139,7 +139,7 @@ useEventListener('resize', () => { if (open.value && !mobile.value) close(false)
     <button
       ref="trigger"
       type="button"
-      class="press relative grid size-11 shrink-0 place-items-center rounded-full border border-line bg-surface-2 hover:border-accent/60"
+      class="press relative grid size-12 shrink-0 place-items-center rounded-full border border-line bg-surface-2 hover:border-accent/60"
       :aria-label="bot ? `Showing chats with ${bot.name}. Choose a bot` : 'Showing all chats. Choose a bot'"
       aria-haspopup="menu"
       :aria-expanded="open"

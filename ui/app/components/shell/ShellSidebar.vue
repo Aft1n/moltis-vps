@@ -8,6 +8,7 @@ import ShellBotPicker from '~/components/shell/ShellBotPicker.vue'
 
 const route = useRoute()
 const conn = useConnection()
+const userName = computed(() => (conn.identity as { user_name?: string }).user_name || 'You')
 const collapsed = useLocalStorage('moltis-sidebar-collapsed', false)
 const onChat = computed(() => route.path === '/' || route.path.startsWith('/c/'))
 const bottomItems = ['/agents', '/memory', '/projects', '/routines']
@@ -117,7 +118,19 @@ onMounted(() => window.addEventListener('moltis:toggle-sidebar', () => { collaps
     <ChatSessionList v-if="!collapsed" v-model:searching="searching" class="flex min-h-0 flex-1 flex-col px-1 pt-1" />
     <ChatSessionRail v-else @navigate="() => {}" />
 
-    <div :class="['flex shrink-0 items-center gap-0.5 px-2 py-2 pb-safe', collapsed ? 'flex-col' : '']">
+    <!-- account: a quiet row above the dock; avatar opens the account menu, name opens Profile -->
+    <div :class="['shrink-0 pt-1', collapsed ? 'flex justify-center px-2 pb-1' : 'px-3 pb-1']">
+      <ShellUserMenu v-if="collapsed" compact class="mx-auto" />
+      <div v-else class="flex items-center gap-1.5 rounded-xl px-1">
+        <ShellUserMenu compact />
+        <NuxtLink
+          to="/settings/profile"
+          class="press min-w-0 flex-1 truncate rounded-lg px-1.5 py-2 text-[13px] font-medium text-fg hover:bg-surface-2 focus-visible:bg-surface-2"
+        >{{ userName }}</NuxtLink>
+      </div>
+    </div>
+    <!-- dock: the four workspace links plus settings, evenly spaced -->
+    <div :class="['flex shrink-0 items-center pb-safe', collapsed ? 'flex-col gap-0.5 px-2 py-1' : 'justify-around gap-0.5 px-2 py-1']">
       <UiTooltip v-for="n in bottom" :key="n.to" :text="n.label" side="right" :disabled="!collapsed">
         <NuxtLink
           :to="n.to"
@@ -131,8 +144,6 @@ onMounted(() => window.addEventListener('moltis:toggle-sidebar', () => { collaps
           <Icon :name="n.icon" class="size-[18px]" aria-hidden="true" />
         </NuxtLink>
       </UiTooltip>
-      <div v-if="!collapsed" class="min-w-0 flex-1" />
-      <ShellUserMenu compact :class="collapsed ? 'mx-auto' : ''" />
       <UiTooltip :text="`Settings · ${shortcutLabel(SHORTCUTS.settings)}`" side="top">
         <UiIconButton icon="lucide:settings-2" label="Settings" variant="ghost" size="sm" to="/settings" />
       </UiTooltip>

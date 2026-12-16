@@ -10,8 +10,7 @@ const info = computed(() => ({
 </script>
 
 <template>
-  <span class="relative inline-flex size-2.5" role="status" :aria-label="info.label" :title="info.label">
-    <span v-if="conn.status === 'connected'" class="absolute inset-0 animate-ping rounded-pill bg-success opacity-30 [animation-duration:2.5s]" />
-    <span :class="['relative size-2.5 rounded-pill ring-2 ring-bg', info.cls]" />
+  <span class="relative inline-flex size-2" role="status" :aria-label="info.label" :title="info.label">
+    <span :class="['size-2 rounded-pill ring-2 ring-bg', info.cls]" />
   </span>
 </template>

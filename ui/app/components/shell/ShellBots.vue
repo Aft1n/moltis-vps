@@ -63,7 +63,7 @@ function onKey(e: KeyboardEvent) {
       <Icon name="lucide:users-round" class="size-4" aria-hidden="true" />Create your crew
     </NuxtLink>
     <div v-else ref="bar" role="toolbar" aria-label="Bots" class="flex items-center gap-1 py-1.5 pr-3 pl-3" @keydown="onKey">
-      <div class="bots flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto py-0.5 pr-2">
+      <div class="bots -m-2 flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto p-2">
       <UiTooltip text="All chats" side="bottom">
         <button
           data-bot
@@ -142,7 +142,6 @@ function onKey(e: KeyboardEvent) {
 <style scoped>
 .bots {
   scrollbar-width: none;
-  mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent);
 }
 .bots::-webkit-scrollbar { display: none; }
 </style>

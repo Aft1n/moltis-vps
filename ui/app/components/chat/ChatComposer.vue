@@ -57,6 +57,8 @@ const agent = defineModel<string>('agentId', { default: '' })
 const mention = useTemplateRef<{ move: (d: number) => void; choose: () => boolean; count: number }>('mention')
 const mentionQuery = ref<string | null>(null)
 const coarse = useMediaQuery('(pointer: coarse)')
+const small = useMediaQuery('(max-width: 639px)')
+const agentPicker = useTemplateRef<{ open: () => void }>('agentPicker')
 const dragging = ref(false)
 const MAX_BYTES = 20 * 1024 * 1024
 
@@ -211,10 +213,29 @@ useEventListener(document, 'drop', (e: DragEvent) => {
   addFiles(e.dataTransfer?.files)
 })
 
-const attachItems = computed(() => [
-  { label: 'Photos & files', icon: 'lucide:paperclip', onSelect: () => picker.value?.click() },
-  ...(coarse.value ? [{ label: 'Take a photo', icon: 'lucide:camera', onSelect: () => camera.value?.click() }] : []),
-])
+type AttachItem = { label: string; icon: string; onSelect: () => void } | 'divider'
+const activeAgentName = computed(() => {
+  const id = agent.value || (props.sessionKey ? crew.sessionAgentId(props.sessionKey) : crew.defaultId.value)
+  return (id && crew.byId(id)?.name) || 'Agent'
+})
+const attachItems = computed<AttachItem[]>(() => {
+  const base: AttachItem[] = [
+    { label: 'Photos & files', icon: 'lucide:paperclip', onSelect: () => picker.value?.click() },
+    ...(coarse.value ? [{ label: 'Take a photo', icon: 'lucide:camera', onSelect: () => camera.value?.click() }] : []),
+  ]
+  // The model · agent chip has no room on phones, so those pickers and Talk live in this menu there.
+  return [
+    ...base,
+    'divider',
+    ...(small.value
+      ? [
+          { label: `Model: ${modelLabel.value}`, icon: 'lucide:cpu', onSelect: () => (modelOpen.value = true) },
+          { label: `Agent: ${activeAgentName.value}`, icon: 'lucide:users-round', onSelect: () => agentPicker.value?.open?.() },
+        ]
+      : []),
+    { label: 'Talk without watching the chat', icon: 'lucide:audio-lines', onSelect: openTalkingMode },
+  ]
+})
 
 onMounted(() => { if (props.autofocus && !coarse.value) area.value?.focus() })
 defineExpose({ focus: () => area.value?.focus(), addFiles, dictate: () => voice.value?.dictate() })
@@ -259,39 +280,7 @@ defineExpose({ focus: () => area.value?.focus(), addFiles, dictate: () => voice.
           </button>
         </div>
       </TransitionGroup>
-      <div class="flex min-w-0 items-center gap-0.5 px-1.5 pt-1">
-        <button
-          type="button"
-          class="press flex h-11 min-w-0 max-w-[45%] items-center gap-1 rounded-pill px-2 text-[13px] font-medium text-muted hover:bg-surface-3 hover:text-fg"
-          :aria-label="`Model: ${modelLabel}. Change model`"
-          @click="modelOpen = true"
-        >
-          <Icon name="lucide:cpu" class="size-3.5 shrink-0" aria-hidden="true" />
-          <span class="min-w-0 truncate">{{ modelLabel }}</span>
-          <Icon v-if="reasoning" name="lucide:brain" class="size-3.5 shrink-0 text-accent" aria-label="Reasoning on" />
-          <Icon name="lucide:chevron-down" class="size-3 shrink-0 opacity-60" aria-hidden="true" />
-        </button>
-        <span class="shrink-0 text-faint" aria-hidden="true">·</span>
-        <ChatAgentSwitcher
-          :session-key="sessionKey"
-          :model-value="sessionKey ? undefined : agent"
-          class="min-w-0"
-          @update:model-value="agent = $event"
-        />
-        <div class="min-w-0 flex-1" />
-        <UiTooltip text="Talk without watching the chat" side="top">
-          <button
-            type="button"
-            class="press flex h-11 shrink-0 items-center gap-1.5 rounded-pill px-2.5 text-[13px] font-medium text-muted hover:bg-surface-3 hover:text-fg"
-            aria-label="Talk"
-            @click="openTalkingMode"
-          >
-            <Icon name="lucide:audio-lines" class="size-4" aria-hidden="true" />
-            <span class="max-sm:hidden">Talk</span>
-          </button>
-        </UiTooltip>
-      </div>
-      <div v-if="agentName" class="flex items-center px-3 pt-1">
+      <div v-if="agentName" class="flex items-center px-3 pt-1.5">
         <span class="flex items-center gap-1.5 rounded-pill bg-surface-3 py-0.5 pr-1 pl-0.5 text-[12px] font-medium text-fg">
           <UiAgentAvatar :id="agent" :name="agentName" :size="20" />Asking {{ agentName }} this time
           <button type="button" class="press grid size-6 place-items-center rounded-full hover:bg-surface-2" :aria-label="`Stop asking ${agentName}`" @click="clearAgent"><Icon name="lucide:x" class="size-3" /></button>
@@ -301,33 +290,53 @@ defineExpose({ focus: () => area.value?.focus(), addFiles, dictate: () => voice.
         <Icon name="lucide:eye-off" class="size-3.5" aria-hidden="true" />This model can't see images. Pick one that can, or I'll only get the text.
       </p>
 
-      <UiTextarea
-        ref="area"
-        v-model="text"
-        autoresize
-        :rows="1"
-        :max-height="220"
-        :disabled="disabled"
-        :placeholder="disabled ? disabledHint : placeholder"
-        aria-label="Message"
-        enterkeyhint="send"
-        class="!rounded-none !border-0 !bg-transparent !px-4 !pt-1.5 !pb-1 !text-[16px] !shadow-none"
-        @keydown="onKeydown"
-        @input="refreshMention"
-        @keyup="refreshMention"
-        @click="refreshMention"
-        @blur="mentionQuery = null"
-        @paste="onPaste"
-      />
-
-      <div class="flex min-w-0 items-center gap-1 px-2 pb-1.5">
+      <!-- one row: attach · (model · agent) · input · voice · send -->
+      <div class="flex min-w-0 items-end gap-0.5 p-0.5 sm:p-1">
         <UiMenu :items="attachItems" align="start" label="Attach">
           <template #trigger>
-            <UiIconButton icon="lucide:plus" label="Attach photos or files" variant="ghost" size="md" />
+            <UiIconButton icon="lucide:plus" label="Attach photos or files" variant="ghost" size="md" :class="recording && 'max-sm:hidden'" />
           </template>
         </UiMenu>
-        <!-- while recording the pill owns the free space, so the spacer must not compete for it -->
-        <div :class="[recording ? 'hidden' : 'min-w-0 flex-1']" />
+        <div v-if="!recording" class="hidden min-w-0 shrink-0 items-center gap-0.5 sm:flex">
+          <button
+            type="button"
+            class="press flex h-11 max-w-40 min-w-0 items-center gap-1 rounded-pill px-2 text-[13px] font-medium text-muted hover:bg-surface-3 hover:text-fg"
+            :aria-label="`Model: ${modelLabel}. Change model`"
+            @click="modelOpen = true"
+          >
+            <Icon name="lucide:cpu" class="size-3.5 shrink-0" aria-hidden="true" />
+            <span class="min-w-0 truncate">{{ modelLabel }}</span>
+            <Icon v-if="reasoning" name="lucide:brain" class="size-3.5 shrink-0 text-accent" aria-label="Reasoning on" />
+            <Icon name="lucide:chevron-down" class="size-3 shrink-0 opacity-60" aria-hidden="true" />
+          </button>
+          <span class="shrink-0 text-faint" aria-hidden="true">·</span>
+          <ChatAgentSwitcher
+            ref="agentPicker"
+            chip
+            :session-key="sessionKey"
+            :model-value="sessionKey ? undefined : agent"
+            class="min-w-0"
+            @update:model-value="agent = $event"
+          />
+        </div>
+        <UiTextarea
+          ref="area"
+          v-model="text"
+          autoresize
+          :rows="1"
+          :max-height="200"
+          :disabled="disabled"
+          :placeholder="disabled ? disabledHint : placeholder"
+          aria-label="Message"
+          enterkeyhint="send"
+          :class="['min-w-0 flex-1 !rounded-none !border-0 !bg-transparent !px-2 !py-2 !text-[16px] !leading-6 !shadow-none sm:!text-[15px]', recording && 'max-sm:hidden']"
+          @keydown="onKeydown"
+          @input="refreshMention"
+          @keyup="refreshMention"
+          @click="refreshMention"
+          @blur="mentionQuery = null"
+          @paste="onPaste"
+        />
         <ChatVoiceButton
           ref="voice"
           :mode="sttMode"
