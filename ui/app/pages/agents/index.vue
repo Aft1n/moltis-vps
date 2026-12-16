@@ -4,7 +4,7 @@ import { useSessions } from '~/api/sessions'
 import { errMsg } from '~/api/shared'
 import type { AgentAvatar } from '~/composables/useAgentAvatars'
 import { useCrew, type CrewMember } from '~/composables/useCrew'
-import { capabilitiesOf, parseSoul, EMPTY_PRESET, TEAM_MODES, type CrewMeta } from '~/utils/crew'
+import { capabilitiesOf, parseSoul, EMPTY_PRESET, TEAM_MODES, TONE_PRESETS, toneById, applyTonePrompt, stripTonePrompt, type CrewMeta } from '~/utils/crew'
 import { tomlErrorIn } from '~/components/agents/toml'
 import { ROLE_TEMPLATES, type RoleTemplate } from '~/components/agents/RoleTemplates'
 import AgentAvatarPicker from '~/components/agents/AgentAvatarPicker.vue'
@@ -101,6 +101,7 @@ interface AgentDraft {
   emoji: string
   avatar: AgentAvatar | null
   modeId: string
+  tone: string
   theme: string
   /** Prompt text only; the crew metadata block lives in `meta`. */
   soul: string
@@ -143,7 +144,7 @@ interface PresetDraft {
 
 function blankAgent(overrides: Partial<AgentDraft> = {}): AgentDraft {
   return {
-    id: '', isNew: true, name: '', emoji: '', avatar: null, modeId: '', theme: '', soul: '',
+    id: '', isNew: true, name: '', emoji: '', avatar: null, modeId: '', tone: '', theme: '', soul: '',
     role: '', starters: [], meta: {}, picking: false,
     model: '', toolsAllow: '', toolsDeny: '', delegateOnly: false,
     mcpMode: 'all', mcpServers: [], sandboxMode: '', skillsAllow: '', skillsDeny: '',
@@ -244,7 +245,9 @@ async function openEdit(a: AgentPersona) {
     if (token !== editToken) return
     // Only the prompt text is editable; the metadata block is kept and recombined on save.
     const { text, meta } = parseSoul(ident.soul)
-    draft.soul = text
+    // Tone prompt is re-applied on save, so strip it from the editable text to avoid stacking.
+    draft.tone = meta.tone || ''
+    draft.soul = stripTonePrompt(text, meta.tone)
     draft.meta = meta
     draft.role = meta.role ?? ''
     draft.starters = [...(meta.starters ?? [])]
@@ -351,9 +354,10 @@ async function saveAgent() {
     // No server-side agent mode exists: the local mode's prompt is merged into the soul instead.
     const mode = d.modeId ? localModes.value[d.modeId] : undefined
     const modePrompt = mode?.prompt.trim()
-    const soul = modePrompt && !d.soul.includes(modePrompt) ? `${d.soul.trim()}\n\n${modePrompt}` : d.soul
+    const withMode = modePrompt && !d.soul.includes(modePrompt) ? `${d.soul.trim()}\n\n${modePrompt}` : d.soul
+    const soul = applyTonePrompt(withMode, d.tone)
     // Recombine with the metadata block (keeps fields like `team`); also refreshes the card.
-    await saveProfile(id, soul, { ...d.meta, role: d.role, starters: d.starters })
+    await saveProfile(id, soul, { ...d.meta, role: d.role, starters: d.starters, tone: d.tone || undefined })
     const assigned = { ...modeAssign.value }
     if (mode) assigned[id] = mode.id
     else delete assigned[id]
@@ -696,6 +700,7 @@ async function revertPresetToBuiltin(p: AgentPreset) {
                   <h3 class="truncate text-[17px] font-semibold text-fg">{{ a.name }}</h3>
                   <UiBadge v-if="a.id === defaultId || a.is_default" tone="accent">Default</UiBadge>
                   <UiBadge v-if="modeFor(a.id)" tone="info" icon="lucide:wand-sparkles">{{ modeFor(a.id)?.name }}</UiBadge>
+                  <UiBadge v-if="byId(a.id)?.tone" tone="info" icon="lucide:palette">{{ toneById(byId(a.id)?.tone)?.name || byId(a.id)?.tone }} tone</UiBadge>
                 </div>
                 <p class="mt-0.5 truncate text-[13px] text-muted">
                   {{ byId(a.id)?.role || a.theme || a.description || 'Inherits the default setup' }}
@@ -900,6 +905,7 @@ async function revertPresetToBuiltin(p: AgentPreset) {
             <div class="flex items-center gap-2">
               <p class="truncate text-[15px] font-semibold text-fg">{{ editing.name || 'New crew member' }}</p>
               <UiBadge v-if="modeFor(editing.id)" tone="info" icon="lucide:wand-sparkles">{{ modeFor(editing.id)?.name }}</UiBadge>
+              <UiBadge v-if="editing.tone" tone="info" icon="lucide:palette">{{ toneById(editing.tone)?.name || editing.tone }} tone</UiBadge>
             </div>
             <p class="truncate text-[13px] text-muted">{{ editing.role || editing.theme || 'How they look in lists and chat' }}</p>
           </div>
@@ -922,6 +928,23 @@ async function revertPresetToBuiltin(p: AgentPreset) {
           </UiField>
           <p v-if="editing.modeId && localModes[editing.modeId]" class="rounded-xl border border-line bg-surface-2 p-3 text-[13px] leading-snug whitespace-pre-wrap text-muted">
             {{ localModes[editing.modeId]?.prompt }}
+          </p>
+          <UiField label="Tone" hint="One-line voice preset merged into their soul when you save. Click again to clear.">
+            <div class="flex flex-wrap gap-1.5" role="group" aria-label="Tone presets">
+              <button
+                v-for="t in TONE_PRESETS"
+                :key="t.id"
+                type="button"
+                :aria-pressed="editing.tone === t.id"
+                :class="['press inline-flex h-8 items-center gap-1.5 rounded-pill border px-3 text-[13px] font-medium transition-colors', editing.tone === t.id ? 'border-accent bg-accent-soft text-accent' : 'border-line bg-surface-2 text-muted hover:border-line-strong hover:text-fg']"
+                @click="editing.tone = editing.tone === t.id ? '' : t.id"
+              >
+                <Icon :name="t.icon" class="size-3.5" aria-hidden="true" />{{ t.name }}
+              </button>
+            </div>
+          </UiField>
+          <p v-if="editing.tone && toneById(editing.tone)" class="rounded-xl border border-line bg-surface-2 p-3 text-[13px] leading-snug text-muted">
+            {{ toneById(editing.tone)?.line }}
           </p>
           <UiField label="Id" hint="Lowercase letters, numbers and dashes. Can't change later.">
             <UiInput v-model="editing.id" :disabled="!editing.isNew" placeholder="scout" class="font-mono" />

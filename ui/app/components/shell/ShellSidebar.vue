@@ -5,6 +5,7 @@ import { useCommandPalette } from '~/composables/useCommandPalette'
 import { SHORTCUTS, shortcutLabel } from '~/composables/useShortcuts'
 import ShellBots from '~/components/shell/ShellBots.vue'
 import ShellBotPicker from '~/components/shell/ShellBotPicker.vue'
+import NeedsInbox from '~/components/inbox/NeedsInbox.vue'
 
 const route = useRoute()
 const conn = useConnection()
@@ -112,6 +113,7 @@ onMounted(() => window.addEventListener('moltis:toggle-sidebar', () => { collaps
     <div class="shrink-0 border-t border-line pt-2">
       <!-- Your stuff dock: each item expands to reveal its name on hover, like a waterfall. -->
       <div :class="['mx-2 mb-2 flex gap-1 rounded-2xl border border-line/70 bg-surface-2/40 p-1.5', collapsed ? 'flex-col items-center' : 'items-center']">
+        <NeedsInbox :collapsed="collapsed" />
         <UiTooltip v-for="n in bottom" :key="n.to" :text="n.label" side="right" :disabled="!collapsed">
         <NuxtLink
           :to="n.to"
