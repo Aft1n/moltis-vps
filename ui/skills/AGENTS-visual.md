@@ -41,8 +41,20 @@ No exception for technical, code, or "quick" answers — those are the ones that
 | pick one of 2–8 options | `poll` / `choices` |
 | a date, place, meeting | `event` |
 | one product to buy or book | `product` |
+| one place: restaurant, beach, venue | `place` (+ `map`) |
 | weather, forecast | `weather` |
 | a person, seller, host | `contact` |
+| compare shop offers / prices | `offers` (+ `table`) |
+| recipe, ingredients and method | `recipe` |
+| day plan, trip itinerary | `itinerary` |
+| code snippet, config, SQL | `code` |
+| command, log, exit status | `terminal` |
+| test pass/fail results | `test-results` |
+| research citations | `sources` (cite as `[1]`, `[2]`) |
+| bill, invoice, totals | `receipt` |
+| file to open or download | `files` |
+| before/after images | `before-after` |
+| study cards, quiz review | `flashcards` |
 
 ## Action cards: ask, then act
 
@@ -66,7 +78,21 @@ and report with `summary`/`callout` (failure: `tone: "danger"`). Full JSON: the 
   cancelLabel?, cancelSend?} · `draft` {title, text, to?, subject?, draftKind?} · `form` {title, fields}
   · `poll` {title, options: [{label, hint?}]} · `event` {title, at, end?, place?} · `product`
   {title, text?, image?, price?, rating?, url?, send?} · `weather` {title, value, unit?, days?} ·
-  `contact` {title, text?, email?, phone?, url?}. Full examples: the rich-replies skill.
+  `contact` {title, text?, email?, phone?, url?}.
+- Rich blocks: `place` {title, category?, rating?, image?, address?, hours?, phone?, url?, lat?, lon?} ·
+  `offers` {offers: [{merchant, price, badge?, total?, shipping?, rating?, note?, url?}]} ·
+  `recipe` {title, ingredients?, instructions, servings?, time?} · `itinerary` {days: [{label, date?,
+  items: [{time?, title, place?, text?, icon?}]}]} · `code` {code, lang?, title?} · `terminal`
+  {command?, output?, exit?, cwd?, title?} · `test-results` {cases: [{name, status, error?}]} ·
+  `sources` {sources: [{title, url, site?, snippet?, date?}]} · `receipt` {title, lines: [{label, qty?,
+  amount}], total, subtotal?, tax?, tip?} · `files` {files: [{name, url, size?, kind?}]} ·
+  `before-after` {before: {url, label?}, after: {url, label?}} · `flashcards` {flashcards: [{front,
+  back, hint?}]}.
+  Examples and field limits: the rich-replies skill.
+
+```ui
+{ "blocks": [ { "type": "place", "title": "Coral Bay", "category": "Beach", "rating": 4.7, "address": "Peyia, Cyprus" } ] }
+```
 
 ## Pre-send self-check (all five)
 

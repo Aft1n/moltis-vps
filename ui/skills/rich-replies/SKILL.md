@@ -49,8 +49,20 @@ Choose the best-fit block for the question:
 | pick one of 2–8 options | `poll` / `choices` |
 | a date, place, meeting | `event` |
 | one product to buy or book | `product` |
+| one place: restaurant, beach, venue | `place` (+ `map`) |
 | weather, forecast | `weather` |
 | a person, seller, host | `contact` |
+| compare shop offers / prices | `offers` (+ `table`) |
+| recipe, ingredients and method | `recipe` |
+| day plan, trip itinerary | `itinerary` |
+| code snippet, config, SQL | `code` |
+| command, log, exit status | `terminal` |
+| test pass/fail results | `test-results` |
+| research citations, numbered sources | `sources` (refer to `[1]`, `[2]` in prose) |
+| bill, invoice, totals | `receipt` |
+| file to open or download | `files` |
+| before/after images | `before-after` |
+| study cards, quiz review | `flashcards` |
 
 ## Pre-send self-check (all five)
 
@@ -92,6 +104,7 @@ Rules:
   comparison, price, plan or place question in prose alone.
 - **Always emit `{ "blocks": [...] }`** — a bare `[...]` array is accepted but less reliable, and a nested object is not.
 - Widget field names: `map` takes **`lat`/`lon`** (numeric, not strings), `gallery` takes `images: [{url, name?}]`, `cards[].title`/`description` (1–3 sentences), `table` takes `columns`/`rows` arrays, `chart` takes `series`. Other spellings are normalized, but use the canonical ones.
+- Newer blocks: `place` {title, category?, rating?, reviews?, image?, address?, hours?, phone?, url?, lat?, lon?, send?} · `offers` {offers:[{merchant, price, badge?, total?, shipping?, rating?, note?, url?}]} · `recipe` {title, ingredients?, instructions, servings?, time?, image?} · `itinerary` {days:[{label, date?, items:[{time?, title, place?, text?, icon?}]}]} · `code` {code, lang?, title?} · `terminal` {command?, output?, exit?, cwd?, title?} · `test-results` {cases:[{name, status, duration?, error?, file?}], title?} · `sources` {sources:[{title, url, site?, snippet?, date?}]} · `receipt` {title, lines:[{label, qty?, amount}], total, subtotal?, tax?, tip?} · `files` {files:[{name, url, size?, kind?}]} · `before-after` {before:{url, label?}, after:{url, label?}} · `flashcards` {flashcards:[{front, back, hint?}]}.
 - Never wrap explanations inside the JSON. Put prose before/after the fence; the fence is the visual.
 - No ASCII tables, no fake images, no raw HTML unless explicitly asked. Data must be real: mark estimates in a `callout` or write "not stated".
 - Choose the smallest widget that fits.
@@ -349,6 +362,107 @@ what comes back. The reply message is `confirmSend` (default "Send it as written
   "url": "https://example.com/team/nadia" } ] }
 ```
 `text` is the role/company; `url` and `image` must be absolute http(s)/https.
+
+### place — one restaurant, beach, venue or address
+```ui
+{ "blocks": [ { "type": "place", "title": "Coral Bay", "category": "Beach · Peyia", "badge": "Swim spot",
+  "image": "https://example.com/coral-bay.jpg", "rating": 4.7, "reviews": 2840, "price": "Free",
+  "address": "Coral Bay, Peyia 8575, Cyprus", "hours": "Open 24 hours", "phone": "+357 26 123456",
+  "text": "Sheltered bay with shallow water and sunbeds on the main strip.",
+  "lat": 34.8541, "lon": 32.3736, "url": "https://example.com/places/coral-bay",
+  "send": "Show restaurants near Coral Bay" } ] }
+```
+`image` is https or a session media path; directions use `lat`/`lon` (preferred) or `address`; `reviews` is a count.
+
+### offers — compare the same item across sellers
+```ui
+{ "blocks": [ { "type": "offers", "title": "Coral Bay boat trip · 3 offers", "offers": [
+  { "merchant": "Latchi Boats", "price": "€45", "rating": 4.6, "shipping": "Free cancellation to 24 h",
+    "badge": "Best price", "note": "Snorkels included", "url": "https://example.com/latchi" },
+  { "merchant": "Blue Lagoon", "price": "€52", "total": "€56 with fee", "rating": 4.8 } ] } ] }
+```
+Up to 12 offers; `price` is required per offer, `merchant` + `url` when known. Keep the comparison `table` for many columns.
+
+### recipe — ingredients plus method
+```ui
+{ "blocks": [ { "type": "recipe", "title": "Cypriot tomato salad", "image": "https://example.com/salad.jpg",
+  "servings": "2", "time": "15 min", "text": "No cooking; best with ripe tomatoes.",
+  "ingredients": ["4 ripe tomatoes", "1 cucumber", "100 g halloumi"],
+  "instructions": ["Chop and season.", "Fold in cheese and herbs.", "Rest 5 minutes."] } ] }
+```
+`ingredients` (max 24) and `instructions` (max 20) — at least one is required; `instructions` also accepts `steps`.
+
+### itinerary — a day-by-day plan
+```ui
+{ "blocks": [ { "type": "itinerary", "title": "Paphos day plan", "days": [
+  { "label": "Day 1 · Kato Paphos", "date": "Sat 17 Oct", "items": [
+    { "time": "09:30", "title": "Archaeological Park", "place": "Kato Paphos", "text": "Mosaics; go early.", "icon": "lucide:landmark" },
+    { "time": "17:30", "title": "Sunset walk", "place": "Paphos Castle", "icon": "lucide:sunset" } ] } ] } ] }
+```
+Up to 10 days, 12 stops per day; each stop needs `title`; `time`, `place`, `text` and an `icon` are optional.
+
+### code — a snippet, config or patch
+```ui
+{ "blocks": [ { "type": "code", "title": "greet.ts", "lang": "ts",
+  "code": "export function greet(name: string) {\n  return 'Hello, ' + name + '!'\n}" } ] }
+```
+Plain monospace with a copy button (no syntax highlighting). Use `diff` for changes; keep snippets under 12,000 chars.
+
+### terminal — a command and its output
+```ui
+{ "blocks": [ { "type": "terminal", "title": "Release check", "cwd": "~/app",
+  "command": "npm run typecheck && npm test", "output": "✓ typecheck passed\n✓ 42 tests passed", "exit": 0 } ] }
+```
+`command` or `output` is required; `exit` renders a success/danger badge; optional `cwd`.
+
+### test-results — pass/fail/skip cases
+```ui
+{ "blocks": [ { "type": "test-results", "title": "Validator tests", "duration": "1.8s", "cases": [
+  { "name": "rejects javascript: URLs", "status": "pass", "duration": "2ms" },
+  { "name": "caps flashcard decks", "status": "fail", "error": "expected 30, got 40" },
+  { "name": "legacy envelope", "status": "skip" } ] } ] }
+```
+`status`: `pass` | `fail` | `skip`; up to 40 cases; counts are computed from the cases.
+
+### sources — numbered citations
+```ui
+{ "blocks": [ { "type": "sources", "title": "Sources", "sources": [
+  { "title": "Tailscale HTTPS certificates", "url": "https://tailscale.com/kb/1151/", "site": "tailscale.com",
+    "snippet": "HTTPS for your tailnet.", "date": "Checked today" } ] } ] }
+```
+Up to 12 items; `url` is required (http/https); `site` defaults to the host. In prose refer to them as `[1]`, `[2]`.
+
+### receipt — items and totals
+```ui
+{ "blocks": [ { "type": "receipt", "title": "Paphos Market", "merchant": "Cyprus Deli", "date": "16 Oct 2026",
+  "lines": [ { "label": "Halloumi", "qty": "2", "amount": "€7.80" }, { "label": "Olive oil", "amount": "€9.40" } ],
+  "subtotal": "€17.20", "tax": "€0.86", "total": "€18.06", "note": "Paid by card" } ] }
+```
+`lines` and `total` are required; `subtotal`, `tax` and `tip` are optional. Amounts are preformatted strings.
+
+### files — downloadable or openable files
+```ui
+{ "blocks": [ { "type": "files", "title": "Trip documents", "files": [
+  { "name": "booking-confirmation.pdf", "size": "184 KB", "kind": "PDF", "url": "https://example.com/booking.pdf" },
+  { "name": "packing-list.md", "size": "4 KB", "url": "/api/sessions/main/media/packing-list.md" } ] } ] }
+```
+`name` + `url` per file (https or `/api/sessions/<key>/media/<file>`); up to 12 chips.
+
+### before-after — slider between two images
+```ui
+{ "blocks": [ { "type": "before-after", "title": "Colour grade", "text": "Drag to compare.",
+  "before": { "url": "https://example.com/before.jpg", "label": "Original" },
+  "after": { "url": "https://example.com/after.jpg", "label": "Edited" } } ] }
+```
+Images must be https or session media paths; both are required; a range slider is keyboard accessible.
+
+### flashcards — study deck
+```ui
+{ "blocks": [ { "type": "flashcards", "title": "Cyprus trip · review", "flashcards": [
+  { "front": "What is halloumi made from?", "back": "Goat and sheep milk, brined and grilled.", "hint": "Cheese" },
+  { "front": "When is Avakas Gorge best visited?", "back": "Dry early morning in spring or autumn." } ] } ] }
+```
+Up to 30 cards; `front` + `back` are required; `hint` is optional.
 
 ### gauge / donut — one number against a scale, or a split
 ```ui
