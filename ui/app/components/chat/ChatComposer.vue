@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { AgentPersona } from '~/api/agents'
 import { useChatStore } from '~/stores/chat'
+import { isAudioFile } from '~/utils/audio'
 
 interface ModelInfo { id: string; displayName?: string; provider?: string; supportsVision?: boolean; supportsReasoning?: boolean }
 interface ComposerAttachment { id: string; file: File; url: string; kind: 'image' | 'file' }
@@ -80,6 +81,10 @@ watch(pendingDictation, (want) => {
 
 function addFiles(list: FileList | File[] | null | undefined) {
   for (const file of Array.from(list ?? [])) {
+    if (isAudioFile(file)) {
+      toast.error('Audio files aren’t kept', 'Voice is transcribed to text; recordings and audio files are not stored.')
+      continue
+    }
     if (file.size > MAX_BYTES) {
       toast.error(`${file.name} is too big`, 'Files up to 20 MB, please.')
       continue
@@ -336,7 +341,7 @@ defineExpose({ focus: () => area.value?.focus(), addFiles, dictate: () => voice.
           @dictation="onDictation"
         />
         <Transition name="pop" mode="out-in">
-          <UiIconButton v-if="busy && !canSend" key="stop" icon="lucide:square" label="Stop replying" variant="soft" class="!bg-fg !text-bg" @click="emit('abort')" />
+          <UiIconButton v-if="busy && !canSend" key="stop" icon="lucide:square" label="Stop working" variant="soft" class="!bg-fg !text-bg" @click="emit('abort')" />
           <UiIconButton v-else key="send" icon="lucide:arrow-up" :label="busy ? 'Queue message' : 'Send'" variant="solid" :disabled="!canSend" @click="submit" />
         </Transition>
       </div>

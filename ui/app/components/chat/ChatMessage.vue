@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { ChatMessage } from '~/api/chat'
+import { detectRoutinePrompt, onRoutineOriginsChange } from '~/utils/routineDelivery'
 
 interface Media { url: string; name?: string }
 // `agentEmoji` is still accepted from older callers but no longer drawn: the speaker is the crew avatar.
@@ -13,6 +14,15 @@ const emit = defineEmits<{
 }>()
 
 const crew = useCrew()
+const originsRev = ref(0)
+const stopOrigins = onRoutineOriginsChange(() => { originsRev.value++ })
+onBeforeUnmount(stopOrigins)
+// Derive from current origin metadata so cached/old messages and late cron.list sync still fold correctly.
+const routinePrompt = computed(() => {
+  void originsRev.value
+  if (props.msg.role !== 'user') return null
+  return detectRoutinePrompt(props.msg.text, props.sessionKey) ?? props.msg.routinePrompt ?? null
+})
 const speakerId = computed(() => props.agentId || crew.attribute(props.sessionKey, props.msg.createdAt))
 const speaker = computed(() => crew.byId(speakerId.value))
 const speakerName = computed(() => speaker.value?.name || speakerId.value)
@@ -200,20 +210,32 @@ function openImage(url: string, all?: Media[]) {
 </script>
 
 <template>
+  <!-- cron-injected task prompt / sessions_send report: one tiny folded row -->
+  <div v-if="msg.role === 'user' && routinePrompt" class="min-w-0">
+    <details class="group/routine rounded-xl border border-line bg-surface-2/40 px-3 py-1.5 text-[12px] text-faint">
+      <summary class="flex cursor-pointer list-none items-center gap-1.5 select-none [&::-webkit-details-marker]:hidden">
+        <Icon name="lucide:repeat" class="size-3.5 shrink-0 text-accent" aria-hidden="true" />
+        <span class="min-w-0 truncate">Routine ran · {{ routinePrompt.routineName || 'Routine' }} · {{ time }}</span>
+        <Icon name="lucide:chevron-down" class="ml-auto size-3 shrink-0 transition-transform group-open/routine:rotate-180" aria-hidden="true" />
+      </summary>
+      <div class="mt-1.5 max-h-64 overflow-y-auto border-t border-line pt-1.5 text-[12px] leading-relaxed whitespace-pre-wrap text-muted">{{ msg.text }}</div>
+    </details>
+  </div>
+
   <!-- user -->
-  <div v-if="msg.role === 'user'" ref="root" @contextmenu.prevent="openMenu" @pointerdown="onPressStart" @pointermove="onPressMove" @pointerup="cancelPress" @pointercancel="cancelPress" :class="['group flex flex-col items-end gap-1.5 pl-10 sm:pl-24', (msg.pending || msg.queued || msg.outboxId) && 'opacity-70']">
+  <div v-else-if="msg.role === 'user'" ref="root" @contextmenu.prevent="openMenu" @pointerdown="onPressStart" @pointermove="onPressMove" @pointerup="cancelPress" @pointercancel="cancelPress" :class="['group flex flex-col items-end gap-1.5 pl-10 sm:pl-24', (msg.pending || msg.queued || msg.outboxId) && 'opacity-70']">
     <span v-if="channelLabel" class="flex items-center gap-1 text-[11px] text-faint"><Icon name="lucide:messages-square" class="size-3" aria-hidden="true" />{{ channelLabel }}</span>
     <div v-if="images.length" class="flex flex-wrap justify-end gap-2">
       <ChatMediaFrame v-for="m in images" :key="m.url" :url="m.url" :name="m.name" compact @open="openImage(m.url)" />
     </div>
     <ChatMediaFrame v-for="d in msg.documents ?? []" :key="d.url" :url="d.url" kind="file" :name="d.name" :mime="d.mime" :size="d.size" />
-    <ChatMediaFrame v-if="msg.audio" :url="msg.audio" kind="audio" name="Voice message" />
     <div v-if="msg.text" :class="['max-w-full rounded-2xl rounded-br-md px-4 py-2.5 text-[16px] leading-relaxed break-words whitespace-pre-wrap text-fg', msg.failed ? 'bg-danger-soft' : 'bg-surface-2']">{{ msg.text }}</div>
     <div class="flex h-11 items-center gap-0.5 opacity-100 transition-opacity sm:opacity-0 sm:group-focus-within:opacity-100 sm:group-hover:opacity-100">
       <span v-if="msg.outboxId" class="flex items-center gap-1 px-1.5 text-meta text-muted"><Icon name="lucide:clock" class="size-3.5" aria-hidden="true" />Queued</span>
       <span v-else-if="msg.queued" class="flex items-center gap-1 px-1.5 text-meta text-accent"><Icon name="lucide:clock" class="size-3.5" />Up next</span>
       <span v-else-if="msg.pending" class="px-1.5 text-meta text-faint">Sending…</span>
       <span v-else-if="time" class="hidden px-1.5 text-meta text-faint sm:inline">{{ time }}</span>
+      <UiIconButton v-if="msg.outboxId" icon="lucide:x" label="Cancel queued message" size="sm" class="sm:hidden" @click="emit('cancelQueued')" />
       <UiCopy v-if="msg.text" :value="msg.text" label="Copy message" />
       <span class="hidden items-center gap-0.5 sm:flex">
         <UiIconButton v-if="msg.outboxId" icon="lucide:x" label="Cancel queued message" size="sm" @click="emit('cancelQueued')" />
@@ -280,8 +302,7 @@ function openImage(url: string, all?: Media[]) {
       <div v-if="images.length" class="mt-2 flex flex-wrap gap-2">
         <ChatMediaFrame v-for="m in images" :key="m.url" :url="m.url" :name="m.name" @open="openImage(m.url)" />
       </div>
-      <div v-if="msg.documents?.length || msg.audio" class="mt-2 flex flex-col gap-2">
-        <ChatMediaFrame v-if="msg.audio" :url="msg.audio" kind="audio" name="Spoken reply" />
+      <div v-if="msg.documents?.length" class="mt-2 flex flex-col gap-2">
         <ChatMediaFrame v-for="d in msg.documents ?? []" :key="d.url" :url="d.url" kind="file" :name="d.name" :mime="d.mime" :size="d.size" />
       </div>
       <div v-if="!msg.streaming && msg.text" class="-ml-1 flex h-11 items-center gap-0.5 opacity-100 transition-opacity sm:opacity-0 sm:group-focus-within:opacity-100 sm:group-hover:opacity-100">

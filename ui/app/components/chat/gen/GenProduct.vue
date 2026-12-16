@@ -28,7 +28,7 @@ const send = computed(() => (typeof props.block.send === 'string' ? props.block.
 </script>
 
 <template>
-  <div class="flex flex-col gap-3.5 rounded-2xl border border-line bg-surface-2/50 p-4 sm:flex-row">
+  <div class="flex flex-col gap-3.5 rounded-2xl bg-surface-2/40 p-4 sm:flex-row">
     <div class="relative aspect-[4/3] w-full shrink-0 overflow-hidden rounded-xl bg-surface-3 sm:w-[120px] sm:self-start">
       <img
         v-if="image && !failed"

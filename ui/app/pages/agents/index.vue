@@ -1095,7 +1095,7 @@ async function revertPresetToBuiltin(p: AgentPreset) {
             icon="lucide:message-circle"
             :to="`/c/${encodeURIComponent(s.key)}`"
           >
-            <template #trailing><UiBadge :tone="s.replying ? 'success' : 'neutral'" :dot="s.replying">{{ s.replying ? 'Replying' : 'Idle' }}</UiBadge></template>
+            <template #trailing><UiBadge :tone="s.replying ? 'success' : 'neutral'" :dot="s.replying">{{ s.replying ? 'Working…' : 'Idle' }}</UiBadge></template>
           </UiListItem>
         </UiCard>
       </div>

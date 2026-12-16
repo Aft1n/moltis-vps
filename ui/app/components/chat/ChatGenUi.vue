@@ -14,6 +14,18 @@ import GenEvent from '~/components/chat/gen/GenEvent.vue'
 import GenProduct from '~/components/chat/gen/GenProduct.vue'
 import GenWeather from '~/components/chat/gen/GenWeather.vue'
 import GenContact from '~/components/chat/gen/GenContact.vue'
+import GenCode from '~/components/chat/gen/GenCode.vue'
+import GenTerminal from '~/components/chat/gen/GenTerminal.vue'
+import GenTestResults from '~/components/chat/gen/GenTestResults.vue'
+import GenSources from '~/components/chat/gen/GenSources.vue'
+import GenPlace from '~/components/chat/gen/GenPlace.vue'
+import GenOffers from '~/components/chat/gen/GenOffers.vue'
+import GenRecipe from '~/components/chat/gen/GenRecipe.vue'
+import GenItinerary from '~/components/chat/gen/GenItinerary.vue'
+import GenReceipt from '~/components/chat/gen/GenReceipt.vue'
+import GenFiles from '~/components/chat/gen/GenFiles.vue'
+import GenBeforeAfter from '~/components/chat/gen/GenBeforeAfter.vue'
+import GenFlashcards from '~/components/chat/gen/GenFlashcards.vue'
 
 const { sessions } = useSessions()
 const router = useRouter()
@@ -100,6 +112,9 @@ watch(expandedTable, async (open) => {
 onMounted(() => window.addEventListener('keydown', onDialogKey))
 onBeforeUnmount(() => window.removeEventListener('keydown', onDialogKey))
 const emit = defineEmits<{ image: [url: string, all?: { url: string; name?: string }[]]; action: [text: string] }>()
+function forwardImage(url: string, all?: { url: string; name?: string }[]) {
+  emit('image', url, all)
+}
 
 // A source the browser refused (CSP, 404, offline) still needs something tappable.
 const broken = ref<Record<string, true>>({})
@@ -260,7 +275,7 @@ function colorAt(i: number): string { return PALETTE[i % PALETTE.length] ?? 'var
 
 // Agents sometimes use a sibling key (e.g. kanban `cards` for `items`). Every collection defaults to an
 // array so a wrong-typed payload renders an empty widget instead of throwing.
-const COLLECTIONS = ['columns', 'items', 'cards', 'rows', 'events', 'segments', 'pairs', 'actions', 'choices', 'points', 'series', 'nodes', 'edges', 'stages', 'axes', 'steps', 'tasks', 'links', 'images', 'cells'] as const
+const COLLECTIONS = ['columns', 'items', 'cards', 'rows', 'events', 'segments', 'pairs', 'actions', 'choices', 'points', 'series', 'nodes', 'edges', 'stages', 'axes', 'steps', 'tasks', 'links', 'images', 'cells', 'sources', 'offers', 'lines', 'files', 'flashcards', 'cases', 'ingredients', 'instructions', 'days'] as const
 function safeBlock(b: GenBlock): GenBlock {
   const o = { ...b } as unknown as Record<string, unknown>
   for (const k of COLLECTIONS) {
@@ -1311,6 +1326,18 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
       <GenProduct v-else-if="(b.type as string) === 'product'" :block="b" :block-id="blockIds[i]!" @action="(t: string) => emit('action', t)" />
       <GenWeather v-else-if="(b.type as string) === 'weather'" :block="b" :block-id="blockIds[i]!" @action="(t: string) => emit('action', t)" />
       <GenContact v-else-if="(b.type as string) === 'contact'" :block="b" :block-id="blockIds[i]!" @action="(t: string) => emit('action', t)" />
+      <GenCode v-else-if="(b.type as string) === 'code'" :block="b" :block-id="blockIds[i]!" />
+      <GenTerminal v-else-if="(b.type as string) === 'terminal'" :block="b" :block-id="blockIds[i]!" />
+      <GenTestResults v-else-if="(b.type as string) === 'test-results'" :block="b" :block-id="blockIds[i]!" />
+      <GenSources v-else-if="(b.type as string) === 'sources'" :block="b" :block-id="blockIds[i]!" />
+      <GenPlace v-else-if="(b.type as string) === 'place'" :block="b" :block-id="blockIds[i]!" @action="(t: string) => emit('action', t)" @image="forwardImage" />
+      <GenOffers v-else-if="(b.type as string) === 'offers'" :block="b" :block-id="blockIds[i]!" />
+      <GenRecipe v-else-if="(b.type as string) === 'recipe'" :block="b" :block-id="blockIds[i]!" @image="forwardImage" />
+      <GenItinerary v-else-if="(b.type as string) === 'itinerary'" :block="b" :block-id="blockIds[i]!" />
+      <GenReceipt v-else-if="(b.type as string) === 'receipt'" :block="b" :block-id="blockIds[i]!" />
+      <GenFiles v-else-if="(b.type as string) === 'files'" :block="b" :block-id="blockIds[i]!" />
+      <GenBeforeAfter v-else-if="(b.type as string) === 'before-after'" :block="b" :block-id="blockIds[i]!" @image="forwardImage" />
+      <GenFlashcards v-else-if="(b.type as string) === 'flashcards'" :block="b" :block-id="blockIds[i]!" />
 
       <!-- browser handoff: a bot wall needs the human, in a real UI browser -->
       <div v-else-if="b.type === 'browser' || b.type === 'handoff'" class="overflow-hidden rounded-2xl border" :class="browserResolved(i) ? 'border-success/40 bg-success-soft/30' : 'border-warning/40 bg-warning-soft/40'">

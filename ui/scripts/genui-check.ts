@@ -67,6 +67,7 @@ check([
   { type: 'contact', email: 'n@example.com' },
 ].every((b) => parseGenUi(JSON.stringify({ blocks: [b] })).length === 0), 'new cards without required data are dropped')
 const jsUrl = one({ type: 'product', title: 'Bag', url: 'javascript:alert(1)', image: 'http://example.com/a.png' })
+check(one({ type: 'cards', cards: [{ title: 'Coral Bay', description: 'Half-day boat trip' }] })?.cards?.[0]?.text === 'Half-day boat trip', 'card description maps to text')
 check(jsUrl?.url === undefined, 'javascript: URL dropped')
 check(jsUrl?.image === undefined, 'non-https image dropped')
 check(one({ type: 'contact', title: 'Nadia', url: 'https://example.com/n' })?.url === 'https://example.com/n', 'https link kept')

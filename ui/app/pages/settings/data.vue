@@ -107,7 +107,7 @@ const inventoryRows = computed(() => {
       <UiCard>
         <div class="flex flex-col gap-3">
           <UiCheckbox v-model="includeKeys" label="Include provider API keys" description="Secrets stay usable after restoring." />
-          <UiCheckbox v-model="includeMedia" label="Include session media" description="Audio and images from chats." />
+          <UiCheckbox v-model="includeMedia" label="Include session media" description="Images and files from chats." />
           <UiCheckbox v-model="includeFiles" label="Include managed files" description="Can significantly grow the archive." />
         </div>
         <div class="mt-4"><UiButton variant="solid" icon="lucide:download" :loading="exporting" @click="downloadBackup">Download backup (.tar.gz)</UiButton></div>

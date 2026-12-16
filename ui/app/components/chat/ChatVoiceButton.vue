@@ -60,7 +60,7 @@ async function start() {
     return
   }
   const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : MediaRecorder.isTypeSupported('audio/mp4') ? 'audio/mp4' : ''
-  recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined)
+  recorder = new MediaRecorder(stream, mimeType ? { mimeType, audioBitsPerSecond: 24_000 } : undefined)
   chunks = []
   cancelled = false
   recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data)

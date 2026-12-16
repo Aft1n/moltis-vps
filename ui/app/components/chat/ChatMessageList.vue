@@ -4,7 +4,7 @@ import { isHiddenTool } from '~/utils/tool-filter'
 import { buildRecap } from '~/utils/ephemeral'
 
 interface Media { url: string; name?: string }
-interface Status { replying: boolean; thinking: boolean; thinkingText: string; voicePending: boolean; retry: { at: number; inMs: number; rateLimited: boolean } | null }
+interface Status { replying: boolean; thinking: boolean; thinkingText: string; retry: { at: number; inMs: number; rateLimited: boolean } | null }
 const props = defineProps<{
   messages: ChatMessage[]
   queue?: ChatMessage[]
@@ -228,7 +228,7 @@ defineExpose({ toBottom })
         </template>
 
         <Transition name="rise">
-          <div v-if="status.thinking || status.voicePending || retryIn" class="min-w-0 px-1.5" role="status">
+          <div v-if="status.thinking || retryIn" class="min-w-0 px-1.5" role="status">
             <p class="flex items-center gap-2 text-[13px] font-medium text-muted">
               <span class="grid size-4 shrink-0 place-items-center">
                 <UiSpinner v-if="!retryIn" :size="12" />
@@ -236,9 +236,8 @@ defineExpose({ toBottom })
               </span>
               <span class="min-w-0 truncate">
                 <template v-if="retryIn">{{ status.retry?.rateLimited ? 'The provider asked me to slow down' : 'Hit a hiccup' }}. Trying again in {{ retryIn }}s</template>
-                <template v-else-if="status.voicePending">Warming up my voice</template>
-                <template v-else-if="toolRunning">Working</template>
-                <template v-else>{{ nameOf(currentId) }} is thinking</template>
+                <template v-else-if="toolRunning || visibleMessages.some((m) => m.streaming)">Working…</template>
+                <template v-else>Processing…</template>
               </span>
               <UiDots v-if="!retryIn" class="text-muted" />
             </p>

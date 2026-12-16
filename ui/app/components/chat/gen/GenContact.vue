@@ -30,7 +30,7 @@ const siteLabel = computed(() => (site.value ? new URL(site.value).host.replace(
 </script>
 
 <template>
-  <div class="rounded-2xl border border-line bg-surface-2/50 p-4">
+  <div class="rounded-2xl bg-surface-2/40 p-4">
     <div class="flex items-center gap-3">
       <UiAvatar :src="image" :name="name" :size="44" />
       <div class="min-w-0 flex-1">

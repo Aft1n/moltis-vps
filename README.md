@@ -18,7 +18,7 @@
 | `SERVICE_FQDN_UI_8080` | auto | Coolify writes the `ui` service's domain here (port 8080). |
 | `MOLTIS_TRUSTED_PROXIES` | no | Defaults to the private Docker ranges (`172.16.0.0/12,10.0.0.0/8,192.168.0.0/16`) so Caddy's forwarding headers are trusted. v1 ignores it; v2 requires the Caddy/compose subnet here or via `server.trusted_proxies` behind the `ui` proxy. |
 | `BRAVE_API_KEY` | no | Brave Search API key — the only search provider Moltis has. Brave gives $5 free credits (~1,000 queries at $5/1k). **Without it `web_search` is unavailable** (the tool does not register); `web_fetch` is disabled either way. Paste it in Coolify and redeploy. |
-| `MEDIA_RETENTION_HOURS` | no | Default `24`. `media-prune` deletes generated TTS audio older than this (see *Media retention*). |
+| `MEDIA_RETENTION_HOURS` | no | Default `24`. `media-prune` deletes any session audio older than this as a safety net (see *Media retention*). |
 | `MEDIA_PRUNE_INTERVAL_SECONDS` | no | Default `3600` (hourly). How often `media-prune` scans. |
 | `TTS_BASE_URL` / `TTS_VOICE` / `TTS_MODEL` | no | Defaults `http://tts:8880/v1` / `af_heart` / `kokoro` (Kokoro). Set all three to `http://tts-edge:5050/v1` / `en-US-AriaNeural` / `tts-1` to switch to keyless Edge voices (see *Edge TTS*). |
 
@@ -60,7 +60,7 @@ Speech output runs on the server — no API key, no external provider.
 - **STT (in-stack):** the `stt` service (`ghcr.io/fedirz/faster-whisper-server:0.6.0-rc.4-cpu`) answers `/v1/audio/transcriptions` with `Systran/faster-whisper-base`. Moltis' `whisper-local` provider is pointed at it with `MOLTIS_VOICE__STT__PROVIDER=whisper-local`, `...__WHISPER_LOCAL__ENDPOINT=http://stt:8000` and `...__WHISPER_LOCAL__MODEL=Systran/faster-whisper-base` — the endpoint is a base URL, the provider appends `/v1/audio/transcriptions`. CPU only, ~0.7 GB RAM, no published ports. The model (~150 MB) downloads once into the `stt-cache` volume on first start, hence `start_period: 300s`. The image ships no `curl`/`wget`, so its healthcheck uses the venv python (which has `httpx`).
 - **Why not Piper / whisper-cli / sherpa-onnx:** those need binaries plus an ONNX or ggml model inside the Moltis container, which the Moltis image does not carry (`/usr/local/bin` holds only `moltis`, there is no `ffmpeg`, and no faster-whisper Python module). Changing that would need a custom image.
 
-Both are picked in **Settings → Voice** (TTS and STT tabs).
+Both are picked in **Settings → Voice** (TTS and STT tabs). Audio is transient in the web UI: a recording is sent to `stt.transcribe` and discarded after the transcript is sent as plain text, and the speaker button synthesizes speech with `tts.convert`, plays it from an in-memory Blob URL and revokes it — nothing is attached to a chat message or cached in the browser.
 
 ### Edge TTS (keyless cloud voices, optional)
 
@@ -99,13 +99,12 @@ Settings UI: the TTS provider cards come from the **server** RPC `voice.provider
 
 ## Media retention
 
-Spoken replies are disposable files, so `media-prune` (alpine, shares `moltis-data:/data`, no ports) removes them hourly once they are older than `MEDIA_RETENTION_HOURS` (default 24).
+The web UI does not store audio in chats at all: voice input is transcribed via `stt.transcribe` and discarded, TTS replies are synthesized on demand via `tts.convert` and played from memory, and audio files cannot be attached. `media-prune` (alpine, shares `moltis-data:/data`, no ports) remains as a safety net for audio written by older UI builds or other clients (native UI, channels, `sessions.voice.generate`, server-side auto-TTS).
 
-- **What it deletes:** `voice-msg-*` with an audio extension (`mp3|mp4|m4a|wav|ogg|webm`) under `/data/sessions/media/v1/<key>/files/` — the `sessions.voice.generate` output (`crates/gateway/src/session/voice.rs`, layout `crates/sessions/src/storage_layout.rs:55-60`).
-- **What it never touches:** microphone notes (`voice-<ms>.webm`), uploaded audio (`<uuid>.ogg`), screenshots and anything non-audio. Moltis keeps *all* of these in the **same** `files/` directory, so the generated `voice-msg-` prefix is the only safe discriminator; the pruner matches `-type f` only (symlinks are never followed), never removes directories, and logs `removed N generated audio file(s), freed B bytes` on every pass.
-- **Playback after pruning:** harmless. `sessions.voice.generate` re-synthesizes an assistant message when its audio file is missing (the `read_media` probe at `voice.rs` falls through to a fresh TTS call), so an old message played again just costs one more synthesis.
+- **What it deletes:** any audio file (`mp3|mp4|m4a|wav|ogg|webm|opus|aac|flac`) under `/data/sessions/media/v1/<key>/files/` older than `MEDIA_RETENTION_HOURS` (default 24).
+- **What it never touches:** images, documents, directories and symlinks (the pruner matches `-type f` only; symlink targets are never followed), and logs `removed N audio file(s), freed B bytes` on every pass.
 - **Run one pass by hand:** `docker compose run --rm -e MEDIA_PRUNE_ONCE=1 media-prune`.
-- **Test:** `python3 deploy/test_media_prune.py` (extracts the inline script, builds old/new/non-audio/symlink fixtures in a temp tree, asserts only old generated audio dies).
+- **Test:** `python3 deploy/test_media_prune.py` (extracts the inline script, builds old/new/non-audio/symlink fixtures in a temp tree, asserts only old audio dies).
 
 ## Browser engines and the shared login profile
 

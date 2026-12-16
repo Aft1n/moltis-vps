@@ -33,3 +33,20 @@ Utilities: `.dot-grid` (subtle dotted background), `.glass` (blurred translucent
 - `UiDots` (`count?`) three bouncing dots typing indicator.
 - Composables: `useToast()` -> `{ push({title, text?, tone?, duration?}), success(t), error(t) }`; `useConfirm()` ->
   `confirm({title, text?, confirmLabel?, danger?}): Promise<boolean>`; `useTheme()` -> `{ mode: Ref<'dark'|'light'|'system'>, resolved }`.
+
+## GenUI rich blocks (data-only, 2026-12)
+
+`ChatGenUi` renders 12 additional JSON-only blocks for common personal-assistant replies:
+`code`, `terminal`, `test-results`, `sources`, `place`, `offers`, `recipe`, `itinerary`,
+`receipt`, `files`, `before-after`, `flashcards`. They complement the existing 45 blocks;
+`plan`/`task` (covered by `checklist`/`stepper`), suggestions (covered by `actions`/`choices`),
+web preview (covered by `embed`) and commit (covered by `diff` + `files`) were deliberately skipped.
+
+- Validation and URL/media sanitising live in `app/utils/genui.ts` (`KNOWN`, `sanitizeGen`,
+  `hasVisibleContent`); renderers live in `app/components/chat/gen/Gen*.vue` and use the existing
+  design tokens and UI primitives only. No new dependency was added.
+- Line length is capped (`code` 12k, `terminal` output 12k, etc.), collections are capped
+  (sources/offers/files 12, test cases 40, flashcards 30), and URLs are http(s) or
+  `/api/sessions/<key>/media/<file>` only.
+- Samples for `/ui-preview` live in `app/utils/genui-samples.ts`; validator/sanitizer tests are in
+  `app/utils/genui.test.ts` (`npm run test:genui`).

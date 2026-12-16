@@ -8,7 +8,7 @@ import { useMoltis } from '~/composables/useMoltis'
 import { useChatStore } from '~/stores/chat'
 import { useOutbox } from '~/stores/outbox'
 import { evictMediaCache, isSessionMediaUrl } from '~/utils/sessionMedia'
-import { mergeSessionEntries, readTombstones, tombstoneKeys } from '~/utils/sessionTombstones'
+import { filterTombstoned, isTombstoned, mergeSessionEntries, readTombstones, tombstoneKeys } from '~/utils/sessionTombstones'
 import { applyLocalPins, bumpSessionActivity, callOrganize, readLocalPins, sortSessions, writeLocalPins, type OrganizeCache, type OrganizeFields } from '~/utils/sessionOrganize'
 
 export interface SessionEntry {
@@ -238,15 +238,16 @@ export const useSessions = createSharedComposable((): SessionsState => {
     localPins.value = [...next]
     writeLocalPins(localPins.value)
     entries.value = entries.value.map((e) => (e.key === key ? { ...e, pinned } : e))
-    saveSync(SESSIONS_CACHE, entries.value)
+    persistEntries()
   }
   const cachedEntries = loadSync<SessionEntry[]>(SESSIONS_CACHE)
-  const entries = shallowRef<SessionEntry[]>(cachedEntries ?? [])
+  const entries = shallowRef<SessionEntry[]>(filterTombstoned(cachedEntries ?? [], readTombstones()))
+  if (cachedEntries && entries.value.length !== cachedEntries.length) saveSync(SESSIONS_CACHE, entries.value)
   const loading = ref(false)
   const error = ref<string | null>(null)
-  const stale = ref(!!cachedEntries?.length)
+  const stale = ref(entries.value.length > 0)
   const hasMore = ref(false)
-  const total = ref(cachedEntries?.length ?? 0)
+  const total = ref(entries.value.length)
   const cursor = ref<string | null>(null)
   let timer: ReturnType<typeof setTimeout> | null = null
   let lastPurgeAt = 0
@@ -265,11 +266,20 @@ export const useSessions = createSharedComposable((): SessionsState => {
     return sortSessions(items)
   })
 
+  function persistEntries() {
+    const tombstones = readTombstones()
+    const live = filterTombstoned(entries.value, tombstones)
+    if (live.length !== entries.value.length) entries.value = live
+    saveSync(SESSIONS_CACHE, live)
+  }
+
   function bumpLocal(key: string) {
-    const next = bumpSessionActivity(entries.value, key, Date.now())
+    const tombstones = readTombstones()
+    if (isTombstoned(key, tombstones)) return
+    const next = bumpSessionActivity(entries.value, key, Date.now(), tombstones)
     if (next === entries.value) return
     entries.value = next
-    saveSync(SESSIONS_CACHE, entries.value)
+    persistEntries()
   }
 
   async function refresh(opts: { includeArchived?: boolean; silent?: boolean; purge?: boolean } = {}) {
@@ -307,7 +317,7 @@ export const useSessions = createSharedComposable((): SessionsState => {
       total.value = entries.value.length
       error.value = null
       stale.value = false
-      saveSync(SESSIONS_CACHE, entries.value)
+      persistEntries()
       void chat.prefetch(entries.value.map((e) => e.key))
       if (opts.purge !== false) void purgeEmpty()
     } catch (e) {
@@ -335,7 +345,7 @@ export const useSessions = createSharedComposable((): SessionsState => {
       })
       hasMore.value = page.hasMore ?? false
       cursor.value = page.nextCursor ?? null
-      saveSync(SESSIONS_CACHE, entries.value)
+      persistEntries()
     } catch (e) {
       if (!entries.value.length) error.value = errMsg(e, "Couldn't load more chats")
     }
@@ -378,7 +388,7 @@ export const useSessions = createSharedComposable((): SessionsState => {
     if (!removed.length) return
     tombstoneKeys(removed)
     entries.value = entries.value.filter((e) => !removed.includes(e.key))
-    saveSync(SESSIONS_CACHE, entries.value)
+    persistEntries()
     for (const key of removed) await purgeSessionLocals(key)
     await refresh({ silent: true, purge: false })
   }
@@ -438,7 +448,7 @@ export const useSessions = createSharedComposable((): SessionsState => {
     await rpc('sessions.delete', { key, force: opts.force ?? false })
     tombstoneKeys([key])
     entries.value = entries.value.filter((e) => e.key !== key)
-    saveSync(SESSIONS_CACHE, entries.value)
+    persistEntries()
     await purgeSessionLocals(key)
   }
 
@@ -527,18 +537,20 @@ export const useSessions = createSharedComposable((): SessionsState => {
     timer = setTimeout(() => { refresh({ silent: true }) }, 600)
   }
   on<{ kind?: string; sessionKey?: string; entry?: SessionEntry }>('session', (p) => {
+    const tombstones = readTombstones()
     if (p.kind === 'deleted' && p.sessionKey) {
       tombstoneKeys([p.sessionKey])
       entries.value = entries.value.filter((e) => e.key !== p.sessionKey)
-      saveSync(SESSIONS_CACHE, entries.value)
+      persistEntries()
       void purgeSessionLocals(p.sessionKey)
-    } else if (p.sessionKey && p.entry) {
+    } else if (p.sessionKey && p.entry && !isTombstoned(p.sessionKey, tombstones)) {
       entries.value = mergeSessionEntries({
         cached: entries.value,
         server: [{ ...p.entry, key: p.entry.key || p.sessionKey }],
+        tombstones,
         authoritative: false,
       })
-      saveSync(SESSIONS_CACHE, entries.value)
+      persistEntries()
     }
     schedule()
   })

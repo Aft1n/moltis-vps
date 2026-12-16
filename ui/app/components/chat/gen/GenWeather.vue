@@ -34,7 +34,7 @@ const days = computed(() => (Array.isArray(props.block.days) ? props.block.days 
 </script>
 
 <template>
-  <div class="rounded-2xl border border-line bg-surface-2/50 p-4">
+  <div class="rounded-2xl bg-surface-2/40 p-4">
     <div class="flex items-center gap-3.5">
       <div
         :class="['grid size-14 shrink-0 place-items-center rounded-xl', sunny ? 'bg-warning-soft text-warning' : 'bg-accent-soft text-accent']"

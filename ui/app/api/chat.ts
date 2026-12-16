@@ -1,9 +1,11 @@
 // Chat domain: types, pure helpers and REST calls. Live state + actions live in the Pinia store `~/stores/chat`.
 // Protocol notes (verified against the native UI + Moltis source): `delta` text is incremental, `thinking_text` is
 // cumulative, `final` carries the authoritative full text and `messageIndex` (= REST `historyIndex`).
-import { api, ApiError, mediaUrl } from '~/core/api'
+import { api, mediaUrl } from '~/core/api'
+import { moltis } from '~/core/rpc'
+import { baseName, errMsg } from './shared'
 import { useChatStore } from '~/stores/chat'
-import { baseName } from './shared'
+import { detectRoutinePrompt, rederiveRoutinePrompts, type RoutinePromptInfo } from '~/utils/routineDelivery'
 
 export type ChatRole = 'user' | 'assistant' | 'tool' | 'notice' | 'error'
 
@@ -71,7 +73,6 @@ export interface ChannelInfo {
   username?: string
   sender_name?: string
   message_kind?: string
-  audio_filename?: string
   [k: string]: unknown
 }
 
@@ -83,7 +84,6 @@ export interface ChatMessage {
   reasoning?: string
   images?: ChatImage[]
   documents?: ChatDocument[]
-  audio?: string
   tool?: ChatToolCall
   runId?: string
   historyIndex?: number
@@ -104,6 +104,8 @@ export interface ChatMessage {
   error?: ChatErrorInfo
   compact?: CompactInfo
   context?: ChatContext
+  /** Cron-injected task prompt or sessions_send report: rendered as a tiny folded routine row. */
+  routinePrompt?: RoutinePromptInfo
   feedback?: 'positive' | 'negative' | null
 }
 
@@ -132,7 +134,6 @@ export interface SessionStatus {
   runId: string | null
   thinking: boolean
   thinkingText: string
-  voicePending: boolean
   retry: { at: number; inMs: number; rateLimited: boolean } | null
   unread: boolean
   /** Latest activity in this chat came from a routine run (cron session or recorded origin). */
@@ -199,8 +200,6 @@ export interface ChatPayload {
   requestCacheWriteTokens?: number
   messageIndex?: number
   replyMedium?: 'text' | 'voice'
-  audio?: string
-  audioWarning?: string | null
   toolCallId?: string
   toolName?: string
   arguments?: Record<string, unknown>
@@ -217,7 +216,7 @@ export interface ChatPayload {
   reason?: string
   count?: number
   channel?: ChannelInfo
-  partialMessage?: { content?: string; reasoning?: string; model?: string; provider?: string; inputTokens?: number; outputTokens?: number; durationMs?: number; audio?: string; run_id?: string; created_at?: number }
+  partialMessage?: { content?: string; reasoning?: string; model?: string; provider?: string; inputTokens?: number; outputTokens?: number; durationMs?: number; run_id?: string; created_at?: number }
   [k: string]: unknown
 }
 
@@ -238,7 +237,6 @@ export interface HistoryEntry {
   cacheReadTokens?: number
   cacheWriteTokens?: number
   durationMs?: number
-  audio?: string
   documents?: { display_name?: string; stored_filename?: string; mime_type?: string; size_bytes?: number; media_ref?: string }[]
   channel?: ChannelInfo
   tool_call_id?: string
@@ -275,8 +273,6 @@ export interface SendInput {
   images?: string[]
   /** Override the effective model id for this message. */
   model?: string
-  /** Marks a transcribed voice message (server may answer by voice). */
-  voice?: { audioFilename?: string; sttProvider?: string }
   sessionKey?: string
 }
 
@@ -473,18 +469,19 @@ export function historyToMessages(entries: HistoryEntry[], sessionKey: string): 
         continue
       }
       const msg: ChatMessage = { ...base, role: 'user', text: e.channel ? stripChannelPrefix(text) : text, seq: e.seq }
+      const routine = detectRoutinePrompt(msg.text, sessionKey)
+      if (routine) msg.routinePrompt = routine
       if (images.length) msg.images = images
       const docs = (e.documents ?? []).flatMap((d) => {
         const stored = d.stored_filename || baseName(d.media_ref || '')
         return stored ? [{ url: mediaUrl(sessionKey, stored), name: d.display_name || stored, mime: d.mime_type, size: d.size_bytes }] : []
       })
       if (docs.length) msg.documents = docs
-      if (e.audio) msg.audio = mediaUrl(sessionKey, baseName(e.audio))
       if (e.channel) msg.channel = e.channel
       out.push(msg)
     } else if (e.role === 'assistant') {
       const text = parseContent(e.content).text
-      if (!text.trim() && !e.reasoning && !e.audio) continue
+      if (!text.trim() && !e.reasoning) continue
       const msg: ChatMessage = {
         ...base,
         role: 'assistant',
@@ -495,7 +492,6 @@ export function historyToMessages(entries: HistoryEntry[], sessionKey: string): 
         usage: { input: e.inputTokens ?? 0, output: e.outputTokens ?? 0, cacheRead: e.cacheReadTokens ?? 0, cacheWrite: e.cacheWriteTokens ?? 0, durationMs: e.durationMs ?? 0 },
       }
       if (e.reasoning) msg.reasoning = e.reasoning
-      if (e.audio) msg.audio = mediaUrl(sessionKey, baseName(e.audio))
       out.push(msg)
     } else if (e.role === 'tool_result') {
       out.push(makeToolMessage({
@@ -511,7 +507,7 @@ export function historyToMessages(entries: HistoryEntry[], sessionKey: string): 
       out.push({ ...base, role: 'notice', text: parseContent(e.content).text })
     }
   }
-  return out
+  return rederiveRoutinePrompts(out, sessionKey)
 }
 
 /** One page of history, newest last. `cursor` = load entries older than this historyIndex. */
@@ -533,8 +529,6 @@ interface UploadResponse {
   filename?: string
   contentType?: string
   size?: number
-  transcription?: { text?: string }
-  transcriptionError?: string
   error?: string
 }
 
@@ -558,25 +552,51 @@ export async function uploadFile(sessionKey: string, file: File): Promise<Upload
   }
 }
 
-/** Speech-to-text: uploads the recording (kept as the voice note) and returns the transcript + stored filename. */
-export async function transcribe(sessionKey: string, blob: Blob, opts: { provider?: string; language?: string } = {}): Promise<{ text: string; filename: string }> {
-  const q = new URLSearchParams({ transcribe: 'true' })
-  if (opts.provider) q.set('provider', opts.provider)
-  if (opts.language) q.set('language', opts.language)
-  let res: UploadResponse
-  try {
-    res = await api<UploadResponse>(`/api/sessions/${encodeURIComponent(sessionKey)}/upload?${q}`, {
-      method: 'POST',
-      body: blob,
-      headers: { 'Content-Type': blob.type || 'audio/webm' },
-    })
-  } catch (e) {
-    throw new Error(e instanceof ApiError ? `Upload failed: ${e.message}` : 'Upload failed')
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => {
+      const url = String(reader.result ?? '')
+      const comma = url.indexOf(',')
+      resolve(comma >= 0 ? url.slice(comma + 1) : '')
+    }
+    reader.onerror = () => reject(new Error('Could not read the recording'))
+    reader.readAsDataURL(blob)
+  })
+}
+
+/** Map a recording's MIME type to Moltis' STT `format` short name. */
+function audioFormat(type: string): string {
+  const base = type.split(';')[0]?.trim().toLowerCase() ?? ''
+  if (base === 'audio/webm') return 'webm'
+  if (base === 'audio/ogg' || base === 'audio/opus') return 'ogg'
+  if (base === 'audio/wav' || base === 'audio/x-wav') return 'wav'
+  if (base === 'audio/mp4' || base === 'audio/m4a' || base === 'audio/aac') return 'm4a'
+  if (base === 'audio/pcm') return 'pcm'
+  return 'mp3'
+}
+
+/** Max base64 audio per WS frame: Moltis caps frames at 512 KB (MAX_WS_FRAME), base64 inflates 4/3. */
+const MAX_STT_AUDIO_BASE64 = 360_000
+
+/** Speech-to-text over the ephemeral `stt.transcribe` RPC: the recording is never stored. */
+export async function transcribe(blob: Blob, opts: { provider?: string; language?: string } = {}): Promise<{ text: string }> {
+  const audio = await blobToBase64(blob)
+  if (audio.length > MAX_STT_AUDIO_BASE64) {
+    throw new Error('Recording is too long — keep voice input short, or type it instead.')
   }
-  if (res.transcriptionError) throw new Error(`Transcription failed: ${res.transcriptionError}`)
-  const text = (res.transcription?.text || '').trim()
+  const params: Record<string, unknown> = { audio, format: audioFormat(blob.type || 'audio/webm') }
+  if (opts.provider) params.provider = opts.provider
+  if (opts.language) params.language = opts.language
+  let res: { text?: string } | null
+  try {
+    res = await moltis.rpc<{ text?: string }>('stt.transcribe', params, 120_000)
+  } catch (e) {
+    throw new Error(`Transcription failed: ${errMsg(e, 'STT request failed')}`)
+  }
+  const text = (res?.text || '').trim()
   if (!text) throw new Error('No speech detected')
-  return { text, filename: (res.filename || '').trim() }
+  return { text }
 }
 
 /** The chat store (same as `useChatStore()`), see docs/API-MAP.md. */

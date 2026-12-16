@@ -52,6 +52,20 @@ export function tombstoneKeys(
   return map
 }
 
+export function isTombstoned(key: string, tombstones: Tombstones = readTombstones(), now = Date.now()): boolean {
+  const ts = tombstones[key]
+  return typeof ts === 'number' && now - ts < TOMBSTONE_TTL_MS
+}
+
+export function filterTombstoned<T extends { key: string }>(
+  entries: readonly T[],
+  tombstones: Tombstones = readTombstones(),
+  now = Date.now(),
+): T[] {
+  const dead = pruneTombstones(tombstones, now)
+  return entries.filter((e) => !dead[e.key])
+}
+
 export interface MergeOptions<T extends { key: string; updatedAt?: number; createdAt?: number }> {
   cached: readonly T[]
   server: readonly T[]

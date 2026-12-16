@@ -54,7 +54,7 @@ function vote() {
 </script>
 
 <template>
-  <section class="rounded-2xl border border-line bg-surface-2/50 p-4" :aria-label="title">
+  <section class="rounded-2xl bg-surface-2/40 p-4" :aria-label="title">
     <div class="flex items-start gap-3">
       <span class="grid size-8 shrink-0 place-items-center rounded-xl bg-surface-3 text-muted" aria-hidden="true">
         <Icon name="lucide:vote" class="size-4" />

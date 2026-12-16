@@ -69,15 +69,28 @@ identical in v1 and main. The `cron_runs.session_key` column exists in both.
 
 ## Fix implemented
 
-1. **Dedicated per-routine chat + origin metadata** (`ui/app/utils/routineDelivery.ts`):
-   - New routines use `sessionTarget: { named: "routine-<slug>-<suffix>" }` -> Moltis session
-     `cron:routine-...`. This is a real, persistent routine chat that shows the latest run.
+1. **Hidden execution session + origin-first delivery** (`ui/app/utils/routineDelivery.ts`):
+   - No Moltis cron field targets an arbitrary existing web session: `SessionTarget::Named(name)`
+     always maps to `cron:{name}` (`crates/gateway/src/server/prepare_core.rs:768-773`), and
+     `AgentTurnRequest` has no `session_key` field (`crates/cron/src/service.rs:120-131`).
+     `chat.inject` is registered (`crates/gateway/src/methods/services/core.rs:723`) but returns
+     `"inject not yet implemented"` (`crates/chat/src/service/chat_impl.rs:304-306`). Hooks exist
+     (`MessageSent`, etc.) but need server config, not UI assets. The deterministic user-facing
+     route is therefore the `sessions_send` tool plus a client safety net.
+   - New routines still run as `sessionTarget: { named: "routine-<slug>-<suffix>" }`
+     (`cron:routine-...`) as a hidden execution session, but the prompt now ends with a
+     **REQUIRED FINAL STEP**: call `sessions_send` with the exact origin key and a
+     `Routine report: ...` message; do not finish without calling it.
    - Origin chat is stored in `localStorage` under `moltis:routine-origins` keyed by job id
-     (`originSessionKey`, `routineName`, `targetSessionKey`).
-   - For non-main origins, the routine prompt gets an internal instruction to send its final
-     answer to the origin session with `sessions_send`. If `sessions_send` is unavailable or the
-     server rejects named targets, the routine falls back to `isolated` and the result still lands
-     in its own chat (and is visible in the Launchpad strip).
+     (`originSessionKey`, `routineName`, `targetSessionKey`). A one-time `cron.list` sync rebuilds
+     this map from the job prompt (`Routine delivery (internal)` key), so RPC-retargeted jobs work
+     without localStorage (`syncRoutineOriginsFromJobs`).
+   - Client safety net (`ui/app/stores/chat.ts`): when a `cron:routine-*` session emits `final`,
+     the UI checks the origin chat history for a message containing `Routine report:` or the
+     report snippet (after a 2.5 s grace period). If missing, it forwards the report into the
+     origin chat via `chat.send` with `_session_key = origin` and text `Routine report: ...`.
+   - Routine (`cron:*`) sessions are hidden from the normal chat list and rail; they remain
+     reachable from the Launchpad card fallback and the side panel routine row.
    - `routines.createForChat` centralizes creation, fallback and metadata recording
      (`ui/app/api/routines.ts`).
 2. **Creation paths updated**:
@@ -99,9 +112,9 @@ identical in v1 and main. The `cron_runs.session_key` column exists in both.
    composer, shows up to three latest routine runs from `cron.runs` (per visible job): routine
    name, time, status badge, extracted GenUI facts (`stat`, `kv`, `table` row count, `summary`,
    `cards`, `checklist`, etc.) or a mini sparkline from chart/donut data, otherwise a ≤200-char
-   plain-text excerpt. Clicking opens the routine's own chat (`cron:<name>`) or the recorded
-   originating session; if no target exists it opens `/routines`. Jobs still posting into
-   Launchpad show a one-click **Move to routine chat** action.
+   plain-text excerpt. Clicking opens the **originating chat** (falling back to the hidden routine
+   chat when no origin is known, then `/routines`). Jobs still posting into Launchpad show a
+   one-click **Move to routine chat** action.
 5. **Existing routines can be re-targeted** (`ui/app/components/side/SideChatInfo.vue`): the chat's
    Recurring and reminders list includes routines linked to that chat **and** unlinked routines
    still posting to Launchpad. Each shows **Deliver results here** (or **Move out of Launchpad**
@@ -110,11 +123,42 @@ identical in v1 and main. The `cron_runs.session_key` column exists in both.
    records the origin. The user's Cyprus/Solis water-tank routine can therefore be opened in that
    chat → side panel → Plans → **Deliver results here**.
 
+## Folded routine prompts
+
+Cron-injected user messages are never shown as normal chat bubbles. `detectRoutinePrompt`
+(`ui/app/utils/routineDelivery.ts`) tags them in both history (`historyToMessages`) and live
+`user_message` events, and `ChatMessage.vue` renders a tiny collapsed row
+`⟳ Routine ran · <routine name> · HH:MM` that expands to reveal the prompt text; the assistant
+reply renders normally. Detection covers:
+
+- any user message in a `cron:*` session;
+- text containing `Routine delivery (internal)` or the `sessions_send tool with key` instruction;
+- `sessions_send` forwarded reports (`Routine report: ...`, with or without a `[From: ...]` prefix);
+- Moltis cron/heartbeat prefixes (`Events occurred since your last check.`, `Cron job fired [cron:...]`);
+- old `systemEvent` prompts matched against the job `promptHead` synced from `cron.list`.
+
+Hidden rows have no rewind/split/copy context menu, and `buildRecap` skips them so Elaborate /
+ephemeral threads never see the injected prompt as user context.
+
+Legacy `systemEvent` injections (plain user messages in `main` with no marker) are matched against
+the synced cron jobs' normalized prompt hash and head (`promptHash`/`promptHead` stored in
+`moltis:routine-origins` on every `cron.list` refresh; historical signatures also accumulate in
+`moltis:routine-prompts` so prompts edited after a run still fold). In a routine-targeted session
+(`cron:*` or a recorded target key), the first user message of each run is folded even without a
+text match. Side-panel Overview turns/wrap-up and the Plans prefill skip routine prompts, and
+Voice history omits them. `ChatMessage.vue` also derives the folded
+state at render time from current origin metadata, so cached or late-synced messages fold without
+waiting for a reload. The IndexedDB chat cache is versioned (`chat:v2:<key>`), stores raw messages
+without routine flags, and re-derives them on hydrate/merge (schema bump discards pre-fix copies).
+Launchpad card excerpts pass through `isRoutinePromptText` and are stripped of `[From: ...]`
+prefixes, so prompts cannot leak into cards; the side panel list shows only routine name + schedule.
+
 ## Routine activity in the sidebar
 
 - `chat` events in a `cron:*` session, or incoming messages (no client `seq`) in a session recorded
-  as a routine origin, set `SessionStatus.routine = true` alongside `unread` when the chat is not
-  active (`ui/app/stores/chat.ts`). Opening the chat clears both.
+  as a routine origin (including origins synced from RPC-retargeted job text), set
+  `SessionStatus.routine = true` alongside `unread` when the chat is not active
+  (`ui/app/stores/chat.ts`). Opening the chat clears both.
 - `SessionItem.routine` drives a tiny accent dot plus a `lucide:repeat` marker in the sidebar list
   and collapsed rail (`ChatSessionList.vue`, `ChatSessionRail.vue`). Normal unread chats keep only
   the dot.

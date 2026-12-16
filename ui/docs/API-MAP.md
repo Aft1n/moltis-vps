@@ -48,7 +48,6 @@ interface ChatMessage {
   reasoning?: string            // assistant: thinking shown as a disclosure; tool: thinking that led to the call
   images?: { url: string; name?: string }[]          // user: data URLs or media URLs; tool: screenshots
   documents?: { url: string; name: string; mime?: string; size?: number }[]  // user uploads, tool `send_document`
-  audio?: string                // media URL (voice message / spoken reply / TTS)
   tool?: ChatToolCall           // role 'tool'
   runId?: string; historyIndex?: number; seq?: number
   model?: string; provider?: string
@@ -77,8 +76,8 @@ interface ChatToolCall {
 }
 ```
 
-History mapping: user content arrays → `text` + `images`; `documents` → media URLs; `audio` → media URL; channel
-messages get `channel` and the `[Telegram from …]` prefix stripped; persisted compaction summaries (user messages
+History mapping: user content arrays → `text` + `images`; `documents` → media URLs; historical `audio` fields are ignored
+(audio is never rendered or cached); channel messages get `channel` and the `[Telegram from …]` prefix stripped; persisted compaction summaries (user messages
 starting `[Conversation Summary]`/`[Conversation Compacted]`) become a `notice` with `compact.summary`; persisted
 `notice` entries → `notice`; `system` entries (LLM-facing) are skipped, as the native UI does; `llmApiResponse` dropped.
 
@@ -95,7 +94,6 @@ interface SessionStatus {         // store.statuses[key] / store.statusOf(key) �
   replying: boolean; runId: string | null
   thinking: boolean               // waiting for first token/tool (show orb 'thinking')
   thinkingText: string            // live reasoning (cumulative) — show under the orb while thinking
-  voicePending: boolean           // a voice reply is being prepared
   retry: { at: number; inMs: number; rateLimited: boolean } | null   // provider hiccup, auto-retrying
   unread: boolean
 }
@@ -115,8 +113,8 @@ for the active session incl. reasoning suffix, `''` = server default), `feedback
 | `newSession({projectId?}) → key` | creates `session:<uuid>` (server auto-creates on switch; inherits agent) and opens it | `sessions.switch` |
 | `loadOlder()` | prepend older page (call when scrolled to top while `view.hasMore`) | `GET …/history?cursor=<nextCursor>&limit=120` |
 | `reload()` | re-fetch active history | same |
-| `send({text, files?, images?, model?, voice?, sessionKey?})` | optimistic user bubble, uploads non-image files, compresses images (fits 512 KB), handles local slash commands, `/sh` mode | `chat.send {text|content, _session_key, _seq, model?, _document_files?, _input_medium?, _audio_filename?, _stt_provider?}` → `{runId}` or `{queued:true}` |
-| `sendVoice(blob, {provider?, language?}) → text` | transcribe recorded audio then send it as a voice message (`replyMedium` may come back 'voice') | `POST /api/sessions/{key}/upload?transcribe=true&provider=` (raw body, `Content-Type` = blob type) |
+| `send({text, files?, images?, model?, sessionKey?})` | optimistic user bubble, uploads non-image files (audio rejected), compresses images (fits 512 KB), handles local slash commands, `/sh` mode; always requests a text reply | `chat.send {text|content, _session_key, _seq, _input_medium:'text', model?, _document_files?}` → `{runId}` or `{queued:true}` |
+| `sendVoice(blob, {provider?, language?}) → text` | transcribe the recording via `stt.transcribe` (no upload, blob discarded), then send only the transcript as plain text | `stt.transcribe {audio(base64), format, provider?, language?}` → `{text}` + `chat.send` |
 | `abort(key?)` | stop the reply (partial kept, `aborted:true`) | `chat.abort {sessionKey, runId?}` |
 | `cancelQueued(key?)` | drop all queued messages | `chat.cancel_queued {sessionKey}` |
 | `clear(key?)` | wipe the conversation | `chat.clear {_session_key}` → event `session_cleared` |
@@ -124,7 +122,7 @@ for the active session incl. reasoning suffix, `''` = server default), `feedback
 | `retry(kind)` | `'again' \| 'details' \| 'concise'` canned follow-ups (native "retry" menu) | `chat.send` |
 | `continueRun()` | answer an error with `canContinue` ("iteration limit reached") | `chat.send` |
 | `resolveApproval(requestId, 'approved'\|'denied')` | answer a command-approval card (expires after 120 s) | `exec.approval.resolve {requestId, decision, command?}` |
-| `voiceIt(msg)` | speak an assistant message; sets `msg.audio` | `sessions.voice.generate {key, runId?, messageIndex?}` → `{audio, ttsProvider}` |
+| `voiceIt(msg, text?)` | synthesize speech on demand and play it from an in-memory Blob URL (revoked after playback); never stored | `tts.convert {text, provider?}` → `{audio(base64), mimeType}` |
 | `rate(msg, 'positive'\|'negative')` | thumbs; same value again clears; only when `feedbackEnabled` and `msg.runId` | `feedback.submit {sessionKey, messageId: runId, signal}` |
 | `forkFrom(msg) → newKey` | branch the conversation after this message | `sessions.fork {key, forkPoint: historyIndex+1}` |
 | `setModel(id, key?)` | choose model for the session (pass `withReasoning(base, effort)` from models) | `sessions.patch {key, model}` |
@@ -139,16 +137,16 @@ for the active session incl. reasoning suffix, `''` = server default), `feedback
 (btw, clear, compact, context, fast, fork, insights, mode, new, reset, rollback, sh), `RETRY_PROMPTS`,
 `CONTINUE_PROMPT`, `APPROVAL_TIMEOUT_MS`, and pure helpers `parseSlash(text)`, `toolSummary(name, args, mode?)`,
 `cleanToolArgs(args)`, `formatTokens(n)`, `tokensPerSecond(usage)`, `historyToMessages(entries, key)`,
-`fetchHistory(key, {cursor?, limit?})`, `uploadFile(key, file)`, `transcribe(key, blob, opts)`.
+`fetchHistory(key, {cursor?, limit?})`, `uploadFile(key, file)`, `transcribe(blob, opts)`.
 
 ### Streaming events handled (server event `chat`, `payload.state`)
 
 `thinking` → status.thinking · `thinking_text` (**cumulative** text, replaces) → status.thinkingText ·
-`thinking_done` (no-op) · `voice_pending` → status.voicePending · `delta` (**incremental**, appended; leading
+`thinking_done` (no-op) · `delta` (**incremental**, appended; leading
 whitespace-only deltas ignored) → streaming assistant message (gets current thinking as `reasoning`) ·
 `tool_call_start` → `tool` message status running (thinking moved into its `reasoning`) · `tool_call_end` → result/
 error, status ok/error/rejected (an end arriving before its start is held and applied) · `final` → authoritative
-text/reasoning/usage/audio/historyIndex; skipped if `messageIndex <= lastHistoryIndex` (already loaded) · `user_message`
+text/reasoning/usage/historyIndex (any `audio` field is ignored); skipped if `messageIndex <= lastHistoryIndex` (already loaded) · `user_message`
 (echo of any client's send; matched to our optimistic bubble by `seq`, so not duplicated; also moves queued messages
 into the timeline when the server starts them) · `channel_user` (inbound Telegram/…; marks unread) · `auto_compact` /
 `compact` (phase start/done/error → compaction notice, debounced to one card) · `retrying` → status.retry ·

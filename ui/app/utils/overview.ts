@@ -330,10 +330,13 @@ function buildTurn(user: ChatMessage, items: ChatMessage[], live: boolean, input
   if (firstAssistant) {
     try { agentId = input.agentAt(firstAssistant.createdAt) } catch { /* attribution is optional */ }
   }
+  const ask = user.routinePrompt
+    ? `${user.routinePrompt.kind === 'report' ? 'Routine report' : 'Routine ran'} · ${user.routinePrompt.routineName || 'Routine'}`
+    : clip(plain(user.text), 280)
   return {
     id: user.id,
     msgId: user.id,
-    ask: clip(plain(user.text), 280),
+    ask,
     at: user.createdAt,
     steps,
     reply: reply || undefined,
@@ -452,7 +455,8 @@ export function deriveOverview(input: OverviewInput): OverviewModel {
       const label = tool.summary || toolLabel(tool.name || '')
       nowModel = { ...base, state: 'working', label, step: { label, toolName: tool.name || '', startedAt: runningMsg.createdAt }, runStartedAt: firstAfter?.createdAt ?? runningMsg.createdAt }
     } else if (busy) {
-      nowModel = { ...base, state: 'thinking', label: 'Thinking', runStartedAt: firstAfter?.createdAt ?? latest?.user.createdAt }
+      const streaming = lastAssistantMsg?.streaming === true
+      nowModel = { ...base, state: 'thinking', label: streaming ? 'Working…' : 'Processing…', runStartedAt: firstAfter?.createdAt ?? latest?.user.createdAt }
     } else if (needs.length) {
       nowModel = { ...base, state: 'waiting', label: 'Waiting for you' }
     } else {

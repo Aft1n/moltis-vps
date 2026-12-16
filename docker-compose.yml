@@ -600,12 +600,10 @@ services:
       # Room for `pip install edge-tts` before the listener exists.
       start_period: 60s
 
-  # Generated speech audio is disposable. `sessions.voice.generate` writes
-  # /data/sessions/media/v1/<key>/files/voice-msg-<n>.<ext> (crates/gateway/src/session/voice.rs,
-  # crates/sessions/src/storage_layout.rs:55-60), and Moltis re-synthesizes it on demand when a
-  # message has no audio on disk. User uploads and microphone notes sit in the SAME directory
-  # under other names (voice-<ms>.webm, <uuid>.ogg, screenshots), so only the generated
-  # `voice-msg-*` prefix with an audio extension is ever matched.
+  # Safety net: the UI never stores audio in a chat (recordings are transcribed and discarded,
+  # TTS plays from memory), but older Moltis versions and other clients (native UI, channels)
+  # can write audio into /data/sessions/media/v1/<key>/files/. Delete every audio file older
+  # than the retention window, leaving images, documents and directories alone.
   # One pass at start, then every MEDIA_PRUNE_INTERVAL_SECONDS (default 1h).
   media-prune:
     image: alpine:3.20
@@ -628,7 +626,7 @@ services:
         mins=$$((hours * 60))
         run() {
           list=/tmp/prune.list
-          find "$$root" -type f -name 'voice-msg-*' \( -name '*.mp3' -o -name '*.mp4' -o -name '*.m4a' -o -name '*.wav' -o -name '*.ogg' -o -name '*.webm' \) -mmin +"$$mins" -print > "$$list" 2>/dev/null || true
+          find "$$root" -type f \( -name '*.mp3' -o -name '*.mp4' -o -name '*.m4a' -o -name '*.wav' -o -name '*.ogg' -o -name '*.webm' -o -name '*.opus' -o -name '*.aac' -o -name '*.flac' \) -mmin +"$$mins" -print > "$$list" 2>/dev/null || true
           count=0; freed=0
           while IFS= read -r f; do
             [ -n "$$f" ] || continue
@@ -636,7 +634,7 @@ services:
             if rm -f -- "$$f"; then count=$$((count + 1)); freed=$$((freed + size)); fi
           done < "$$list"
           rm -f "$$list"
-          echo "media-prune: removed $$count generated audio file(s), freed $$freed bytes (retention $${hours}h, root $$root)"
+          echo "media-prune: removed $$count audio file(s), freed $$freed bytes (retention $${hours}h, root $$root)"
         }
         run
         [ "$${MEDIA_PRUNE_ONCE:-0}" = "1" ] && exit 0

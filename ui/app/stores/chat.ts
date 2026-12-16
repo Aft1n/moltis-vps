@@ -10,7 +10,7 @@ import type {
   ApprovalRequest, ChatContext, ChatErrorInfo, ChatMessage, ChatPayload, CompactInfo, RetryKind, SendInput,
   SessionStatus, SessionView, UploadedDocument,
 } from '~/api/chat'
-import { baseName, errMsg, uuid, whenConnected } from '~/api/shared'
+import { asArray, errMsg, uuid, whenConnected } from '~/api/shared'
 import { del as cacheDel, get as cacheGet, set as cacheSet, loadSync, saveSync } from '~/core/persist'
 import { useMoltis } from '~/composables/useMoltis'
 import { moltis, RpcFailure } from '~/core/rpc'
@@ -20,13 +20,17 @@ import { deviceSpeechSupported, speechTextFromMessage, speakOnDevice } from '~/u
 import { VoiceFailover, isVoiceRetryable, sttAttempts, ttsAttempts } from '~/utils/voice-chain'
 import { useConnection } from '~/stores/connection'
 import { compressImage } from '~/utils/images'
+import { isAudioFile } from '~/utils/audio'
 import { ChainFailover, modelParts, orderChain, readChain, retryThroughChain, type ChainEntry, type FallbackTarget, type ModelRef } from '~/utils/provider-chain'
 import { useOutbox } from '~/stores/outbox'
 import { shouldQueueSend, type OutboxFile, type OutboxItem, type OutboxOutcome } from '~/utils/outbox'
 import { dedupeAgainstServer, findOutboxBubble, markOutboxSent, outboxBubble } from '~/utils/outboxMessages'
 import { rewindPoint } from '~/utils/rewind'
-import { tombstoneKeys } from '~/utils/sessionTombstones'
-import { isRoutineActivity, isRoutineOriginSessionKey, isRoutineSessionKey } from '~/utils/routineDelivery'
+import { isTombstoned, readTombstones, tombstoneKeys } from '~/utils/sessionTombstones'
+import {
+  canDeliverToOrigin, detectRoutinePrompt, getRoutineOrigin, isRoutineActivity, isRoutineOriginSessionKey,
+  isRoutineSessionKey, rederiveRoutinePrompts, ROUTINE_REPORT_PREFIX, syncRoutineOriginsFromJobs,
+} from '~/utils/routineDelivery'
 
 const MODEL_KEY = 'molt-ui:model'
 const OFFICIAL_RICH_REPLIES_KEY = 'moltis-official-rich-replies'
@@ -35,7 +39,9 @@ const COMPACT_DEBOUNCE_MS = 500
 // Offline cache: 400 messages per session, newest 40 sessions overall.
 const CHAT_CACHE_CAP = 400
 const CHAT_CACHE_KEYS = 40
-const CHAT_KEYS_INDEX = 'chat-keys'
+// Bump when message derivation changes (e.g. folded routine prompt detection) to discard stale cached shapes.
+const CHAT_CACHE_VERSION = 'v3'
+const CHAT_KEYS_INDEX = `chat-keys-${CHAT_CACHE_VERSION}`
 // Launchpad ("entry") chat hygiene: compact when it is 70% full, digest every 20 user messages.
 const ENTRY_COMPACT_PCT = 70
 const ENTRY_COMPACT_WINDOW_MS = 10 * 60_000
@@ -57,7 +63,7 @@ const emptyView = (key: string): SessionView => ({
   hasMore: false, nextCursor: null, total: null, lastHistoryIndex: -1, lastSeq: 0, commandMode: false,
   historyLoaded: false,
 })
-const idleStatus = (): SessionStatus => ({ replying: false, runId: null, thinking: false, thinkingText: '', voicePending: false, retry: null, unread: false, routine: false })
+const idleStatus = (): SessionStatus => ({ replying: false, runId: null, thinking: false, thinkingText: '', retry: null, unread: false, routine: false })
 const IDLE: Readonly<SessionStatus> = Object.freeze(idleStatus())
 const EMPTY_VIEW: Readonly<SessionView> = Object.freeze(emptyView(''))
 
@@ -65,7 +71,6 @@ interface SwitchPayload {
   entry?: { key?: string; model?: string | null; messageCount?: number }
   replying?: boolean
   thinkingText?: string
-  voicePending?: boolean
 }
 interface PeekPayload { active?: boolean; thinkingText?: string | null; toolCalls?: { id: string; name: string; arguments?: Record<string, unknown>; startedAt?: number }[] }
 interface SendResponse { ok?: boolean; runId?: string; queued?: boolean; rejected?: boolean; reason?: string }
@@ -102,6 +107,9 @@ export const useChatStore = defineStore('chat', () => {
 
   const stale = new Set<string>()
   const pendingToolEnds = new Map<string, ChatPayload>()
+  const routineRunStarts = new Map<string, number>()
+  const routineForwarding = new Set<string>()
+  let originsSynced = false
   const lastCompactAt = new Map<string, number>()
   const compactingNotice = new Map<string, string>()
   let entryCompactAt = 0
@@ -152,7 +160,7 @@ export const useChatStore = defineStore('chat', () => {
     }
   }
   function settle(st: SessionStatus) {
-    Object.assign(st, { replying: false, runId: null, thinking: false, thinkingText: '', voicePending: false, retry: null })
+    Object.assign(st, { replying: false, runId: null, thinking: false, thinkingText: '', retry: null })
   }
 
   // ── provider failover (primary → fallbacks from the provider chain) ──
@@ -253,7 +261,7 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   // ── offline cache ──────────────────────────────────────────
-  const chatCacheKey = (key: string) => `chat:${key}`
+  const chatCacheKey = (key: string) => `chat:${CHAT_CACHE_VERSION}:${key}`
 
   function chatCacheKeys(): string[] {
     return loadSync<string[]>(CHAT_KEYS_INDEX) ?? []
@@ -261,22 +269,29 @@ export const useChatStore = defineStore('chat', () => {
 
   /** Remember the newest N session keys and evict the rest, so the cache cannot grow forever. */
   function touchChatCacheKey(key: string) {
+    if (isTombstoned(key, readTombstones())) { void cacheDel(chatCacheKey(key)); return }
     const keys = chatCacheKeys().filter((k) => k !== key)
     keys.push(key)
     for (const k of keys.slice(0, Math.max(0, keys.length - CHAT_CACHE_KEYS))) void cacheDel(chatCacheKey(k))
     saveSync(CHAT_KEYS_INDEX, keys.slice(-CHAT_CACHE_KEYS))
   }
 
+  /** Cache stores raw messages only; routine prompt flags are re-derived on load so they never go stale. */
+  function cacheSafeMessages(messages: ChatMessage[]): ChatMessage[] {
+    return messages.map((m) => {
+      const copy = { ...m } as ChatMessage & { audio?: unknown }
+      delete copy.streaming
+      delete copy.pending
+      delete copy.routinePrompt
+      delete copy.audio
+      return copy
+    })
+  }
+
   async function persistChat(key: string) {
     const v = views[key]
     if (!v?.loaded) return
-    const messages = v.messages.slice(-CHAT_CACHE_CAP).map((m) => {
-      const copy = { ...m }
-      delete copy.streaming
-      delete copy.pending
-      return copy
-    })
-    await cacheSet(chatCacheKey(key), { messages })
+    await cacheSet(chatCacheKey(key), { messages: cacheSafeMessages(v.messages.slice(-CHAT_CACHE_CAP)) })
     touchChatCacheKey(key)
   }
 
@@ -285,7 +300,7 @@ export const useChatStore = defineStore('chat', () => {
     clearTimeout(cacheTimers.get(key))
     cacheTimers.set(key, setTimeout(() => {
       cacheTimers.delete(key)
-      void persistChat(key)
+      if (!isTombstoned(key, readTombstones())) void persistChat(key)
     }, 300))
   }
 
@@ -293,10 +308,11 @@ export const useChatStore = defineStore('chat', () => {
   async function hydrateCache(key: string): Promise<boolean> {
     const v = viewOf(key)
     if (v.loaded) return v.cached === true
-    const env = await cacheGet<{ messages: ChatMessage[] }>(chatCacheKey(key))
+    if (isTombstoned(key, readTombstones())) return false
+    const env = await cacheGet<{ v?: number; messages: ChatMessage[] }>(chatCacheKey(key))
     const cached = env?.data.messages
     if (!cached?.length) return false
-    v.messages = cached.map((m) => ({ ...m, streaming: false, pending: false }))
+    v.messages = rederiveRoutinePrompts(cached.map((m) => ({ ...m, streaming: false, pending: false })), key)
     v.loaded = true
     v.historyLoaded = false
     v.cached = true
@@ -343,7 +359,7 @@ export const useChatStore = defineStore('chat', () => {
       const key = queue.shift()
       if (!key) return
       // Skip only the conversation already open and reconciled; Launchpad itself is a prefetch target.
-      if (key === activeKey.value && views[key]?.historyLoaded) {
+      if ((key === activeKey.value && views[key]?.historyLoaded) || isTombstoned(key, readTombstones())) {
         prefetchHandle = idle(step)
         return
       }
@@ -351,8 +367,8 @@ export const useChatStore = defineStore('chat', () => {
         const page = await fetchHistory(key, { limit: 120 })
         const loaded = historyToMessages(page.history, key)
         const env = await cacheGet<{ messages: ChatMessage[] }>(chatCacheKey(key))
-        const merged = mergeMessages(loaded, env?.data.messages ?? [])
-        await cacheSet(chatCacheKey(key), { messages: merged.slice(-CHAT_CACHE_CAP) })
+        const merged = rederiveRoutinePrompts(mergeMessages(loaded, env?.data.messages ?? []), key)
+        await cacheSet(chatCacheKey(key), { messages: cacheSafeMessages(merged.slice(-CHAT_CACHE_CAP)) })
         touchChatCacheKey(key)
       } catch { /* a prefetch failure must not surface */ }
       if (gen === prefetchGen) prefetchHandle = idle(step)
@@ -407,7 +423,7 @@ export const useChatStore = defineStore('chat', () => {
       (m.role === 'user' && m.historyIndex === undefined && m.runId && !loadedRuns.has(m.runId) && !m.failed),
     )
     // Reconcile instead of blanking: cached messages the server dropped remain until an explicit delete.
-    v.messages = opts.replace ? [...loaded, ...live] : mergeMessages(loaded, previous)
+    v.messages = rederiveRoutinePrompts(opts.replace ? [...loaded, ...live] : mergeMessages(loaded, previous), key)
     v.queue = v.queue.filter((m) => (m.seq ?? 0) > maxSeq)
     v.hasMore = page.hasMore
     v.nextCursor = page.nextCursor
@@ -430,7 +446,7 @@ export const useChatStore = defineStore('chat', () => {
     try {
       const page = await fetchHistory(v.key, { cursor: v.nextCursor })
       const have = new Set(v.messages.map((m) => m.historyIndex).filter((i) => i !== undefined))
-      const older = historyToMessages(page.history, v.key).filter((m) => m.historyIndex === undefined || !have.has(m.historyIndex))
+      const older = rederiveRoutinePrompts(historyToMessages(page.history, v.key).filter((m) => m.historyIndex === undefined || !have.has(m.historyIndex)), v.key)
       v.messages.unshift(...older)
       v.hasMore = page.hasMore
       v.nextCursor = page.nextCursor
@@ -498,7 +514,6 @@ export const useChatStore = defineStore('chat', () => {
         if (sw?.entry?.model) sessionModels[key] = sw.entry.model
         if (sw?.replying) {
           st.replying = true
-          st.voicePending = sw.voicePending === true
           if (sw.thinkingText) { st.thinkingText = sw.thinkingText; st.thinking = true }
           await resumeRun(key)
         } else {
@@ -550,17 +565,17 @@ export const useChatStore = defineStore('chat', () => {
     }))
   }
 
-  /** Send a message (text, images, files, voice) to the active (or given) session. */
+  /** Send a message (text, images, files) to the active (or given) session. Audio files are never uploaded. */
   async function send(input: SendInput & { resume?: ChatMessage; newSession?: boolean; agentId?: string }): Promise<SendOutcome> {
     const key = input.sessionKey || activeKey.value
     const v = viewOf(key)
     const st = statusFor(key)
     const typed = (input.text ?? '').trim()
-    const files = input.files ?? []
+    const files = (input.files ?? []).filter((f) => !isAudioFile(f))
     const hasAttachments = files.length > 0 || (input.images?.length ?? 0) > 0
     if (!typed && !hasAttachments) return 'failed'
 
-    const slash = !hasAttachments && !input.voice ? parseSlash(typed) : null
+    const slash = !hasAttachments ? parseSlash(typed) : null
     if (slash && isLocalSlash(slash.name, slash.args)) { runSlash(slash.name, slash.args); return 'sent' }
     const outgoing = v.commandMode && typed && !hasAttachments && slash?.name !== 'sh' ? `/sh ${typed}` : typed
     const resume = input.resume
@@ -589,7 +604,6 @@ export const useChatStore = defineStore('chat', () => {
       msg.pending = true
       msg.failed = false
     }
-    if (input.voice?.audioFilename) msg.audio = mediaUrl(key, input.voice.audioFilename)
     try {
       const imageSources: (File | string)[] = [...(input.images ?? [])]
       const docs: UploadedDocument[] = []
@@ -608,7 +622,7 @@ export const useChatStore = defineStore('chat', () => {
       }
       if (docs.length) msg.documents = docs.map((d) => ({ url: d.url || mediaUrl(key, d.stored_filename), name: d.display_name, mime: d.mime_type, size: d.size_bytes }))
 
-      const params: Record<string, unknown> = { _session_key: key, _seq: seq }
+      const params: Record<string, unknown> = { _session_key: key, _seq: seq, _input_medium: 'text' }
       let chosenModel = input.model || sessionModels[key] || preferredModel.value
       const known = useConnection().models
       // A remembered model that was since removed would fail the turn; let the server pick instead.
@@ -616,11 +630,6 @@ export const useChatStore = defineStore('chat', () => {
       if (chosenModel) params.model = chosenModel
       if (officialRichRepliesEnabled()) params.richReplies = true
       if (docs.length) params._document_files = docs
-      if (input.voice) {
-        params._input_medium = 'voice'
-        if (input.voice.audioFilename) params._audio_filename = input.voice.audioFilename
-        if (input.voice.sttProvider) params._stt_provider = input.voice.sttProvider
-      }
       if (imageSources.length) {
         for (let level = 0; ; level++) {
           const urls = await encodeImages(imageSources, level, firstPass)
@@ -716,7 +725,7 @@ export const useChatStore = defineStore('chat', () => {
     }
   }
 
-  /** Record → ordered STT chain → send as a voice message. Returns the transcript. */
+  /** Record → ordered STT chain → send the transcript as plain text. The recording is discarded. */
   async function sendVoice(blob: Blob, opts: { provider?: string; language?: string } = {}): Promise<string> {
     const key = activeKey.value
     const voice = await fetchVoiceProviders()
@@ -736,8 +745,8 @@ export const useChatStore = defineStore('chat', () => {
     while (provider) {
       if (provider.device) break
       try {
-        const { text, filename } = await transcribe(key, blob, { ...(provider.id ? { provider: provider.id } : {}), language: opts.language })
-        await send({ text, voice: { audioFilename: filename || undefined, sttProvider: provider.id || opts.provider }, sessionKey: key })
+        const { text } = await transcribe(blob, { ...(provider.id ? { provider: provider.id } : {}), language: opts.language })
+        await send({ text, sessionKey: key })
         return text
       } catch (e) {
         lastError = e
@@ -909,12 +918,6 @@ export const useChatStore = defineStore('chat', () => {
     void el.play().catch(() => {})
   }
 
-  async function playChatAudioUrl(url: string): Promise<void> {
-    const res = await fetch(url, { credentials: 'same-origin' })
-    if (!res.ok) throw new Error('Stored audio is unavailable')
-    await playChatAudioBlob(await res.blob())
-  }
-
   async function playChatAudioBlob(blob: Blob): Promise<void> {
     stopChatAudio()
     const el = chatTtsPlayer()
@@ -955,10 +958,6 @@ export const useChatStore = defineStore('chat', () => {
     if (!source) throw new Error('Nothing to read aloud')
     // Same gesture: unlock the shared player before the network round trip.
     unlockChatAudio()
-    // A reply that already has spoken audio is faster and uses the successful synthesis it was made with.
-    if (!text && msg.audio) {
-      try { await playChatAudioUrl(msg.audio); return } catch { /* stored file broken: synthesize below */ }
-    }
     await probeVoiceCapabilities()
     const key = activeKey.value
     const voice = await fetchVoiceProviders()
@@ -992,7 +991,6 @@ export const useChatStore = defineStore('chat', () => {
     if (deviceSpeechSupported()) {
       try {
         await speakOnDevice(source)
-        // The stored spoken reply (if any) may be broken; on-device is still audible and must be announced.
         if (triedServer) notice(key, 'Server voice failed — used the device voice instead.')
         return
       } catch (deviceError) {
@@ -1123,11 +1121,44 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   // ── streaming reducer ──────────────────────────────────────
+  /** Safety net: if a cron routine finished without landing its report in the origin chat, forward it. */
+  async function deliverRoutineReport(cronKey: string, report: string, startedAt: number) {
+    const origin = getRoutineOrigin(cronKey)?.originSessionKey
+    if (!origin || !canDeliverToOrigin(origin)) return
+    const guard = `${cronKey}\n${startedAt}`
+    if (routineForwarding.has(guard)) return
+    routineForwarding.add(guard)
+    try {
+      // Give a sessions_send call from the final tool step time to persist before deciding it is missing.
+      const { promise, resolve } = Promise.withResolvers<void>()
+      setTimeout(resolve, 2500)
+      await promise
+      const page = await fetchHistory(origin, { limit: 20 })
+      const flatReport = report.replace(/\s+/g, ' ').trim()
+      const snippet = flatReport.slice(0, 80)
+      const delivered = page.history.some((h) => {
+        const raw = typeof h.content === 'string' ? h.content : JSON.stringify(h.content ?? '')
+        const flat = raw.replace(/\s+/g, ' ')
+        return flat.includes(ROUTINE_REPORT_PREFIX.trim()) || (snippet.length >= 20 && flat.includes(snippet))
+      })
+      if (delivered) return
+      await rpc('chat.send', { text: `${ROUTINE_REPORT_PREFIX}${report}`, _session_key: origin })
+    } catch {
+      // Best-effort: the routine chat still holds the report and the Launchpad card links to it.
+    } finally {
+      routineForwarding.delete(guard)
+    }
+  }
+
   function onChat(p: ChatPayload) {
     const key = p.sessionKey || activeKey.value
     const st = statusFor(key)
     const v = views[key]
     const runId = p.runId
+    if (isRoutineSessionKey(key) && !routineRunStarts.has(key)
+      && (p.state === 'user_message' || p.state === 'thinking' || p.state === 'delta')) {
+      routineRunStarts.set(key, Date.now())
+    }
     switch (p.state) {
       case 'thinking':
         Object.assign(st, { replying: true, thinking: true, thinkingText: '', retry: null })
@@ -1142,9 +1173,6 @@ export const useChatStore = defineStore('chat', () => {
         return
       }
       case 'thinking_done':
-        return
-      case 'voice_pending':
-        st.voicePending = true
         return
       case 'delta': {
         if (runId) st.runId = runId
@@ -1227,8 +1255,7 @@ export const useChatStore = defineStore('chat', () => {
         st.routine = false
         if (key !== activeKey.value) st.unread = true
         if (!v) return
-        const audio = p.channel?.audio_filename
-        v.messages.push({ id: localId(), role: 'user', text: stripChannelPrefix(p.text || ''), createdAt: Date.now(), channel: p.channel, ...(audio ? { audio: mediaUrl(key, audio) } : {}) })
+        v.messages.push({ id: localId(), role: 'user', text: stripChannelPrefix(p.text || ''), createdAt: Date.now(), channel: p.channel })
         return
       }
       case 'user_message': return onUserMessage(key, st, v, p)
@@ -1262,6 +1289,12 @@ export const useChatStore = defineStore('chat', () => {
     st.routine = isRoutineSessionKey(key) || (st.routine && isRoutineOriginSessionKey(key))
     if (key !== activeKey.value) st.unread = true
     else scheduleContext()
+    if (isRoutineSessionKey(key)) {
+      const report = (p.text || '').trim()
+      const startedAt = routineRunStarts.get(key) ?? Date.now()
+      routineRunStarts.delete(key)
+      if (report) void deliverRoutineReport(key, report, startedAt)
+    }
     if (!v) return
     finishRunningTools(v, p.runId, 'ok')
     if (p.messageIndex !== undefined && p.messageIndex <= v.lastHistoryIndex) {
@@ -1271,7 +1304,7 @@ export const useChatStore = defineStore('chat', () => {
     if (p.messageIndex !== undefined) v.lastHistoryIndex = p.messageIndex
     const text = p.text || ''
     let msg = streamOf(v, p.runId)
-    if (!(text.trim() || p.reasoning?.trim() || p.audio)) {
+    if (!(text.trim() || p.reasoning?.trim())) {
       closeStream(v, p.runId)
       return
     }
@@ -1289,9 +1322,8 @@ export const useChatStore = defineStore('chat', () => {
       replyMedium: p.replyMedium,
       usage: { input: p.inputTokens ?? 0, output: p.outputTokens ?? 0, cacheRead: p.cacheReadTokens ?? 0, cacheWrite: p.cacheWriteTokens ?? 0, durationMs: p.durationMs ?? 0 },
     })
-    if (p.audio) msg.audio = mediaUrl(p.sessionKey || key, baseName(p.audio))
-    // "Auto read replies": speak each final answer with the best engine (server or device).
-    if (key === activeKey.value && autoRead.value && msg.text.trim() && !msg.audio) {
+    // "Auto read replies": speak each final answer on demand (never stored).
+    if (key === activeKey.value && autoRead.value && msg.text.trim()) {
       speak(msg.text).catch(() => {})
     }
   }
@@ -1386,7 +1418,12 @@ export const useChatStore = defineStore('chat', () => {
       }
     }
     if (p.runId && v.messages.some((m) => m.role === 'user' && m.runId === p.runId)) return
-    v.messages.push({ id: localId(), role: 'user', text: p.text || '', createdAt: Date.now(), seq, runId: p.runId })
+    const text = p.text || ''
+    const prev = v.messages.at(-1)
+    const candidate: ChatMessage = { id: localId(), role: 'user', text, createdAt: Date.now() }
+    const probe = rederiveRoutinePrompts([...(prev ? [prev] : []), candidate], key).at(-1)
+    const routinePrompt = probe?.routinePrompt ?? detectRoutinePrompt(text, key)
+    v.messages.push({ id: localId(), role: 'user', text, createdAt: Date.now(), seq, runId: p.runId, ...(routinePrompt ? { routinePrompt } : {}) })
     if (seq !== undefined && seq > v.lastSeq) v.lastSeq = seq
     st.routine = incomingRoutine
     if (key !== activeKey.value) st.unread = true
@@ -1429,6 +1466,15 @@ export const useChatStore = defineStore('chat', () => {
     rpc<{ enabled?: boolean; instrumentation_active?: boolean }>('feedback.status', {})
       .then((s) => { feedbackEnabled.value = !!(s?.enabled && s.instrumentation_active) })
       .catch(() => {})
+    if (!originsSynced) {
+      originsSynced = true
+      rpc('cron.list', {})
+        .then((res) => {
+          syncRoutineOriginsFromJobs(asArray(res, 'jobs'))
+          for (const [key, view] of Object.entries(views)) view.messages = rederiveRoutinePrompts(view.messages, key)
+        })
+        .catch(() => { originsSynced = false })
+    }
     syncApprovals()
     if (!connectedBefore) {
       connectedBefore = true

@@ -27,6 +27,54 @@ export interface GenField {
   options?: string[] | { value: string; label: string }[]
 }
 
+export interface GenTestResult {
+  name: string
+  status: 'pass' | 'fail' | 'skip'
+  duration?: string
+  error?: string
+  file?: string
+}
+export interface GenSource {
+  title: string
+  url: string
+  site?: string
+  snippet?: string
+  date?: string
+}
+export interface GenOffer {
+  merchant: string
+  price: string
+  total?: string
+  shipping?: string
+  note?: string
+  badge?: string
+  rating?: number
+  url?: string
+}
+export interface GenReceiptLine {
+  label: string
+  qty?: string
+  amount: string
+}
+export interface GenFile {
+  name: string
+  url: string
+  size?: string
+  kind?: string
+}
+export interface GenFlashcard {
+  front: string
+  back: string
+  hint?: string
+}
+export interface GenItineraryStop {
+  time?: string
+  title: string
+  text?: string
+  place?: string
+  icon?: string
+}
+
 export interface GenBlock {
   type: 'stat' | 'chart' | 'table' | 'checklist' | 'timeline' | 'cards' | 'progress' | 'kv' | 'callout' | 'gallery' | 'links' | 'html'
     | 'actions' | 'choices' | 'gauge' | 'donut' | 'heatmap' | 'kanban' | 'quote' | 'audio' | 'diff' | 'map' | 'embed'
@@ -36,6 +84,9 @@ export interface GenBlock {
     | 'confirm' | 'draft' | 'form' | 'poll'
     // Richer display cards.
     | 'event' | 'product' | 'weather' | 'contact'
+    // Structured rich blocks (code, tests, references, docs & media).
+    | 'code' | 'terminal' | 'test-results' | 'sources' | 'place' | 'offers'
+    | 'recipe' | 'itinerary' | 'receipt' | 'files' | 'before-after' | 'flashcards'
   title?: string
   // stat
   value?: string | number
@@ -133,9 +184,40 @@ export interface GenBlock {
   badge?: string
   image?: string
   condition?: string
-  days?: { label: string; hi: number; lo?: number; condition?: string }[]
+  days?: { label: string; hi?: number; lo?: number; condition?: string; date?: string; items?: GenItineraryStop[] }[]
   email?: string
   phone?: string
+  // rich blocks: code, terminal, tests, sources, place, offers, recipe, itinerary, receipt, files, before/after, flashcards
+  code?: string
+  lang?: string
+  command?: string
+  output?: string
+  cwd?: string
+  exit?: number
+  cases?: GenTestResult[]
+  duration?: string
+  sources?: GenSource[]
+  category?: string
+  address?: string
+  hours?: string
+  reviews?: number
+  offers?: GenOffer[]
+  ingredients?: string[]
+  instructions?: string[]
+  servings?: string
+  time?: string
+  lines?: GenReceiptLine[]
+  merchant?: string
+  date?: string
+  subtotal?: string
+  tax?: string
+  tip?: string
+  total?: string
+  note?: string
+  files?: GenFile[]
+  before?: { url: string; label?: string }
+  after?: { url: string; label?: string }
+  flashcards?: GenFlashcard[]
   // html artifact (only rendered when the user explicitly enabled it in Settings)
   html?: string
 }
@@ -254,7 +336,7 @@ export function parseGenUi(raw: string): GenBlock[] {
   }
 }
 
-const KNOWN: Record<string, true> = { flow: true, funnel: true, treemap: true, radar: true, scatter: true, waterfall: true, bullet: true, tree: true, stepper: true, comparison: true, summary: true, gantt: true, matrix: true, sessions: true, stat: true, chart: true, table: true, checklist: true, timeline: true, cards: true, progress: true, kv: true, callout: true, gallery: true, links: true, html: true, actions: true, choices: true, gauge: true, donut: true, heatmap: true, kanban: true, quote: true, audio: true, diff: true, map: true, embed: true, browser: true, handoff: true, confirm: true, draft: true, form: true, poll: true, event: true, product: true, weather: true, contact: true }
+const KNOWN: Record<string, true> = { flow: true, funnel: true, treemap: true, radar: true, scatter: true, waterfall: true, bullet: true, tree: true, stepper: true, comparison: true, summary: true, gantt: true, matrix: true, sessions: true, stat: true, chart: true, table: true, checklist: true, timeline: true, cards: true, progress: true, kv: true, callout: true, gallery: true, links: true, html: true, actions: true, choices: true, gauge: true, donut: true, heatmap: true, kanban: true, quote: true, audio: true, diff: true, map: true, embed: true, browser: true, handoff: true, confirm: true, draft: true, form: true, poll: true, event: true, product: true, weather: true, contact: true, code: true, terminal: true, 'test-results': true, sources: true, place: true, offers: true, recipe: true, itinerary: true, receipt: true, files: true, 'before-after': true, flashcards: true }
 /** Cheap numeric coercion: accepts 60.1, "60.1" and " 60.1 "; anything else is undefined. */
 function finite(v: unknown): number | undefined {
   if (typeof v === 'number') return Number.isFinite(v) ? v : undefined
@@ -306,6 +388,13 @@ function safeUrl(v: unknown): string | undefined {
 function safeImage(v: unknown): string | undefined {
   const s = safeUrl(v)
   return s?.startsWith('https:') ? s : undefined
+}
+/** Rich-block media: https or a same-origin session media path, never javascript:/data:/protocol-relative. */
+function safeMediaUrl(v: unknown): string | undefined {
+  const s = clip(v, 500)
+  if (!s) return undefined
+  if (/^\/api\/sessions\/[^/?#]+\/media\/[^/?#]+(?:\?[^\s]*)?$/.test(s)) return s
+  return safeImage(s)
 }
 
 const TONES: Record<string, NonNullable<GenBlock['tone']>> = { accent: 'accent', success: 'success', warning: 'warning', danger: 'danger', neutral: 'neutral' }
@@ -365,6 +454,23 @@ function genOptions(v: unknown): { label: string; hint?: string }[] {
     out.push(hint ? { label, hint } : { label })
   }
   return out
+}
+
+/** Trimmed strings from an array of strings or `{text|label|title|name}` objects. */
+function stringList(v: unknown, max: number, cap: number): string[] {
+  const arr = list(v)
+  if (!arr) return []
+  const out: string[] = []
+  for (const x of arr) {
+    if (out.length >= max) break
+    const o = obj(x)
+    const s = o ? clip(alias(o, ['text', 'label', 'title', 'name', 'value']), cap) : clip(x, cap)
+    if (s) out.push(s)
+  }
+  return out
+}
+function hostOf(url: string): string {
+  try { return new URL(url).hostname.replace(/^www\./, '') } catch { return '' }
 }
 
 /** Accept the new block types only when required data is present; returns null to drop the block. */
@@ -473,6 +579,249 @@ function sanitizeGen(b: AnyBlock, type: string): AnyBlock | null {
       if (image) o.image = image
       return o
     }
+    case 'code': {
+      const code = clip(alias(b, ['code', 'content', 'source', 'text']), 12000)
+      if (!code) return null
+      const o: AnyBlock = { code }
+      copyCapped(b, o, { title: 120, hint: 200 })
+      const lang = clip(alias(b, ['lang', 'language']), 24)
+      if (lang) o.lang = lang
+      return o
+    }
+    case 'terminal': {
+      const command = clip(alias(b, ['command', 'cmd', 'run', 'input']), 4000)
+      const output = clip(alias(b, ['output', 'stdout', 'stderr', 'result', 'log']), 12000)
+      if (!command && !output) return null
+      const o: AnyBlock = {}
+      if (command) o.command = command
+      if (output) o.output = output
+      copyCapped(b, o, { title: 120, cwd: 200 })
+      const exit = finite(alias(b, ['exit', 'exitCode', 'exit_code']))
+      if (exit !== undefined) o.exit = Math.trunc(exit)
+      return o
+    }
+    case 'test-results': {
+      const raw = list(alias(b, ['cases', 'tests', 'results'])) ?? []
+      const cases: GenTestResult[] = []
+      for (const item of raw) {
+        if (cases.length >= 40) break
+        const c = obj(item)
+        if (!c) continue
+        const name = clip(alias(c, ['name', 'title', 'test']), 160)
+        if (!name) continue
+        const statusRaw = str(c.status ?? c.state ?? c.result).toLowerCase().trim()
+        const status: GenTestResult['status'] = /^(pass|passed|ok|success)$/.test(statusRaw) ? 'pass'
+          : /^(fail|failed|error|errored)$/.test(statusRaw) ? 'fail'
+            : /^(skip|skipped|pending|todo)$/.test(statusRaw) ? 'skip'
+              : c.error ? 'fail' : 'pass'
+        const result: GenTestResult = { name, status }
+        const durRaw = alias(c, ['duration', 'ms', 'time'])
+        const dur = typeof durRaw === 'number' && Number.isFinite(durRaw) ? `${durRaw}ms` : clip(durRaw, 20)
+        if (dur) result.duration = dur
+        const error = clip(alias(c, ['error', 'message', 'failure']), 1000)
+        if (error) result.error = error
+        const file = clip(c.file, 160)
+        if (file) result.file = file
+        cases.push(result)
+      }
+      if (!cases.length) return null
+      const o: AnyBlock = { cases }
+      copyCapped(b, o, { title: 120, duration: 20 })
+      return o
+    }
+    case 'sources': {
+      const raw = list(alias(b, ['sources', 'items', 'references', 'citations'])) ?? []
+      const sources: GenSource[] = []
+      for (const item of raw) {
+        if (sources.length >= 12) break
+        const s = obj(item)
+        if (!s) continue
+        const url = safeUrl(alias(s, ['url', 'href', 'link']))
+        if (!url) continue
+        const title = clip(alias(s, ['title', 'label', 'name']), 160) || hostOf(url)
+        if (!title) continue
+        const source: GenSource = { title, url }
+        copyCapped(s, source as unknown as AnyBlock, { site: 80, snippet: 300, date: 40 })
+        if (!source.site) {
+          const host = hostOf(url)
+          if (host) source.site = host
+        }
+        sources.push(source)
+      }
+      if (!sources.length) return null
+      const o: AnyBlock = { sources }
+      copyCapped(b, o, { title: 120 })
+      return o
+    }
+    case 'place': {
+      const title = clip(alias(b, ['title', 'name']), 120)
+      if (!title) return null
+      const o: AnyBlock = { title }
+      copyCapped(b, o, { text: 4000, category: 60, badge: 40, price: 40, address: 200, hours: 200, phone: 60, send: 4000 })
+      const image = safeMediaUrl(b.image)
+      if (image) o.image = image
+      const url = safeUrl(b.url)
+      if (url) o.url = url
+      const rating = finite(b.rating)
+      if (rating !== undefined) o.rating = Math.min(5, Math.max(0, rating))
+      const reviews = finite(alias(b, ['reviews', 'reviewCount', 'review_count']))
+      if (reviews !== undefined) o.reviews = Math.max(0, Math.trunc(reviews))
+      const lat = finite(alias(b, ['lat', 'latitude']))
+      const lon = finite(alias(b, ['lon', 'lng', 'longitude']))
+      if (lat !== undefined) o.lat = lat
+      if (lon !== undefined) o.lon = lon
+      return o
+    }
+    case 'offers': {
+      const raw = list(alias(b, ['offers', 'items', 'prices', 'sellers'])) ?? []
+      const offers: GenOffer[] = []
+      for (const item of raw) {
+        if (offers.length >= 12) break
+        const r = obj(item)
+        if (!r) continue
+        const merchant = clip(alias(r, ['merchant', 'seller', 'store', 'name', 'retailer']), 80)
+        const price = clip(alias(r, ['price', 'amount', 'cost']), 40)
+        if (!merchant || !price) continue
+        const offer: GenOffer = { merchant, price }
+        copyCapped(r, offer as unknown as AnyBlock, { total: 40, shipping: 40, note: 120, badge: 30 })
+        const url = safeUrl(alias(r, ['url', 'href', 'link']))
+        if (url) offer.url = url
+        const rating = finite(r.rating)
+        if (rating !== undefined) offer.rating = Math.min(5, Math.max(0, rating))
+        offers.push(offer)
+      }
+      if (!offers.length) return null
+      const o: AnyBlock = { offers }
+      copyCapped(b, o, { title: 120, hint: 200 })
+      return o
+    }
+    case 'recipe': {
+      const title = clip(b.title, 120)
+      if (!title) return null
+      const ingredients = stringList(alias(b, ['ingredients', 'items']), 24, 160)
+      const instructions = stringList(alias(b, ['instructions', 'steps', 'directions', 'method']), 20, 700)
+      if (!ingredients.length && !instructions.length) return null
+      const o: AnyBlock = { title }
+      if (ingredients.length) o.ingredients = ingredients
+      if (instructions.length) o.instructions = instructions
+      copyCapped(b, o, { text: 1000, servings: 40, time: 40 })
+      const image = safeMediaUrl(b.image)
+      if (image) o.image = image
+      return o
+    }
+    case 'itinerary': {
+      const rawDays = list(alias(b, ['days', 'plan', 'itinerary'])) ?? []
+      const days: NonNullable<GenBlock['days']> = []
+      for (let di = 0; di < rawDays.length; di++) {
+        if (days.length >= 10) break
+        const d = obj(rawDays[di])
+        if (!d) continue
+        const label = clip(alias(d, ['label', 'title', 'name', 'day']), 80) || `Day ${di + 1}`
+        const date = clip(d.date, 40)
+        const rawItems = list(alias(d, ['items', 'stops', 'events'])) ?? []
+        const items: GenItineraryStop[] = []
+        for (const rawItem of rawItems) {
+          if (items.length >= 12) break
+          const it = obj(rawItem)
+          if (!it) continue
+          const title = clip(alias(it, ['title', 'name', 'place']), 120)
+          if (!title) continue
+          const stop: GenItineraryStop = { title }
+          copyCapped(it, stop as unknown as AnyBlock, { time: 40, text: 300, place: 120, icon: 40 })
+          items.push(stop)
+        }
+        if (!items.length) continue
+        days.push({ label, ...(date ? { date } : {}), items })
+      }
+      if (!days.length) return null
+      const o: AnyBlock = { days }
+      copyCapped(b, o, { title: 120 })
+      return o
+    }
+    case 'receipt': {
+      const title = clip(alias(b, ['title', 'merchant', 'store']), 120)
+      if (!title) return null
+      const raw = list(alias(b, ['lines', 'items', 'charges'])) ?? []
+      const lines: GenReceiptLine[] = []
+      for (const item of raw) {
+        if (lines.length >= 30) break
+        const r = obj(item)
+        if (!r) continue
+        const label = clip(alias(r, ['label', 'name', 'title', 'description']), 120)
+        const amount = clip(alias(r, ['amount', 'price', 'total', 'value']), 40)
+        if (!label || !amount) continue
+        const qtyRaw = alias(r, ['qty', 'quantity', 'count'])
+        const qty = typeof qtyRaw === 'number' && Number.isFinite(qtyRaw) ? String(qtyRaw) : clip(qtyRaw, 20)
+        lines.push({ label, amount, ...(qty ? { qty } : {}) })
+      }
+      const total = clip(alias(b, ['total', 'amount']), 40)
+      if (!lines.length || !total) return null
+      const o: AnyBlock = { title, lines, total }
+      copyCapped(b, o, { merchant: 80, date: 40, subtotal: 40, tax: 40, tip: 40, note: 200 })
+      return o
+    }
+    case 'files': {
+      let raw = list(alias(b, ['files', 'items'])) ?? []
+      if (!raw.length && (b.name !== undefined || b.url !== undefined)) raw = [b]
+      const files: GenFile[] = []
+      for (const item of raw) {
+        if (files.length >= 12) break
+        const f = obj(item)
+        if (!f) continue
+        const name = clip(alias(f, ['name', 'title']), 160)
+        const url = safeMediaUrl(alias(f, ['url', 'href', 'src']))
+        if (!name || !url) continue
+        const file: GenFile = { name, url }
+        const size = clip(f.size, 30)
+        if (size) file.size = size
+        const kind = clip(alias(f, ['kind', 'mime']), 40)
+        if (kind) file.kind = kind
+        files.push(file)
+      }
+      if (!files.length) return null
+      const o: AnyBlock = { files }
+      copyCapped(b, o, { title: 120 })
+      return o
+    }
+    case 'before-after': {
+      const side = (v: unknown): { url?: string; label?: string } => {
+        if (typeof v === 'string') return { url: safeMediaUrl(v) }
+        const o = obj(v)
+        if (!o) return {}
+        const url = safeMediaUrl(alias(o, ['url', 'src', 'image', 'href']))
+        const label = clip(alias(o, ['label', 'name', 'title']), 40)
+        return { ...(url ? { url } : {}), ...(label ? { label } : {}) }
+      }
+      const before = side(alias(b, ['before', 'beforeImage', 'before_image']))
+      const after = side(alias(b, ['after', 'afterImage', 'after_image']))
+      if (!before.url || !after.url) return null
+      const o: AnyBlock = {
+        before: { url: before.url, ...(before.label ? { label: before.label } : {}) },
+        after: { url: after.url, ...(after.label ? { label: after.label } : {}) },
+      }
+      copyCapped(b, o, { title: 120, text: 500 })
+      return o
+    }
+    case 'flashcards': {
+      const raw = list(alias(b, ['flashcards', 'cards', 'deck'])) ?? []
+      const flashcards: GenFlashcard[] = []
+      for (const item of raw) {
+        if (flashcards.length >= 30) break
+        const f = obj(item)
+        if (!f) continue
+        const front = clip(alias(f, ['front', 'question', 'q', 'term']), 400)
+        const back = clip(alias(f, ['back', 'answer', 'a', 'definition']), 1500)
+        if (!front || !back) continue
+        const card: GenFlashcard = { front, back }
+        const hint = clip(f.hint, 200)
+        if (hint) card.hint = hint
+        flashcards.push(card)
+      }
+      if (!flashcards.length) return null
+      const o: AnyBlock = { flashcards }
+      copyCapped(b, o, { title: 120 })
+      return o
+    }
     default:
       return b
   }
@@ -505,7 +854,12 @@ function normalizeBlock(b: AnyBlock, type: GenBlock['type']): AnyBlock {
     }
     case 'cards': {
       const cards = entries(alias(b, ['cards', 'items']))
-      if (cards) o.cards = cards.filter((c) => str(c.title)).map((c) => ({ ...c, title: str(c.title) }))
+      if (cards) {
+        o.cards = cards.filter((c) => str(c.title)).map((c) => {
+          const text = str(alias(c, ['text', 'description', 'subtitle', 'body']))
+          return { ...c, title: str(c.title), ...(text ? { text } : {}) }
+        })
+      }
       break
     }
     case 'checklist': {
@@ -600,6 +954,18 @@ function hasVisibleContent(b: AnyBlock): boolean {
     case 'sessions': return arr('keys').length > 0 || str('query')
     case 'browser':
     case 'handoff': return str('url') || str('site') || str('title') || str('reason')
+    case 'code': return str('code')
+    case 'terminal': return str('command') || str('output')
+    case 'test-results': return arr('cases').length > 0
+    case 'sources': return arr('sources').length > 0
+    case 'place': return str('title')
+    case 'offers': return arr('offers').length > 0
+    case 'recipe': return arr('ingredients').length > 0 || arr('instructions').length > 0
+    case 'itinerary': return arr('days').some((d) => obj(d) && Array.isArray(obj(d)?.items) && (obj(d)?.items as unknown[]).length > 0)
+    case 'receipt': return arr('lines').length > 0 && str('total')
+    case 'files': return arr('files').length > 0
+    case 'before-after': return !!obj(b.before)?.url && !!obj(b.after)?.url
+    case 'flashcards': return arr('flashcards').length > 0
     case 'html': return str('html')
     default: return true
   }

@@ -76,6 +76,17 @@ test('each prompt owns its steps and turns are newest first', () => {
   assert.equal(out.turns[0]!.reply, 'Second answer')
 })
 
+test('routine prompt turns show a compact label instead of the full prompt', () => {
+  const messages = [
+    msg('u1', 'user', 1, { text: 'FILTER RULES ... full routine prompt ... AFTERWARDS', routinePrompt: { kind: 'prompt', routineName: 'Tank scan' } }),
+    msg('a1', 'assistant', 2, { text: 'Nothing new today.' }),
+  ]
+  const out = call(messages, { sessionKey: 'cron:routine-solis', now: 3 })
+  assert.equal(out.turns[0]?.ask, 'Routine ran · Tank scan')
+  assert.equal(out.guide.wrapup?.ask, 'Routine ran · Tank scan')
+  assert.equal(out.guide.wrapup?.reply, 'Nothing new today.')
+})
+
 test('consecutive identical steps merge; a different label or status does not', () => {
   const messages = [
     msg('u', 'user', 1, { text: 'Do it' }),
@@ -133,7 +144,7 @@ test('now state follows working > thinking > waiting > idle', () => {
     approvals: [{ requestId: 'r1', command: 'rm -rf /' }],
   })
   assert.equal(thinking.now.state, 'thinking')
-  assert.equal(thinking.now.label, 'Thinking')
+  assert.equal(thinking.now.label, 'Processing…')
 
   const waiting = call([msg('u', 'user', 1), msg('a', 'assistant', 2, { text: 'ok' })], {
     approvals: [{ requestId: 'r1', command: 'rm -rf /' }],

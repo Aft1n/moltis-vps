@@ -9,7 +9,7 @@ const props = defineProps<{
 const open = defineModel<boolean>('open', { default: false })
 
 // Conversation only: no reasoning, no tool steps, no live stream.
-const visible = computed(() => props.messages.filter((m) => m.role !== 'tool'))
+const visible = computed(() => props.messages.filter((m) => m.role !== 'tool' && !m.routinePrompt))
 
 const chatPath = computed(() => `/c/${encodeURIComponent(props.sessionKey)}`)
 const roleLabel = (msg: ChatMessage) => ({ user: 'You', assistant: 'Agent', error: 'Error', notice: 'Note' }[msg.role as 'user' | 'assistant' | 'error' | 'notice'] || 'Agent')
@@ -32,9 +32,6 @@ const roleLabel = (msg: ChatMessage) => ({ user: 'You', assistant: 'Agent', erro
         >
           <ChatMarkdown v-if="m.role === 'assistant'" :text="m.text" />
           <p v-else class="whitespace-pre-wrap">{{ m.text }}</p>
-          <p v-if="m.audio" class="mt-1.5 flex items-center gap-1.5 text-[12px] text-faint">
-            <Icon name="lucide:audio-lines" class="size-3.5" aria-hidden="true" />Spoken
-          </p>
         </div>
       </div>
     </article>

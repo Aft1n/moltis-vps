@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   TOMBSTONE_KEY, TOMBSTONE_TTL_MS,
-  mergeSessionEntries, pruneTombstones, readTombstones, tombstoneKeys, writeTombstones,
+  filterTombstoned, isTombstoned, mergeSessionEntries, pruneTombstones, readTombstones, tombstoneKeys, writeTombstones,
   type Tombstones,
 } from './sessionTombstones.ts'
 
@@ -102,4 +102,28 @@ test('delete flow: tombstone + local purge survives a stale list, a fresh list p
   const fresh = [entry('session:a'), entry('session:b')]
   const afterFresh = mergeSessionEntries({ cached: afterStale, server: fresh, tombstones: tomb, now: NOW + 2 })
   assert.deepEqual(afterFresh.map((e) => e.key), ['session:b'])
+})
+
+test('late session entry event cannot re-add a tombstoned key', () => {
+  const tombstones = { 'session:dead': NOW }
+  const live = entry('session:alive', 5)
+  const lateEntry = { key: 'session:dead', updatedAt: NOW + 50, label: 'Late patch' }
+  const merged = mergeSessionEntries({
+    cached: [live],
+    server: [lateEntry],
+    tombstones,
+    authoritative: false,
+    now: NOW + 60,
+  })
+  assert.deepEqual(merged.map((e) => e.key), ['session:alive'])
+})
+
+test('hydration and save-time filtering drops cached tombstoned rows', () => {
+  const tombstones = { 'session:dead': NOW }
+  const cached = [entry('session:dead'), entry('session:alive')]
+  assert.equal(isTombstoned('session:dead', tombstones, NOW + 1), true)
+  assert.equal(isTombstoned('session:alive', tombstones, NOW + 1), false)
+  assert.deepEqual(filterTombstoned(cached, tombstones, NOW + 1).map((e) => e.key), ['session:alive'])
+  // Expired tombstone no longer hides a row.
+  assert.equal(isTombstoned('session:dead', tombstones, NOW + TOMBSTONE_TTL_MS), false)
 })

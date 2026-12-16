@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useSettings, type VoiceProvider, type VoicePersonaResponse } from '~/api/settings'
-import { useChatStore } from '~/stores/chat'
+import { transcribe } from '~/api/chat'
 import { errMsg } from '~/api/shared'
 import { isVoiceEnvPinned } from '~/utils/env-pins'
 import { useMoltis } from '~/composables/useMoltis'
@@ -10,7 +10,6 @@ import VoiceRoutingCard from '~/components/settings/voice/VoiceRoutingCard.vue'
 
 const toast = useToast()
 const { confirm } = useConfirm()
-const chat = useChatStore()
 const {
   serverTtsProvider, serverSttProvider, ttsMode, sttMode, ttsEndpoint, sttEndpoint, ttsLocal, sttLocal,
   autoRead, setAutoRead, refresh: refreshCapabilities,
@@ -180,8 +179,6 @@ let chunks: Blob[] = []
 
 async function testStt(provider: VoiceProvider) {
   if (recording.value === provider.id) { recorder?.stop(); return }
-  const sessionKey = chat.activeKey
-  if (!sessionKey) { toast.error('Open a chat first', 'STT tests upload audio to the active session.'); return }
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
     const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : 'audio/webm'
@@ -194,12 +191,8 @@ async function testStt(provider: VoiceProvider) {
       const blob = new Blob(chunks, { type: recorder?.mimeType || mime })
       testResults[provider.id] = { text: null }
       try {
-        const response = await fetch(`/api/sessions/${encodeURIComponent(sessionKey)}/upload?transcribe=true&provider=${encodeURIComponent(provider.id)}`, {
-          method: 'POST', headers: { 'Content-Type': blob.type }, body: blob,
-        })
-        const data = await response.json().catch(() => ({}))
-        if (response.ok && data?.transcription?.text) testResults[provider.id] = { text: data.transcription.text }
-        else testResults[provider.id] = { error: data?.transcriptionError || data?.error || `STT failed (${response.status})` }
+        const { text } = await transcribe(blob, { provider: provider.id })
+        testResults[provider.id] = { text }
       } catch (e) { testResults[provider.id] = { error: errMsg(e) } }
     }
     recorder.start()
@@ -321,7 +314,7 @@ function captureKey() {
                 {{ sttVia ? `via ${sttVia} (${sttLocal ? 'local' : 'external'})` : sttLocal ? 'on your Moltis server' : 'external provider key' }}
               </p>
               <p class="mt-1 text-[13px] text-faint">
-                {{ sttMode === 'server' ? 'Your recordings are turned into text by the server.' : sttMode === 'device' ? 'Dictation types what you say. Audio stays on this device.' : 'Voice typing isn’t available in this browser.' }}
+                {{ sttMode === 'server' ? 'Your recordings are transcribed to text and discarded — never stored.' : sttMode === 'device' ? 'Dictation types what you say. Audio stays on this device.' : 'Voice typing isn’t available in this browser.' }}
               </p>
               <p v-if="sttMode === 'server'" class="mt-1 text-[12px] text-faint">
                 {{ sttLocal ? 'Runs on your Moltis server — no API key needed.' : 'Uses an external provider key.' }}

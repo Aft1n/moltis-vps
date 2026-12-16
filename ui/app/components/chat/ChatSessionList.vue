@@ -59,8 +59,8 @@ const { botId } = useBotFilter()
 const bot = computed(() => crew.byId(botId.value))
 const scope = computed(() => (bot.value ? botScope(bot.value) : null))
 const inScope = (s: SessionItem) => !scope.value || scope.value.includes(agentIdOf(s))
-const visible = computed(() => sessions.value.filter((s) => s.archived === showArchived.value && s.kind !== 'main' && !isBtwSession(s) && inScope(s)))
-const archivedCount = computed(() => sessions.value.filter((s) => s.archived && s.kind !== 'main' && !isBtwSession(s) && inScope(s)).length)
+const visible = computed(() => sessions.value.filter((s) => s.archived === showArchived.value && s.kind !== 'main' && s.kind !== 'cron' && !isBtwSession(s) && inScope(s)))
+const archivedCount = computed(() => sessions.value.filter((s) => s.archived && s.kind !== 'main' && s.kind !== 'cron' && !isBtwSession(s) && inScope(s)).length)
 const groups = computed(() => {
   const pinned = visible.value.filter((s) => s.pinned)
   const dated = groupByDate(visible.value.filter((s) => !s.pinned))
@@ -576,7 +576,7 @@ function rel(ts: number) {
                     <UiAgentAvatar v-if="agentIdOf(s) !== crew.defaultId.value" :id="agentIdOf(s)" :name="agentName(agentIdOf(s))" :size="16" />
                     <span :class="['min-w-0 truncate text-[14px] leading-5 text-fg', (s.unread || (activeKey === s.key && !selecting)) ? 'font-semibold' : 'font-medium']">{{ s.title }}</span>
                   </span>
-                  <span v-if="s.replying" class="flex items-center gap-1.5 text-[12px] leading-4 text-accent"><UiDots :count="3" label="Replying" />replying</span>
+                  <span v-if="s.replying" class="flex items-center gap-1.5 text-[12px] leading-4 text-accent"><UiDots :count="3" label="Working" />Working…</span>
                   <span v-else-if="s.preview || s.projectId" class="chat-row-preview truncate text-[12px] leading-4 text-faint"><span v-if="s.projectId" class="text-accent">{{ projectName(s.projectId) }}<template v-if="s.preview"> · </template></span>{{ s.preview }}</span>
                 </span>
                 <span class="chat-row-time shrink-0 text-[12px] leading-none whitespace-nowrap text-faint tabular-nums">{{ rel(s.updatedAt) }}</span>

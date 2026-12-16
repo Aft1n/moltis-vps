@@ -1,5 +1,6 @@
 // Session organization: pinned/main/recency ordering, local pin fallback for v1 servers,
 // and the sessions.organize -> sessions.patch feature-detection fallback.
+import { isTombstoned, type Tombstones } from './sessionTombstones.ts'
 
 export const SESSION_PINS_KEY = 'moltis:pins'
 
@@ -51,7 +52,10 @@ export function sortSessions<T extends SessionLike>(items: readonly T[]): T[] {
 }
 
 /** Move a chat's local updatedAt forward when a message event arrives, before the server list refresh lands. */
-export function bumpSessionActivity<T extends { key: string; updatedAt?: number }>(entries: readonly T[], key: string, at: number): T[] {
+export function bumpSessionActivity<T extends { key: string; updatedAt?: number }>(
+  entries: readonly T[], key: string, at: number, tombstones?: Tombstones,
+): T[] {
+  if (tombstones && isTombstoned(key, tombstones, at)) return entries as T[]
   const idx = entries.findIndex((e) => e.key === key)
   if (idx < 0 || (entries[idx]!.updatedAt || 0) >= at) return entries as T[]
   const next = entries.slice()

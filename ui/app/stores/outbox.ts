@@ -9,6 +9,7 @@ import {
   dropSessionItems, flushOutbox, readOutbox, writeOutbox,
   type OutboxAttachment, type OutboxFile, type OutboxItem,
 } from '~/utils/outbox'
+import { isAudioFile } from '~/utils/audio'
 
 const filesKey = (clientId: string) => `outbox-files:${clientId}`
 
@@ -51,7 +52,9 @@ export const useOutbox = defineStore('outbox', () => {
     const cached = fileCache.get(item.clientId)
     if (cached) return cached
     const env = await get<OutboxFile[]>(filesKey(item.clientId))
-    const files = env?.data ?? []
+    const stored = env?.data ?? []
+    const files = stored.filter((f) => !isAudioFile(f))
+    if (files.length !== stored.length) await del(filesKey(item.clientId))
     if (files.length) fileCache.set(item.clientId, files)
     return files
   }
@@ -65,7 +68,8 @@ export const useOutbox = defineStore('outbox', () => {
     newSession?: boolean
     files?: File[]
   }): Promise<{ item: OutboxItem; files: OutboxFile[] }> {
-    const files = input.files?.length ? await encodeFiles(input.files) : []
+    const safe = (input.files ?? []).filter((f) => !isAudioFile(f))
+    const files = safe.length ? await encodeFiles(safe) : []
     const attachments: OutboxAttachment[] | undefined = files.length
       ? files.map(({ name, type, size }) => ({ name, type, size }))
       : undefined
