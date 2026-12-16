@@ -269,6 +269,7 @@ export const useChatStore = defineStore('chat', () => {
 
   /** Remember the newest N session keys and evict the rest, so the cache cannot grow forever. */
   function touchChatCacheKey(key: string) {
+    if (isTombstoned(key, readTombstones())) { void cacheDel(chatCacheKey(key)); return }
     const keys = chatCacheKeys().filter((k) => k !== key)
     keys.push(key)
     for (const k of keys.slice(0, Math.max(0, keys.length - CHAT_CACHE_KEYS))) void cacheDel(chatCacheKey(k))
@@ -299,7 +300,7 @@ export const useChatStore = defineStore('chat', () => {
     clearTimeout(cacheTimers.get(key))
     cacheTimers.set(key, setTimeout(() => {
       cacheTimers.delete(key)
-      void persistChat(key)
+      if (!isTombstoned(key, readTombstones())) void persistChat(key)
     }, 300))
   }
 
