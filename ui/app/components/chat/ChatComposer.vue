@@ -259,41 +259,12 @@ defineExpose({ focus: () => area.value?.focus(), addFiles, dictate: () => voice.
           </button>
         </div>
       </TransitionGroup>
-      <div v-if="agentName" class="flex items-center px-3 pt-2">
-        <span class="flex items-center gap-1.5 rounded-pill bg-accent-soft py-0.5 pr-1.5 pl-0.5 text-[12px] font-medium text-accent">
-          <UiAgentAvatar :id="agent" :name="agentName" :size="20" accent />Asking {{ agentName }} this time
-          <button type="button" class="press grid size-5 place-items-center rounded-full hover:bg-accent/20" :aria-label="`Stop asking ${agentName}`" @click="clearAgent"><Icon name="lucide:x" class="size-3" /></button>
-        </span>
-      </div>
       <p v-if="visionWarning" class="flex items-center gap-1.5 px-4 pt-2 text-[12px] text-warning">
         <Icon name="lucide:eye-off" class="size-3.5" aria-hidden="true" />This model can't see images. Pick one that can, or I'll only get the text.
       </p>
 
-      <UiTextarea
-        ref="area"
-        v-model="text"
-        autoresize
-        :rows="1"
-        :max-height="220"
-        :disabled="disabled"
-        :placeholder="disabled ? disabledHint : placeholder"
-        aria-label="Message"
-        enterkeyhint="send"
-        class="!rounded-none !border-0 !bg-transparent !px-4 !pt-3.5 !pb-1 !text-[16px] !shadow-none"
-        @keydown="onKeydown"
-        @input="refreshMention"
-        @keyup="refreshMention"
-        @click="refreshMention"
-        @blur="mentionQuery = null"
-        @paste="onPaste"
-      />
-
-      <div class="flex min-w-0 items-center gap-1 px-2 pb-2">
-        <UiMenu :items="attachItems" align="start" label="Attach">
-          <template #trigger>
-            <UiIconButton icon="lucide:plus" label="Attach photos or files" variant="soft" size="md" />
-          </template>
-        </UiMenu>
+      <!-- row 1: model chip + agent chip (+ pending one-shot mention), Talk far right -->
+      <div :class="['flex min-w-0 items-center gap-1.5 px-3 pt-2', recording && 'max-sm:hidden']">
         <button
           type="button"
           :class="['press flex h-9 min-w-0 max-w-[42vw] items-center gap-2 rounded-pill px-3 text-[13px] font-medium text-muted hover:bg-surface-2 hover:text-fg sm:max-w-56', recording && 'max-sm:hidden']"
@@ -308,11 +279,15 @@ defineExpose({ focus: () => area.value?.focus(), addFiles, dictate: () => voice.
         <ChatAgentSwitcher
           :session-key="sessionKey"
           :model-value="sessionKey ? undefined : agent"
-          :class="recording && 'max-sm:hidden'"
+          :class="['min-w-0', recording && 'max-sm:hidden']"
           @update:model-value="agent = $event"
         />
-        <!-- while recording the pill owns the free space, so the spacer must not compete for it -->
-        <div :class="[recording ? 'hidden' : 'min-w-0 flex-1']" />
+        <span v-if="agentName" class="flex min-w-0 items-center gap-1 rounded-pill bg-surface-3 py-0.5 pr-1 pl-0.5 text-[12px] font-medium text-fg">
+          <UiAgentAvatar :id="agent" :name="agentName" :size="18" />
+          <span class="truncate">Asking {{ agentName }}</span>
+          <button type="button" class="press grid size-6 shrink-0 place-items-center rounded-full hover:bg-surface-2" :aria-label="`Stop asking ${agentName}`" @click="clearAgent"><Icon name="lucide:x" class="size-3" /></button>
+        </span>
+        <div class="min-w-0 flex-1" />
         <UiTooltip text="Talk without watching the chat" side="top">
           <button
             type="button"
@@ -324,6 +299,33 @@ defineExpose({ focus: () => area.value?.focus(), addFiles, dictate: () => voice.
             <span class="max-sm:hidden">Talk</span>
           </button>
         </UiTooltip>
+      </div>
+
+      <!-- row 2: attach, auto-growing input, voice/recording, send/stop -->
+      <div class="flex min-w-0 items-end gap-1 px-1 pb-2 sm:px-2">
+        <UiMenu :items="attachItems" align="start" label="Attach">
+          <template #trigger>
+            <UiIconButton icon="lucide:plus" label="Attach photos or files" variant="soft" size="md" />
+          </template>
+        </UiMenu>
+        <UiTextarea
+          ref="area"
+          v-model="text"
+          autoresize
+          :rows="1"
+          :max-height="200"
+          :disabled="disabled"
+          :placeholder="disabled ? disabledHint : placeholder"
+          aria-label="Message"
+          enterkeyhint="send"
+          :class="['min-w-0 flex-1 !rounded-none !border-0 !bg-transparent !px-2 !py-2 !text-[16px] !shadow-none sm:!px-3', recording && 'max-sm:hidden']"
+          @keydown="onKeydown"
+          @input="refreshMention"
+          @keyup="refreshMention"
+          @click="refreshMention"
+          @blur="mentionQuery = null"
+          @paste="onPaste"
+        />
         <ChatVoiceButton
           ref="voice"
           :mode="sttMode"
