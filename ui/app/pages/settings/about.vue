@@ -1,8 +1,18 @@
 <script setup lang="ts">
 import { errMsg, useGon } from '~/api/shared'
+import { SHORTCUTS, shortcutLabel } from '~/composables/useShortcuts'
 
 const conn = useConnection()
+const install = useInstall()
 const { gon, refresh } = useGon()
+const shortcuts = [
+  { label: 'New chat', keys: shortcutLabel(SHORTCUTS.newChat) },
+  { label: 'Search chats', keys: shortcutLabel(SHORTCUTS.search) },
+  { label: 'Settings', keys: shortcutLabel(SHORTCUTS.settings) },
+  { label: 'Toggle sidebar', keys: shortcutLabel(SHORTCUTS.sidebar) },
+  { label: 'Steer the reply', keys: shortcutLabel(SHORTCUTS.composer) },
+]
+function takeTour() { void navigateTo('/welcome') }
 const toast = useToast()
 const checking = ref(false)
 
@@ -63,6 +73,41 @@ async function check() {
           <UiStat label="Connection" :value="conn.status" />
           <UiStat label="Platform" :value="String(gon?.deploy_platform || 'local')" />
           <UiStat label="Branch" :value="String(gon?.git_branch || 'release')" />
+        </div>
+      </UiCard>
+    </UiSection>
+
+    <UiSection title="Help" description="Take the tour, install the app and see keyboard shortcuts.">
+      <UiCard :padded="false">
+        <div class="divide-y divide-line">
+          <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+            <div class="min-w-0">
+              <p class="text-[14px] font-medium text-fg">Take the tour</p>
+              <p class="mt-0.5 text-[13px] text-muted">A short walkthrough of what Moltis can do.</p>
+            </div>
+            <UiButton variant="soft" icon="lucide:map" @click="takeTour">Take the tour</UiButton>
+          </div>
+          <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+            <div class="min-w-0">
+              <p class="text-[14px] font-medium text-fg">Install app</p>
+              <p class="mt-0.5 text-[13px] text-muted">
+                <template v-if="install.installed.value">Moltis is installed on this device.</template>
+                <template v-else-if="install.isIOS.value">In your browser, use Share → “Add to Home Screen”.</template>
+                <template v-else-if="install.canInstall.value">Keep Moltis on your home screen, with offline access and notifications.</template>
+                <template v-else>Your browser will offer to install Moltis when it is available.</template>
+              </p>
+            </div>
+            <UiButton v-if="install.canInstall.value && !install.isIOS.value" variant="soft" icon="lucide:download" @click="install.install()">Install app</UiButton>
+          </div>
+          <div class="px-4 py-3">
+            <p class="text-[14px] font-medium text-fg">Keyboard shortcuts</p>
+            <dl class="mt-2 grid gap-x-6 gap-y-1.5 text-[13px] sm:grid-cols-[auto_1fr]">
+              <template v-for="s in shortcuts" :key="s.label">
+                <dt class="text-muted">{{ s.label }}</dt>
+                <dd class="text-fg tabular-nums sm:text-right"><UiKbd>{{ s.keys }}</UiKbd></dd>
+              </template>
+            </dl>
+          </div>
         </div>
       </UiCard>
     </UiSection>

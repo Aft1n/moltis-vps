@@ -8,9 +8,18 @@ const conn = useConnection()
 
 const userName = ref('')
 const saving = ref(false)
-
-
+const signingOut = ref(false)
 const version = computed(() => gon.value?.version || conn.serverVersion || '')
+
+async function signOut() {
+  signingOut.value = true
+  try {
+    await conn.logout()
+    await navigateTo('/login')
+  } finally {
+    signingOut.value = false
+  }
+}
 
 watch(identity, (value) => { userName.value = value?.user_name || '' }, { immediate: true })
 onMounted(() => { if (!identity.value) refreshIdentity() })
@@ -53,6 +62,18 @@ async function save() {
       </UiCard>
     </UiSection>
 
+
+    <UiSection title="Account" description="Sign out of this browser session.">
+      <UiCard>
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="min-w-0">
+            <p class="text-[15px] font-medium text-fg">Sign out</p>
+            <p class="mt-0.5 text-[13px] text-muted">{{ conn.auth?.auth_disabled ? 'Authentication is turned off on this server.' : 'You will need to sign in again on this device.' }}</p>
+          </div>
+          <UiButton v-if="!conn.auth?.auth_disabled" variant="danger" icon="lucide:log-out" :loading="signingOut" @click="signOut">Sign out</UiButton>
+        </div>
+      </UiCard>
+    </UiSection>
 
     <p v-if="version" class="text-xs text-faint">Moltis v{{ version }}</p>
   </div>

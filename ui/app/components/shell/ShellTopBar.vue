@@ -40,8 +40,7 @@ useEventListener(window, 'moltis:open-drawer', () => { drawer.value = true })
           <ShellOrb v-if="onChat" :size="24" />
           <span class="truncate text-[16px] font-semibold tracking-tight text-fg">{{ onChat ? conn.identity.name || 'Moltis' : section || 'Moltis' }}</span>
         </div>
-        <span v-if="onChat" class="size-11" aria-hidden="true" />
-        <ShellUserMenu v-else compact align="end" />
+        <span class="size-11" aria-hidden="true" />
       </div>
     </div>
     <UiSheet v-model:open="drawer" side="left" width="22rem">
@@ -59,9 +58,6 @@ useEventListener(window, 'moltis:open-drawer', () => { drawer.value = true })
         </div>
         <ChatSessionList v-model:searching="searching" class="min-h-0 flex-1" @navigate="drawer = false" />
       </div>
-      <template #footer>
-        <ShellUserMenu class="mr-auto" />
-      </template>
     </UiSheet>
   </header>
 </template>

@@ -59,9 +59,6 @@ watch(() => route.fullPath, () => (more.value = false))
           <span class="min-w-0"><span class="block text-[13.5px] font-medium text-fg">{{ n.label }}</span><span class="block truncate text-[11.5px] text-faint">{{ n.hint }}</span></span>
         </NuxtLink>
       </div>
-      <div class="mt-3 border-t border-line pt-3">
-        <ShellUserMenu />
-      </div>
     </UiSheet>
   </nav>
 </template>
