@@ -26,13 +26,13 @@ onBeforeUnmount(() => window.removeEventListener('resize', measure))
 </script>
 
 <template>
-  <div :class="['max-w-full min-w-0 overflow-hidden rounded-2xl border border-line bg-surface-2/50', fill && 'flex h-full min-h-0 flex-col']">
-    <div class="flex shrink-0 items-center justify-between gap-2 border-b border-line px-4 py-2.5">
-      <span class="truncate text-[14px] font-medium text-fg">{{ block.title || 'Table' }}</span>
+  <div :class="['max-w-full min-w-0 overflow-hidden rounded-2xl bg-surface-2/40', fill && 'flex h-full min-h-0 flex-col']">
+    <div class="flex shrink-0 items-center justify-between gap-2 px-3.5 py-2.5">
+      <span class="truncate text-[13px] font-medium text-muted">{{ block.title || 'Table' }}</span>
       <button
         v-if="expandable"
         type="button"
-        class="press inline-flex shrink-0 items-center gap-1 rounded-pill px-2 py-1 text-[11.5px] text-muted hover:bg-surface-2 hover:text-fg"
+        class="press inline-flex min-h-11 shrink-0 items-center gap-1 rounded-pill px-2 text-[12px] text-muted hover:bg-surface-2 hover:text-fg"
         aria-label="Expand table"
         @click="emit('expand')"
       >
@@ -50,22 +50,21 @@ onBeforeUnmount(() => window.removeEventListener('resize', measure))
             <tr>
               <th
                 v-for="(c, ci) in columns" :key="ci"
-                :class="['whitespace-nowrap px-4 py-2 text-left text-[12.5px] font-medium text-muted', ci === 0 ? firstColClass : '']"
+                :class="['whitespace-nowrap px-3.5 py-2 text-left text-[12px] font-medium text-muted', ci === 0 ? firstColClass : '']"
               >{{ c }}</th>
             </tr>
           </thead>
           <tbody>
-            <tr v-for="(row, ri) in rows" :key="ri" class="border-t border-line align-top">
+            <tr v-for="(row, ri) in rows" :key="ri" class="border-t border-line/60 align-top">
               <td
                 v-for="(cell, ci) in row" :key="ci"
-                :class="['max-w-72 break-words px-4 py-2 align-top', ci === 0 ? ['text-fg', firstCellClass] : 'text-muted']"
+                :class="['max-w-72 break-words px-3.5 py-2 align-top', ci === 0 ? ['text-fg', firstCellClass] : 'text-muted']"
               >{{ cell }}</td>
             </tr>
           </tbody>
         </table>
       </div>
-      <span v-if="overflowing" class="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-surface-2 to-transparent" aria-hidden="true" />
-      <span v-if="overflowing" class="pointer-events-none absolute right-1.5 bottom-1.5 rounded-pill bg-surface-3 px-2 py-0.5 text-[10px] text-faint">Scroll →</span>
+      <span v-if="overflowing" class="sr-only">Scrolls horizontally</span>
     </div>
   </div>
 </template>

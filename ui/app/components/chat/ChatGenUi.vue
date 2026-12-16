@@ -71,7 +71,6 @@ function sessionHref(key: string): string {
   try { raw = decodeURIComponent(key) } catch { /* keep as-is */ }
   return `/c/${encodeURIComponent(raw)}`
 }
-function openSession(key: string) { void router.push(sessionHref(key)) }
 function sessionTime(ts: number): string {
   if (!ts) return ''
   const d = Date.now() - ts
@@ -266,7 +265,7 @@ function safeBlock(b: GenBlock): GenBlock {
   const o = { ...b } as unknown as Record<string, unknown>
   for (const k of COLLECTIONS) {
     const v = o[k]
-    o[k] = Array.isArray(v) ? (v as unknown[]).slice(0, k === 'series' ? 12 : 40) : []
+    o[k] = Array.isArray(v) ? (v as unknown[]).slice(0, k === 'series' ? 12 : k === 'cells' ? 7 * 26 : 40) : []
   }
   if (b.type === 'kanban' && Array.isArray(o.cards)) {
     const cols = Array.isArray(o.columns) ? (o.columns as unknown[]) : []
@@ -609,6 +608,38 @@ function heatLevel(v: number | null | undefined, max: number) {
   return 'bg-accent'
 }
 const heatMax = (b: GenBlock) => Math.max(0, ...(b.cells ?? []).map((c) => Number(c.value) || 0))
+const HEAT_DAYS: Record<string, number> = {
+  mon: 0, monday: 0, tue: 1, tues: 1, tuesday: 1, wed: 2, wednesday: 2,
+  thu: 3, thur: 3, thurs: 3, thursday: 3, fri: 4, friday: 4, sat: 5, saturday: 5, sun: 6, sunday: 6,
+}
+function heatDayIndex(day: unknown): number {
+  const raw = String(day ?? '').trim().toLowerCase()
+  if (raw in HEAT_DAYS) return HEAT_DAYS[raw]!
+  const n = Number(raw)
+  return Number.isInteger(n) && n >= 0 && n <= 6 ? n : -1
+}
+type HeatCell = { day: string; week: number; value: number | null }
+/** Weeks become rows, weekdays columns. A payload without usable day/week falls back to row-major order. */
+function heatRows(b: GenBlock): (HeatCell | null)[][] {
+  const cells = (b.cells ?? []) as HeatCell[]
+  const aligned = cells.every((c) => heatDayIndex(c.day) >= 0 && Number.isFinite(Number(c.week)))
+  if (!aligned) {
+    const rows: (HeatCell | null)[][] = []
+    for (let i = 0; i < cells.length; i += 7) {
+      const row: (HeatCell | null)[] = cells.slice(i, i + 7)
+      while (row.length < 7) row.push(null)
+      rows.push(row)
+    }
+    return rows
+  }
+  const weeks = [...new Set(cells.map((c) => Number(c.week)))].sort((a, b) => a - b)
+  const byWeek = new Map<number, (HeatCell | null)[]>(weeks.map((w) => [w, Array.from({ length: 7 }, () => null)]))
+  for (const c of cells) {
+    const row = byWeek.get(Number(c.week))
+    if (row) row[heatDayIndex(c.day)] = c
+  }
+  return weeks.map((w) => byWeek.get(w)!)
+}
 function osmSrc(b: GenBlock) {
   const zoom = b.zoom ?? 12
   if (typeof b.lat === 'number' && typeof b.lon === 'number') {
@@ -680,7 +711,7 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
   <div :class="['flex flex-col', variant === 'a2ui' ? 'gap-2' : 'gap-2.5']">
     <template v-for="(b, i) in blocks" :key="i">
       <!-- stat tiles -->
-      <div v-if="b.type === 'stat'" class="rounded-2xl border border-line bg-surface-2/50 px-4 py-3.5">
+      <div v-if="b.type === 'stat'" class="rounded-2xl bg-surface-2/40 px-4 py-3.5">
         <div class="flex items-center justify-between gap-3">
           <p class="min-w-0 truncate text-[13px] text-muted">{{ b.label || b.title }}</p>
           <span v-if="typeof b.trend === 'number'" :class="['inline-flex h-6 shrink-0 items-center gap-1 rounded-pill px-2 text-[12px] font-medium tabular-nums', b.trend >= 0 ? 'bg-success-soft text-success' : 'bg-danger-soft text-danger']">
@@ -693,8 +724,8 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
       </div>
 
       <!-- charts: line / bar / spark, inline SVG -->
-      <div v-else-if="b.type === 'chart'" class="rounded-2xl border border-line bg-surface-2/50 p-4">
-        <p v-if="b.title" class="mb-3 text-[14px] font-medium text-fg">{{ b.title }}</p>
+      <div v-else-if="b.type === 'chart'" class="rounded-2xl bg-surface-2/40 p-3.5">
+        <p v-if="b.title" class="mb-2.5 text-[13px] font-medium text-muted">{{ b.title }}</p>
         <svg viewBox="0 0 320 120" class="h-32 w-full" role="img" :aria-label="b.title || 'chart'" preserveAspectRatio="none">
           <line v-for="g in [0, 0.5, 1]" :key="g" x1="0" :y1="8 + g * 96" x2="320" :y2="8 + g * 96" stroke="var(--c-line)" stroke-width="1" />
           <template v-if="b.kind === 'area'">
@@ -728,8 +759,8 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
       <GenTable v-else-if="b.type === 'table'" :block="b" expandable class="my-0" @expand="expandedTable = b" />
 
       <!-- checklist -->
-      <div v-else-if="b.type === 'checklist'" class="rounded-2xl border border-line bg-surface-2/50 p-4">
-        <p v-if="b.title" class="mb-3 text-[14px] font-medium text-fg">{{ b.title }}</p>
+      <div v-else-if="b.type === 'checklist'" class="rounded-2xl bg-surface-2/40 p-3.5">
+        <p v-if="b.title" class="mb-2.5 text-[13px] font-medium text-muted">{{ b.title }}</p>
         <ul class="flex flex-col gap-2">
           <li v-for="(it, ii) in b.items || []" :key="ii" class="flex items-start gap-2.5 text-[14px]">
             <Icon :name="it.done ? 'lucide:check-circle-2' : 'lucide:circle'" :class="['mt-0.5 size-4 shrink-0', it.done ? 'text-success' : 'text-faint']" aria-hidden="true" />
@@ -740,8 +771,8 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
       </div>
 
       <!-- timeline -->
-      <div v-else-if="b.type === 'timeline'" class="rounded-2xl border border-line bg-surface-2/50 p-4">
-        <p v-if="b.title" class="mb-3 text-[14px] font-medium text-fg">{{ b.title }}</p>
+      <div v-else-if="b.type === 'timeline'" class="rounded-2xl bg-surface-2/40 p-3.5">
+        <p v-if="b.title" class="mb-2.5 text-[13px] font-medium text-muted">{{ b.title }}</p>
         <ol class="relative flex flex-col gap-3 pl-5">
           <span class="absolute top-1 bottom-1 left-[7px] w-px bg-line" aria-hidden="true" />
           <li v-for="(ev, ei) in b.events || []" :key="ei" class="relative">
@@ -754,7 +785,7 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
 
       <!-- cards -->
       <div v-else-if="b.type === 'cards'" class="grid gap-2 sm:grid-cols-2">
-        <div v-for="(c, ci) in b.cards || []" :key="ci" :class="['rounded-2xl border border-line bg-surface-2/50 p-3.5', c.to && 'transition-colors hover:border-accent/40 hover:bg-surface-2 active:border-accent/60']">
+        <div v-for="(c, ci) in b.cards || []" :key="ci" :class="['rounded-2xl bg-surface-2/40 p-3.5', c.to && 'transition-colors hover:bg-surface-2']">
           <div class="flex items-start gap-3">
             <Icon v-if="c.icon" :name="c.icon" class="mt-0.5 size-4.5 shrink-0 text-accent" aria-hidden="true" />
             <div class="min-w-0 flex-1">
@@ -789,25 +820,25 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
       </div>
 
       <!-- progress -->
-      <div v-else-if="b.type === 'progress'" class="rounded-2xl border border-line bg-surface-2/50 p-4">
+      <div v-else-if="b.type === 'progress'" class="rounded-2xl bg-surface-2/40 p-3.5">
         <div class="mb-1.5 flex items-baseline justify-between text-[13px]"><span class="text-fg">{{ b.title || b.label }}</span><span class="font-semibold text-fg tabular-nums">{{ Math.round(b.percent ?? 0) }}%</span></div>
         <UiProgress :value="b.percent ?? 0" />
         <p v-if="b.hint" class="mt-1.5 text-[12px] text-faint">{{ b.hint }}</p>
       </div>
 
       <!-- key/value -->
-      <dl v-else-if="b.type === 'kv'" class="grid gap-x-6 gap-y-2 rounded-2xl border border-line bg-surface-2/50 p-4 text-[13px] sm:grid-cols-[auto_1fr]">
+      <dl v-else-if="b.type === 'kv'" class="grid min-w-0 gap-x-6 gap-y-2 rounded-2xl bg-surface-2/40 p-3.5 text-[13px] break-words sm:grid-cols-[auto_1fr]">
         <template v-for="(p, pi) in b.pairs || []" :key="pi">
-          <dt class="text-muted">{{ p.k }}</dt><dd class="text-fg tabular-nums sm:text-right">{{ p.v }}</dd>
+          <dt class="min-w-0 break-words text-muted">{{ p.k }}</dt><dd class="min-w-0 break-words text-fg tabular-nums sm:text-right">{{ p.v }}</dd>
         </template>
       </dl>
 
       <!-- callout -->
-      <div v-else-if="b.type === 'callout'" :class="['flex items-start gap-3 rounded-2xl border bg-surface-2/50 p-3.5 text-[13.5px]', calloutBorder[b.tone || 'neutral'] || 'border-line']">
+      <div v-else-if="b.type === 'callout'" class="flex min-w-0 items-start gap-3 rounded-2xl bg-surface-2/40 p-3.5 text-[13.5px]">
         <span :class="['grid size-8 shrink-0 place-items-center rounded-xl', toneChip(b.tone)]">
           <Icon :name="toneIcon(b.tone)" class="size-4" aria-hidden="true" />
         </span>
-        <div class="min-w-0 pt-1"><p v-if="b.title" class="text-[14px] font-medium text-fg">{{ b.title }}</p><p :class="['leading-relaxed', b.title ? 'mt-0.5 text-muted' : 'text-fg']">{{ b.text }}</p></div>
+        <div class="min-w-0 flex-1 pt-1 break-words"><p v-if="b.title" class="text-[13px] font-medium text-muted">{{ b.title }}</p><p :class="['min-w-0 break-words leading-relaxed', b.title ? 'mt-0.5 text-muted' : 'text-fg']">{{ b.text }}</p></div>
       </div>
 
       <!-- gallery: two per row on phones so a thumb stays legible, whole image never cropped -->
@@ -829,7 +860,7 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
       <!-- links -->
       <div v-else-if="b.type === 'links'" class="flex flex-col gap-1.5">
         <a v-for="(l, li) in b.links || []" :key="li" :href="l.href" target="_blank" rel="noopener noreferrer"
-          class="press flex items-center gap-2 rounded-xl border border-line bg-surface/60 px-3 py-2 text-[13px] hover:border-accent/50"
+          class="press flex min-h-11 items-center gap-2 rounded-xl bg-surface-2/40 px-3 py-2 text-[13px] hover:bg-surface-2"
           :title="l.hint ? `${l.label} — ${l.hint}` : l.label"
           :aria-label="l.hint ? `${l.label} (${l.hint})` : l.label">
           <Icon name="lucide:arrow-up-right" class="size-3.5 shrink-0 text-accent" aria-hidden="true" />
@@ -873,7 +904,7 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
       </div>
 
       <!-- gauge: one value against a range -->
-      <div v-else-if="b.type === 'gauge'" class="rounded-2xl border border-line bg-surface-2/50 p-4">
+      <div v-else-if="b.type === 'gauge'" class="rounded-2xl bg-surface-2/40 p-3.5">
         <p v-if="b.title" class="text-[14px] font-medium text-fg">{{ b.title }}</p>
         <svg viewBox="0 0 200 110" class="mx-auto mt-2 h-28 w-full max-w-64" role="img" :aria-label="`${b.title || 'Gauge'}: ${b.value}${b.max ? ` of ${b.max}` : ''}`">
           <path d="M20,100 A80,80 0 0 1 180,100" fill="none" stroke="var(--c-surface-3)" stroke-width="10" stroke-linecap="round" />
@@ -885,8 +916,8 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
       </div>
 
       <!-- donut -->
-      <div v-else-if="b.type === 'donut'" class="rounded-2xl border border-line bg-surface-2/50 p-4">
-        <p v-if="b.title" class="mb-3 text-[14px] font-medium text-fg">{{ b.title }}</p>
+      <div v-else-if="b.type === 'donut'" class="rounded-2xl bg-surface-2/40 p-3.5">
+        <p v-if="b.title" class="mb-2.5 text-[13px] font-medium text-muted">{{ b.title }}</p>
         <div class="flex items-center gap-5">
           <svg viewBox="0 0 100 100" class="size-28 shrink-0" role="img" :aria-label="b.title || 'donut'">
             <circle cx="50" cy="50" r="40" fill="none" stroke="var(--c-surface-3)" stroke-width="14" />
@@ -903,12 +934,22 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
         </div>
       </div>
 
-      <!-- heatmap: weeks × weekdays, fixed-size cells so wide screens don't blow them up -->
-      <div v-else-if="b.type === 'heatmap'" class="rounded-2xl border border-line bg-surface-2/50 p-4">
-        <p v-if="b.title" class="mb-3 text-[14px] font-medium text-fg">{{ b.title }}</p>
-        <div class="grid w-max grid-cols-[repeat(7,1.5rem)] gap-1">
-          <span v-for="(d, di) in ['M','T','W','T','F','S','S']" :key="di" class="text-center text-[10px] text-faint" aria-hidden="true">{{ d }}</span>
-          <span v-for="(cell, ci) in b.cells || []" :key="ci" :class="['size-6 rounded-md', heatLevel(cell.value, heatMax(b))]" :title="cell.value == null ? 'No data' : String(cell.value)" />
+      <!-- heatmap: one row per week, cells placed by weekday so day/week stay aligned -->
+      <div v-else-if="b.type === 'heatmap'" class="rounded-2xl bg-surface-2/40 p-3.5">
+        <p v-if="b.title" class="mb-2.5 text-[13px] font-medium text-muted">{{ b.title }}</p>
+        <div class="w-max" role="img" :aria-label="b.title || 'Activity heatmap'">
+          <div class="grid grid-cols-[repeat(7,1.5rem)] gap-1">
+            <span v-for="(d, di) in ['M','T','W','T','F','S','S']" :key="di" class="text-center text-[10px] text-faint" aria-hidden="true">{{ d }}</span>
+          </div>
+          <div v-for="(row, ri) in heatRows(b)" :key="ri" class="mt-1 grid grid-cols-[repeat(7,1.5rem)] gap-1">
+            <span
+              v-for="(cell, ci) in row"
+              :key="ci"
+              :class="['size-6 rounded-md', heatLevel(cell?.value, heatMax(b))]"
+              :title="cell ? (cell.value == null ? 'No data' : String(cell.value)) : 'No data'"
+              :aria-label="cell ? `${cell.day} week ${cell.week}: ${cell.value == null ? 'no data' : cell.value}` : 'No data'"
+            />
+          </div>
         </div>
         <div class="mt-3 flex items-center gap-1 text-[11px] text-faint" aria-hidden="true">
           <span class="mr-1">Less</span>
@@ -918,21 +959,21 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
       </div>
 
       <!-- kanban -->
-      <div v-else-if="b.type === 'kanban'" class="grid gap-2 overflow-x-auto sm:grid-cols-3">
-        <div v-for="(col, ci) in kanbanColumns(b)" :key="ci" class="min-w-44 rounded-2xl border border-line bg-surface/60 p-3">
+      <div v-else-if="b.type === 'kanban'" class="flex snap-x snap-mandatory gap-2 overflow-x-auto pb-1 sm:grid sm:snap-none sm:grid-cols-3 sm:overflow-visible sm:pb-0">
+        <div v-for="(col, ci) in kanbanColumns(b)" :key="ci" class="w-[78%] min-w-[78%] shrink-0 snap-start rounded-2xl bg-surface-2/40 p-3 sm:w-auto sm:min-w-0">
           <p class="mb-2 flex items-center justify-between text-[13px] font-medium text-fg">{{ col.title }}<span class="text-[12px] font-normal text-faint tabular-nums">{{ col.items.length }}</span></p>
           <div class="flex flex-col gap-1.5">
-            <p v-for="(it, ii) in col.items" :key="ii" class="rounded-xl border border-line bg-surface-2/70 px-2.5 py-1.5 text-[12.5px] text-fg">{{ it }}</p>
+            <p v-for="(it, ii) in col.items" :key="ii" class="min-w-0 break-words rounded-xl bg-surface/70 px-2.5 py-1.5 text-[12.5px] text-fg">{{ it }}</p>
           </div>
         </div>
       </div>
 
       <!-- flow: layered process boxes with arrows -->
-      <div v-else-if="b.type === 'flow'" class="rounded-2xl border border-line bg-surface-2/50 p-4">
-        <p v-if="b.title" class="mb-3 text-[14px] font-medium text-fg">{{ b.title }}</p>
+      <div v-else-if="b.type === 'flow'" class="rounded-2xl bg-surface-2/40 p-3.5">
+        <p v-if="b.title" class="mb-2.5 text-[13px] font-medium text-muted">{{ b.title }}</p>
         <div class="flex gap-2 overflow-x-auto pb-1">
           <div v-for="(layer, li) in flowLayers(b)" :key="li" class="flex min-w-36 flex-1 flex-col gap-2">
-            <div v-for="(n, ni) in layer" :key="ni" class="rounded-xl border border-line bg-surface-2/70 px-2.5 py-2">
+            <div v-for="(n, ni) in layer" :key="ni" class="min-w-0 rounded-xl bg-surface/70 px-2.5 py-2">
               <p class="text-[12.5px] font-medium text-fg">{{ n.label }}</p>
               <p v-if="n.kind" class="text-[11px] text-faint">{{ n.kind }}</p>
               <p v-for="(o, oi) in n.out" :key="oi" class="mt-1 flex gap-1 text-[11px] text-muted">
@@ -945,8 +986,8 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
       </div>
 
       <!-- funnel: taper bars with conversion -->
-      <div v-else-if="b.type === 'funnel'" class="rounded-2xl border border-line bg-surface-2/50 p-4">
-        <p v-if="b.title" class="mb-3 text-[14px] font-medium text-fg">{{ b.title }}</p>
+      <div v-else-if="b.type === 'funnel'" class="rounded-2xl bg-surface-2/40 p-3.5">
+        <p v-if="b.title" class="mb-2.5 text-[13px] font-medium text-muted">{{ b.title }}</p>
         <div class="flex flex-col gap-1.5">
           <div v-for="(s, si) in funnelRows(b)" :key="si" class="flex items-center gap-2">
             <span class="w-20 shrink-0 truncate text-[12px] text-muted">{{ s.label }}</span>
@@ -960,8 +1001,8 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
       </div>
 
       <!-- treemap: squarified area proportions -->
-      <div v-else-if="b.type === 'treemap'" class="rounded-2xl border border-line bg-surface-2/50 p-4">
-        <p v-if="b.title" class="mb-3 text-[14px] font-medium text-fg">{{ b.title }}</p>
+      <div v-else-if="b.type === 'treemap'" class="rounded-2xl bg-surface-2/40 p-3.5">
+        <p v-if="b.title" class="mb-2.5 text-[13px] font-medium text-muted">{{ b.title }}</p>
         <svg viewBox="0 0 320 180" class="h-44 w-full" role="img" :aria-label="b.title || 'Treemap'">
           <g v-for="(t, ti) in treemapRects(b)" :key="ti">
             <rect :x="t.x" :y="t.y" :width="Math.max(0, t.w)" :height="Math.max(0, t.h)" rx="3" :fill="t.color" fill-opacity="0.26" stroke="var(--c-bg)" stroke-width="1" />
@@ -972,8 +1013,8 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
       </div>
 
       <!-- radar: spider chart -->
-      <div v-else-if="b.type === 'radar'" class="rounded-2xl border border-line bg-surface-2/50 p-4">
-        <p v-if="b.title" class="mb-3 text-[14px] font-medium text-fg">{{ b.title }}</p>
+      <div v-else-if="b.type === 'radar'" class="rounded-2xl bg-surface-2/40 p-3.5">
+        <p v-if="b.title" class="mb-2.5 text-[13px] font-medium text-muted">{{ b.title }}</p>
         <svg viewBox="0 0 240 236" class="h-56 w-full" role="img" :aria-label="b.title || 'Radar'">
           <polygon v-for="(ring, ri) in radarPlot(b).rings" :key="ri" :points="ring.points" fill="none" stroke="var(--c-line)" stroke-width="1" />
           <line v-for="(ln, li) in radarPlot(b).spokes" :key="`s${li}`" :x1="ln.x1" :y1="ln.y1" :x2="ln.x2" :y2="ln.y2" stroke="var(--c-line)" stroke-width="1" />
@@ -983,8 +1024,8 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
       </div>
 
       <!-- scatter: points with axes -->
-      <div v-else-if="b.type === 'scatter'" class="rounded-2xl border border-line bg-surface-2/50 p-4">
-        <p v-if="b.title" class="mb-3 text-[14px] font-medium text-fg">{{ b.title }}</p>
+      <div v-else-if="b.type === 'scatter'" class="rounded-2xl bg-surface-2/40 p-3.5">
+        <p v-if="b.title" class="mb-2.5 text-[13px] font-medium text-muted">{{ b.title }}</p>
         <div class="overflow-x-auto">
           <svg viewBox="0 0 320 152" class="h-44 w-full min-w-64" role="img" :aria-label="b.title || 'Scatter'">
             <line v-for="(t, ti) in scatterPlot(b).yticks" :key="`yg${ti}`" x1="34" :y1="t.y" x2="312" :y2="t.y" stroke="var(--c-line)" stroke-width="1" />
@@ -1001,8 +1042,8 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
       </div>
 
       <!-- waterfall: cumulative change per step -->
-      <div v-else-if="b.type === 'waterfall'" class="rounded-2xl border border-line bg-surface-2/50 p-4">
-        <p v-if="b.title" class="mb-3 text-[14px] font-medium text-fg">{{ b.title }}</p>
+      <div v-else-if="b.type === 'waterfall'" class="rounded-2xl bg-surface-2/40 p-3.5">
+        <p v-if="b.title" class="mb-2.5 text-[13px] font-medium text-muted">{{ b.title }}</p>
         <svg viewBox="0 0 320 150" class="h-40 w-full" role="img" :aria-label="b.title || 'Waterfall'">
           <line x1="0" :y1="waterfallPlot(b).zero" x2="320" :y2="waterfallPlot(b).zero" stroke="var(--c-line)" stroke-width="1" />
           <g v-for="(bar, bi) in waterfallPlot(b).bars" :key="bi">
@@ -1014,7 +1055,7 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
       </div>
 
       <!-- bullet: one KPI against a target -->
-      <div v-else-if="b.type === 'bullet'" class="rounded-2xl border border-line bg-surface-2/50 p-4">
+      <div v-else-if="b.type === 'bullet'" class="rounded-2xl bg-surface-2/40 p-3.5">
         <div class="flex items-baseline justify-between gap-2">
           <p class="min-w-0 truncate text-[12px] text-muted">{{ b.title }}</p>
           <p class="shrink-0 text-[15px] font-semibold text-fg tabular-nums">{{ b.value }}<span class="text-[11px] font-normal text-faint"> / {{ b.max ?? 100 }}</span></p>
@@ -1027,8 +1068,8 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
       </div>
 
       <!-- tree: indented hierarchy -->
-      <div v-else-if="b.type === 'tree'" class="rounded-2xl border border-line bg-surface-2/50 p-4">
-        <p v-if="b.title" class="mb-3 text-[14px] font-medium text-fg">{{ b.title }}</p>
+      <div v-else-if="b.type === 'tree'" class="rounded-2xl bg-surface-2/40 p-3.5">
+        <p v-if="b.title" class="mb-2.5 text-[13px] font-medium text-muted">{{ b.title }}</p>
         <ul class="flex flex-col gap-0.5">
           <li v-for="(r, ri) in treeRows(b.root)" :key="ri" class="flex items-center gap-1" :style="{ paddingLeft: `${r.depth * 16}px` }">
             <span v-if="r.depth" class="w-3 shrink-0 font-mono text-[11px] text-faint" aria-hidden="true">{{ r.last ? '└' : '├' }}</span>
@@ -1038,8 +1079,8 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
       </div>
 
       <!-- stepper: numbered progress -->
-      <div v-else-if="b.type === 'stepper'" class="overflow-x-auto rounded-2xl border border-line bg-surface-2/50 p-4">
-        <p v-if="b.title" class="mb-3 text-[14px] font-medium text-fg">{{ b.title }}</p>
+      <div v-else-if="b.type === 'stepper'" class="overflow-x-auto rounded-2xl bg-surface-2/40 p-3.5">
+        <p v-if="b.title" class="mb-2.5 text-[13px] font-medium text-muted">{{ b.title }}</p>
         <div class="flex min-w-max items-start">
           <div v-for="(s, si) in b.steps || []" :key="si" class="flex min-w-24 flex-col items-center">
             <div class="flex w-full items-center">
@@ -1055,40 +1096,40 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
       </div>
 
       <!-- comparison: two sides plus a verdict -->
-      <div v-else-if="b.type === 'comparison'" class="rounded-2xl border border-line bg-surface-2/50 p-4">
-        <p v-if="b.title" class="mb-3 text-[14px] font-medium text-fg">{{ b.title }}</p>
+      <div v-else-if="b.type === 'comparison'" class="min-w-0 rounded-2xl bg-surface-2/40 p-3.5 break-words">
+        <p v-if="b.title" class="mb-2.5 text-[13px] font-medium text-muted">{{ b.title }}</p>
         <div class="grid gap-2 sm:grid-cols-2">
-          <div class="min-w-0 rounded-xl border border-line bg-surface-2/50 p-3">
+          <div class="min-w-0">
             <p class="text-[13px] font-semibold text-fg">{{ b.left?.title }}</p>
             <ul class="mt-1.5 flex flex-col gap-1">
               <li v-for="(p, pi) in b.left?.points || []" :key="pi" class="flex gap-1.5 text-[12.5px] leading-relaxed text-muted">
-                <span class="shrink-0 text-faint" aria-hidden="true">·</span><span class="min-w-0">{{ p }}</span>
+                <span class="shrink-0 text-faint" aria-hidden="true">·</span><span class="min-w-0 break-words">{{ p }}</span>
               </li>
             </ul>
           </div>
-          <div class="min-w-0 rounded-xl border border-line bg-surface-2/50 p-3">
+          <div class="min-w-0">
             <p class="text-[13px] font-semibold text-fg">{{ b.right?.title }}</p>
             <ul class="mt-1.5 flex flex-col gap-1">
               <li v-for="(p, pi) in b.right?.points || []" :key="pi" class="flex gap-1.5 text-[12.5px] leading-relaxed text-muted">
-                <span class="shrink-0 text-faint" aria-hidden="true">·</span><span class="min-w-0">{{ p }}</span>
+                <span class="shrink-0 text-faint" aria-hidden="true">·</span><span class="min-w-0 break-words">{{ p }}</span>
               </li>
             </ul>
           </div>
         </div>
-        <p v-if="b.verdict" class="mt-2 rounded-xl border border-accent/40 bg-accent-soft px-3 py-2 text-[12.5px] text-fg"><span class="font-semibold">Verdict:</span> {{ b.verdict }}</p>
+        <p v-if="b.verdict" class="mt-2 min-w-0 rounded-xl bg-accent-soft px-3 py-2 text-[13px] break-words text-fg"><span class="font-semibold">Verdict:</span> {{ b.verdict }}</p>
       </div>
 
       <!-- summary: quiet surface card, tone icon, headline -->
-      <div v-else-if="b.type === 'summary'" class="rounded-2xl border border-line bg-surface-2/50 px-3.5 py-3">
+      <div v-else-if="b.type === 'summary'" class="min-w-0 rounded-2xl bg-surface-2/40 px-3.5 py-3 break-words">
         <div class="flex items-start gap-2.5">
           <span :class="['grid size-7 shrink-0 place-items-center rounded-lg', toneChip(b.tone)]">
             <Icon :name="toneIcon(b.tone)" class="size-4" aria-hidden="true" />
           </span>
           <div class="min-w-0 flex-1">
-            <p class="text-[15px] font-medium text-fg">{{ b.headline || b.title }}</p>
+            <p class="min-w-0 text-[15px] font-medium text-fg">{{ b.headline || b.title }}</p>
             <ul class="mt-1.5 flex flex-col gap-1">
               <li v-for="(p, pi) in b.points || []" :key="pi" class="flex gap-2 text-[13px] leading-relaxed text-muted">
-                <span class="shrink-0 text-faint" aria-hidden="true">·</span><span class="min-w-0">{{ p }}</span>
+                <span class="shrink-0 text-faint" aria-hidden="true">·</span><span class="min-w-0 break-words">{{ p }}</span>
               </li>
             </ul>
           </div>
@@ -1096,8 +1137,8 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
       </div>
 
       <!-- gantt: bars on a relative timeline -->
-      <div v-else-if="b.type === 'gantt'" class="rounded-2xl border border-line bg-surface-2/50 p-4">
-        <p v-if="b.title" class="mb-3 text-[14px] font-medium text-fg">{{ b.title }}</p>
+      <div v-else-if="b.type === 'gantt'" class="rounded-2xl bg-surface-2/40 p-3.5">
+        <p v-if="b.title" class="mb-2.5 text-[13px] font-medium text-muted">{{ b.title }}</p>
         <div class="flex flex-col gap-1">
           <div v-for="(row, ri) in ganttPlot(b).rows" :key="ri" class="flex items-center gap-2">
             <span class="w-24 shrink-0 truncate text-[11.5px] text-muted">{{ row.label }}</span>
@@ -1111,8 +1152,8 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
       </div>
 
       <!-- matrix: 2×2 quadrant plot -->
-      <div v-else-if="b.type === 'matrix'" class="rounded-2xl border border-line bg-surface-2/50 p-4">
-        <p v-if="b.title" class="mb-3 text-[14px] font-medium text-fg">{{ b.title }}</p>
+      <div v-else-if="b.type === 'matrix'" class="rounded-2xl bg-surface-2/40 p-3.5">
+        <p v-if="b.title" class="mb-2.5 text-[13px] font-medium text-muted">{{ b.title }}</p>
         <svg viewBox="0 0 240 240" class="h-60 w-full" role="img" :aria-label="b.title || 'Matrix'">
           <rect x="20" y="20" width="100" height="100" rx="6" fill="var(--c-warning-soft)" fill-opacity="0.5" />
           <rect x="120" y="20" width="100" height="100" rx="6" fill="var(--c-danger-soft)" fill-opacity="0.5" />
@@ -1130,54 +1171,61 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
       </div>
 
       <!-- quote: typographic mark and attribution, no stripe -->
-      <blockquote v-else-if="b.type === 'quote'" class="relative rounded-2xl border border-line bg-surface-2/40 py-3 pr-4 pl-10">
+      <blockquote v-else-if="b.type === 'quote'" class="relative min-w-0 rounded-2xl bg-surface-2/40 py-3 pr-4 pl-10 break-words">
         <span class="absolute top-1.5 left-3 text-[26px] leading-none text-accent" aria-hidden="true">“</span>
-        <p class="text-[15px] leading-relaxed text-fg">{{ b.text }}</p>
+        <p class="min-w-0 break-words text-[15px] leading-relaxed text-fg">{{ b.text }}</p>
         <p v-if="b.by" class="mt-1.5 text-[12px] text-faint">— {{ b.by }}</p>
       </blockquote>
 
       <!-- audio player -->
-      <div v-else-if="b.type === 'audio' && b.src" class="rounded-2xl border border-line bg-surface-2/50 p-4">
-        <p class="mb-1.5 flex items-center gap-2 text-[12.5px] text-muted"><Icon name="lucide:volume-2" class="size-4 text-accent" aria-hidden="true" />{{ b.title || 'Audio' }}</p>
-        <audio :src="b.src" controls preload="metadata" class="w-full" />
+      <div v-else-if="b.type === 'audio'" class="rounded-2xl bg-surface-2/40 p-3.5">
+        <p class="mb-2.5 flex items-center gap-2 text-[13px] font-medium text-muted"><Icon name="lucide:volume-2" class="size-4 text-muted" aria-hidden="true" />{{ b.title || 'Audio' }}</p>
+        <audio v-if="b.src" :src="b.src" controls preload="metadata" class="w-full" />
+        <p v-else class="text-[13px] text-faint">No audio to play.</p>
       </div>
 
       <!-- unified diff -->
-      <div v-else-if="b.type === 'diff'" class="overflow-hidden rounded-2xl border border-line">
+      <div v-else-if="b.type === 'diff'" class="overflow-hidden rounded-2xl bg-surface-2/40">
         <pre class="max-h-72 overflow-auto bg-surface-2 p-3 font-mono text-[12px] leading-relaxed"><code>
 <span v-for="(line, li) in (b.diff || b.text || '').split('\n')" :key="li" :class="line.startsWith('+') ? 'text-success' : line.startsWith('-') ? 'text-danger' : line.startsWith('@@') ? 'text-accent' : 'text-muted'">{{ line }}
 </span></code></pre>
       </div>
 
       <!-- map (OpenStreetMap embed from coordinates) -->
-      <div v-else-if="b.type === 'map' && osmSrc(b)" class="overflow-hidden rounded-2xl border border-line">
-        <div class="relative">
-          <iframe
-            :src="osmSrc(b)!"
-            sandbox="allow-scripts allow-popups allow-same-origin"
-            loading="lazy"
-            referrerpolicy="no-referrer-when-downgrade"
-            allowfullscreen
-            class="h-56 w-full"
-            :title="b.title || 'Map'"
-            @load="frameOk(i)"
-            @error="frameFailed(i)"
-          />
-          <div v-if="frameState[i] === 'failed'" class="absolute inset-0 grid place-items-center bg-surface-2/95 px-4 text-center">
-            <div>
-              <p class="text-[13px] font-medium text-fg">Map couldn't load here</p>
-              <a :href="mapLink(b)" target="_blank" rel="noopener noreferrer" class="mt-1 inline-block text-[12.5px] text-accent underline underline-offset-2">Open in Maps</a>
+      <div v-else-if="b.type === 'map'" class="overflow-hidden rounded-2xl bg-surface-2/40">
+        <template v-if="osmSrc(b)">
+          <div class="relative">
+            <iframe
+              :src="osmSrc(b)!"
+              sandbox="allow-scripts allow-popups allow-same-origin"
+              loading="lazy"
+              referrerpolicy="no-referrer-when-downgrade"
+              allowfullscreen
+              class="h-56 w-full bg-white"
+              :title="b.title || 'Map'"
+              @load="frameOk(i)"
+              @error="frameFailed(i)"
+            />
+            <div v-if="frameState[i] === 'failed'" class="absolute inset-0 grid place-items-center bg-surface-2/95 px-4 text-center">
+              <div>
+                <p class="text-[13px] font-medium text-fg">Map couldn't load here</p>
+                <a :href="mapLink(b)" target="_blank" rel="noopener noreferrer" class="mt-1 inline-block text-[12.5px] text-accent underline underline-offset-2">Open in Maps</a>
+              </div>
             </div>
           </div>
-        </div>
-        <div class="flex items-center justify-between gap-2 bg-surface-2 px-3 py-2 text-[12px] text-faint">
-          <span class="truncate">{{ b.title || 'Map' }}</span>
-          <a :href="mapLink(b)" target="_blank" rel="noopener noreferrer" class="shrink-0 text-accent underline-offset-2 hover:underline">Open</a>
+          <div class="flex items-center justify-between gap-2 px-3 py-2 text-[12px] text-faint">
+            <span class="truncate">{{ b.title || 'Map' }}</span>
+            <a :href="mapLink(b)" target="_blank" rel="noopener noreferrer" class="shrink-0 text-accent underline-offset-2 hover:underline">Open</a>
+          </div>
+        </template>
+        <div v-else class="flex items-center gap-2 p-3.5 text-[13px] text-faint">
+          <Icon name="lucide:map-pin" class="size-4 shrink-0" aria-hidden="true" />
+          <span class="min-w-0 truncate">{{ b.title || 'Map' }} · No location to show.</span>
         </div>
       </div>
 
       <!-- known frame-friendly embed (sandboxed, https only) -->
-      <div v-else-if="b.type === 'embed' && embedSrc(b)" class="overflow-hidden rounded-2xl border border-line">
+      <div v-else-if="b.type === 'embed' && embedSrc(b)" class="overflow-hidden rounded-2xl bg-surface-2/40">
         <div class="relative">
           <iframe
             :src="embedSrc(b)!"
@@ -1213,43 +1261,43 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
         <a :href="embedUrl(b)!.href" target="_blank" rel="noopener noreferrer" class="press shrink-0 rounded-pill border border-line bg-surface-2 px-2.5 py-1 text-[12px] text-fg hover:border-accent hover:text-accent">Open</a>
       </div>
 
-      <template v-else-if="b.type === 'embed'" />
+      <div v-else-if="b.type === 'embed'" class="flex items-center gap-2 rounded-2xl bg-surface-2/40 p-3.5 text-[13px] text-faint">
+        <Icon name="lucide:external-link" class="size-4 shrink-0" aria-hidden="true" />
+        <span class="min-w-0 truncate">{{ b.title || 'Embed' }} · Nothing to embed.</span>
+      </div>
 
-      <!-- session picker: the agent proposes existing conversations instead of guessing -->
-      <div v-else-if="b.type === 'sessions'" class="overflow-hidden rounded-2xl border border-line bg-surface-2/40">
-        <div class="border-b border-line px-3 py-2.5">
-          <p class="text-[13.5px] font-medium text-fg">{{ b.title || 'Which chat should this go in?' }}</p>
+      <!-- session picker: the agent proposes existing conversations; the whole row opens one -->
+      <div v-else-if="b.type === 'sessions'" class="overflow-hidden rounded-2xl bg-surface-2/40">
+        <div class="px-3 pt-2.5 pb-2">
+          <p class="text-[13px] font-medium text-muted">{{ b.title || 'Which chat should this go in?' }}</p>
           <p v-if="b.description" class="mt-0.5 text-[12.5px] text-muted">{{ b.description }}</p>
         </div>
-        <div class="max-h-64 overflow-y-auto divide-y divide-line">
+        <div class="max-h-64 overflow-y-auto">
           <template v-for="row in sessionRows(b)" :key="row.divider ? `${row.key}-divider` : row.key">
-          <p v-if="row.divider" class="px-3 pt-2 pb-1 text-[11.5px] font-medium text-faint">Recent chats</p>
-          <div
+          <p v-if="row.divider" class="px-3 pt-2 pb-1 text-[12px] font-medium text-faint">Recent chats</p>
+          <NuxtLink
             v-else
-            class="flex items-center gap-2.5 px-3 py-2"
+            :to="sessionHref(row.key)"
+            class="press flex min-h-11 items-center gap-2.5 px-3 py-2 transition-colors hover:bg-surface-2 focus-visible:bg-surface-2"
+            :aria-label="`Open ${row.title || 'untitled chat'}`"
           >
             <UiAgentAvatar v-if="row.agentId" :id="row.agentId" :name="row.title || row.key" :size="24" />
             <span v-else class="size-2.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
             <span class="min-w-0 flex-1">
               <span class="block truncate text-[13px] font-medium text-fg">{{ row.title || 'Untitled chat' }}</span>
-              <span class="block truncate text-[11.5px] text-faint">
+              <span class="block truncate text-[12px] text-faint">
                 <span v-if="row.updatedAt">{{ sessionTime(row.updatedAt) }}</span>
                 <span v-if="row.updatedAt && row.snippet"> · </span>
                 <span v-if="row.snippet">{{ row.snippet }}</span>
               </span>
             </span>
-            <button
-              type="button"
-              class="press shrink-0 rounded-pill border border-line bg-surface-2 px-2.5 py-1 text-[12px] text-fg hover:border-accent hover:text-accent"
-              :aria-label="`Open ${row.title || 'untitled chat'}`"
-              @click="openSession(row.key)"
-            >Open</button>
-          </div>
+            <Icon name="lucide:chevron-right" class="size-4 shrink-0 text-faint" aria-hidden="true" />
+          </NuxtLink>
           </template>
-          <p v-if="!sessionRows(b).length" class="px-3 py-3 text-[12.5px] text-muted">No related chats yet — start one</p>
+          <p v-if="!sessionRows(b).length" class="px-3 py-3 text-[13px] text-muted">No related chats yet — start one</p>
         </div>
-        <div class="border-t border-line px-3 py-1.5">
-          <button type="button" class="text-[12px] text-muted underline-offset-2 hover:text-fg hover:underline" aria-label="Start a new chat" @click="router.push('/')">New chat</button>
+        <div class="px-3 py-1">
+          <button type="button" class="press min-h-11 text-[13px] text-muted underline-offset-2 hover:text-fg hover:underline" aria-label="Start a new chat" @click="router.push('/')">New chat</button>
         </div>
       </div>
 
@@ -1304,7 +1352,7 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
         <p v-if="cardSheet.item.hint" class="rounded-xl bg-surface-2/60 px-3 py-2 text-[12.5px] text-faint">{{ cardSheet.item.hint }}</p>
         <ul v-if="cardSheet.item.points?.length" class="flex flex-col gap-1.5">
           <li v-for="(p, pi) in cardSheet.item.points" :key="pi" class="flex gap-2 text-[13px] leading-relaxed text-muted">
-            <span class="shrink-0 text-faint" aria-hidden="true">·</span><span class="min-w-0">{{ p }}</span>
+            <span class="shrink-0 text-faint" aria-hidden="true">·</span><span class="min-w-0 break-words">{{ p }}</span>
           </li>
         </ul>
         <div v-if="cardSheet.item.links?.length" class="flex flex-col gap-1.5">
