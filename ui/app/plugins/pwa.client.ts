@@ -7,7 +7,23 @@ export default defineNuxtPlugin(() => {
   const toast = useToast()
   const FLAG = 'moltis-sw-updated'
 
-  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+  if (import.meta.dev && 'serviceWorker' in navigator) {
+    // Dev has no /service-worker.js (Nuxt's SPA fallback answers with index.html), so a worker left
+    // from an earlier build can never update and keeps serving cached /_nuxt modules.
+    navigator.serviceWorker.getRegistrations?.().then(async (regs) => {
+      const hadController = !!navigator.serviceWorker.controller
+      if (!regs.length && !hadController) return
+      await Promise.all(regs.map((reg) => reg.unregister()))
+      if ('caches' in window) {
+        const keys = await caches.keys().catch(() => [])
+        await Promise.all(keys.map((key) => caches.delete(key).catch(() => false)))
+      }
+      if (hadController && !sessionStorage.getItem('moltis-dev-sw-cleared')) {
+        sessionStorage.setItem('moltis-dev-sw-cleared', '1')
+        location.reload()
+      }
+    }).catch(() => {})
+  } else if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
     const hadController = !!navigator.serviceWorker.controller
     // A new worker replaced the old one mid-session: reload once so the page uses the new build.
     navigator.serviceWorker.addEventListener('controllerchange', () => {
