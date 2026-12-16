@@ -1,5 +1,6 @@
 import tailwindcss from '@tailwindcss/vite'
 import { fileURLToPath } from 'node:url'
+import { PWA_MANIFEST } from './app/utils/pwaManifest'
 
 // Dev: proxy Moltis through Nuxt so cookies and WebSockets are same-origin.
 const target = process.env.MOLTIS_URL || 'http://localhost:13131'
@@ -61,31 +62,7 @@ export default defineNuxtConfig({
   pwa: {
     registerType: 'autoUpdate',
     injectRegister: false,
-    manifest: {
-      name: 'Moltis',
-      short_name: 'Moltis',
-      description: 'Your personal AI assistant.',
-      lang: 'en',
-      start_url: '/c/main',
-      scope: '/',
-      display: 'standalone',
-      display_override: ['window-controls-overlay', 'standalone'],
-      orientation: 'any',
-      background_color: '#1d1a17',
-      theme_color: '#1d1a17',
-      categories: ['productivity', 'utilities'],
-      icons: [
-        { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
-        { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
-        { src: '/icons/maskable-192.png', sizes: '192x192', type: 'image/png', purpose: 'maskable' },
-        { src: '/icons/maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
-        { src: '/favicon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
-      ],
-      shortcuts: [
-        { name: 'New chat', url: '/?new=1', icons: [{ src: '/icons/icon-192.png', sizes: '192x192' }] },
-        { name: 'Routines', url: '/routines', icons: [{ src: '/icons/icon-192.png', sizes: '192x192' }] },
-      ],
-    },
+    manifest: PWA_MANIFEST,
     strategies: 'buildSW',
     buildSW: {
       swSrc: 'app/sw/service-worker.ts',

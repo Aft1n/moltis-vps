@@ -263,3 +263,9 @@
   .chat-row:hover .chat-row-time,
   .chat-row:focus-within .chat-row-time { opacity: 1; }
 }
+
+/* Print: let the page flow across sheets instead of the app-shell viewport lock. */
+@media print {
+  html, body, #__nuxt { height: auto !important; overflow: visible !important; }
+  body { background: #fff !important; color: #111 !important; }
+}

@@ -2,6 +2,7 @@
 // (`?q=` / `?prompt=`) survives redirects and is consumed exactly once.
 
 export const PROMPT_QUERY_KEYS = ['q', 'prompt'] as const
+export const SHARE_QUERY_KEYS = ['title', 'text', 'url'] as const
 
 export type ChatAction =
   | { kind: 'noop' }
@@ -62,9 +63,41 @@ export function stripPromptQuery(
   return out
 }
 
-/** Only the prompt query, for carrying it across login/setup/welcome redirects. */
+/** Content shared into the app (PWA share target: `/?title=&text=&url=`), ready for the composer. */
+export function shareFromQuery(query: Record<string, unknown> | undefined | null): string {
+  const title = queryValue(query, 'title')
+  const text = queryValue(query, 'text')
+  const url = queryValue(query, 'url')
+  if (!text && !url) return ''
+  const parts: string[] = []
+  if (title && title !== text && title !== url && !(text && text.startsWith(title))) parts.push(title)
+  if (text && text !== title) parts.push(text)
+  if (url && !text.includes(url)) parts.push(url)
+  return parts.join('\n\n').trim()
+}
+
+/** True when the route carries share-target query params. */
+export function hasShareQuery(query: Record<string, unknown> | undefined | null): boolean {
+  return SHARE_QUERY_KEYS.some((key) => !!queryValue(query, key))
+}
+
+/** Route query with share-target keys removed (keeps everything else). */
+export function stripShareQuery(
+  query: Record<string, string | null | (string | null)[]> | undefined | null,
+): Record<string, string | null | (string | null)[]> {
+  const out = { ...(query ?? {}) }
+  for (const key of SHARE_QUERY_KEYS) delete out[key]
+  return out
+}
+
+/** Prompt or share-target query, for carrying it across login/setup/welcome redirects. */
 export function carryPromptQuery(query: Record<string, unknown> | undefined | null): Record<string, string> {
   const prompt = promptFromQuery(query)
-  if (!prompt) return {}
-  return { q: prompt }
+  if (prompt) return { q: prompt }
+  const out: Record<string, string> = {}
+  for (const key of SHARE_QUERY_KEYS) {
+    const value = queryValue(query, key)
+    if (value) out[key] = value
+  }
+  return out
 }

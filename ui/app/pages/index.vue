@@ -4,7 +4,7 @@ import { useSessions } from '~/api/sessions'
 import { useProjects } from '~/api/projects'
 import { useRoutines, cronExpr } from '~/api/routines'
 import { errMsg } from '~/api/shared'
-import { promptFromQuery, stripPromptQuery } from '~/utils/chatAction'
+import { hasShareQuery, promptFromQuery, shareFromQuery, stripPromptQuery, stripShareQuery } from '~/utils/chatAction'
 import ReminderSheet from '~/components/reminders/ReminderSheet.vue'
 
 useHead({ title: 'New chat' })
@@ -40,7 +40,7 @@ const sending = ref(false)
 const composer = useTemplateRef<{ focus: () => void }>('composer')
 
 const tourDone = useLocalStorage('moltis-tour-done', false)
-onMounted(() => { if (!tourDone.value && !promptFromQuery(route.query)) navigateTo('/welcome') })
+onMounted(() => { if (!tourDone.value && !promptFromQuery(route.query) && !hasShareQuery(route.query)) navigateTo('/welcome') })
 
 // ── default-chat actions ──
 // These only exist on "/", the entry surface of the pinned Assistant chat.
