@@ -169,6 +169,19 @@ function send() {
   }
   start(async (k) => { await useAgentOnce(k); await chat.send(payload) })
 }
+// First-turn paths can arrive before the socket finishes connecting on a cold load: wait briefly so the
+// turn goes through the normal send instead of being treated as offline.
+async function socketReady(timeoutMs = 4000): Promise<boolean> {
+  if (!online.value) return false
+  const started = Date.now()
+  while (Date.now() - started < timeoutMs) {
+    if (conn.status === 'connected') return true
+    if (conn.status === 'unauthorized') return false
+    await new Promise((r) => setTimeout(r, 100))
+  }
+  return conn.status === 'connected'
+}
+
 // `?q=` / `?prompt=` opens a fresh chat and sends its first turn once, then the chat page takes over.
 let promptTaken = ''
 async function consumePromptQuery() {
@@ -178,7 +191,7 @@ async function consumePromptQuery() {
   if (promptTaken === stamp) return
   promptTaken = stamp
   await navigateTo({ path: '/', query: stripPromptQuery(route.query), hash: route.hash }, { replace: true })
-  if (online.value && conn.status === 'connected') {
+  if (await socketReady()) {
     await start(async (k) => { await useAgentOnce(k); await chat.send({ text: prompt, sessionKey: k }) })
     return
   }
@@ -192,10 +205,48 @@ async function consumePromptQuery() {
     await navigateTo(`/c/${encodeURIComponent(key)}`)
   } finally { sending.value = false }
 }
-onMounted(() => { void consumePromptQuery() })
+// PWA share target lands on `/?title=&text=&url=`: prefill the composer instead of auto-sending,
+// unless the local setting `moltis-share-autosend` is on. `?q=` keeps its auto-send first-turn flow.
+const SHARE_AUTOSEND_KEY = 'moltis-share-autosend'
+let shareTaken = ''
+async function consumeShareQuery() {
+  if (!hasShareQuery(route.query)) return
+  const content = shareFromQuery(route.query)
+  const stamp = `${route.fullPath}|${content}`
+  if (shareTaken === stamp) return
+  shareTaken = stamp
+  await navigateTo({ path: '/', query: stripShareQuery(route.query), hash: route.hash }, { replace: true })
+  if (!content) return
+  let autosend = false
+  try { autosend = localStorage.getItem(SHARE_AUTOSEND_KEY) === '1' } catch { /* private mode */ }
+  text.value = content
+  if (!autosend) {
+    nextTick(() => composer.value?.focus?.())
+    return
+  }
+  if (await socketReady()) {
+    await start(async (k) => { await useAgentOnce(k); await chat.send({ text: content, sessionKey: k }) })
+    text.value = ''
+    return
+  }
+  const key = `session:${crypto.randomUUID()}`
+  crew.stamp(key, baseAgent.value)
+  sending.value = true
+  try {
+    const outcome = await chat.send({ text: content, sessionKey: key, newSession: true, agentId: mentionAgent.value || undefined })
+    if (outcome === 'failed') { toast.error("Couldn't send it", 'The shared content was not queued.'); return }
+    text.value = ''
+    await navigateTo(`/c/${encodeURIComponent(key)}`)
+  } finally { sending.value = false }
+}
+onMounted(() => { void consumePromptQuery(); void consumeShareQuery() })
 watch(() => route.query.q ?? route.query.prompt, () => {
   if (!promptFromQuery(route.query)) { promptTaken = ''; return }
   void consumePromptQuery()
+})
+watch(() => [route.query.title, route.query.text, route.query.url], () => {
+  if (!hasShareQuery(route.query)) { shareTaken = ''; return }
+  void consumeShareQuery()
 })
 
 function steer() {
