@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import type { ChatMessage } from '~/api/chat'
-import { crewColor } from '~/utils/crew'
 
 interface Media { url: string; name?: string }
 // `agentEmoji` is still accepted from older callers but no longer drawn: the speaker is the crew avatar.
@@ -32,6 +31,7 @@ const channelLabel = computed(() => {
   const c = props.msg.channel
   return c ? `via ${c.channel_type ?? 'channel'}${c.sender_name || c.username ? ` · ${c.sender_name || c.username}` : ''}` : ''
 })
+const metaLine = computed(() => [modelShort.value, speed.value, time.value].filter(Boolean).join(' · '))
 // Context menu: right-click on desktop, long-press (500 ms) on touch. Quoting respects a text
 // selection inside the message; without one the whole message is quoted (trimmed).
 const menu = ref<{ x: number; y: number } | null>(null)
@@ -171,6 +171,28 @@ const actions = computed(() => {
   }
   return a
 })
+const moreItems = computed(() => {
+  const items: { label: string; icon?: string; danger?: boolean; disabled?: boolean; onSelect: () => void }[] = []
+  if (metaLine.value) items.push({ label: metaLine.value, icon: 'lucide:info', disabled: true, onSelect: () => {} })
+  items.push({ label: 'Read aloud', icon: 'lucide:volume-2', onSelect: () => emit('speak') })
+  if (props.canRetry) items.push({ label: 'Try again', icon: 'lucide:rotate-ccw', onSelect: () => emit('retry') })
+  if (canSplit.value) items.push({ label: 'Split chat from here', icon: 'lucide:split', onSelect: () => emit('split') })
+  if (canRewind.value) items.push({ label: rewindLabel.value, icon: 'lucide:history', onSelect: () => emit('rewind') })
+  items.push({ label: 'Share chat', icon: 'lucide:share', onSelect: () => emit('share') })
+  if (props.feedback && props.msg.runId) {
+    items.push({ label: 'Good reply', icon: 'lucide:thumbs-up', onSelect: () => emit('rate', 'positive') })
+    items.push({ label: 'Bad reply', icon: 'lucide:thumbs-down', onSelect: () => emit('rate', 'negative') })
+  }
+  return items
+})
+const userMoreItems = computed(() => {
+  const items: { label: string; icon?: string; danger?: boolean; onSelect: () => void }[] = []
+  if (time.value) items.push({ label: time.value, icon: 'lucide:clock', onSelect: () => {} })
+  if (props.msg.text && !props.msg.pending) items.push({ label: 'Edit and resend', icon: 'lucide:pencil', onSelect: () => emit('edit', props.msg.text!) })
+  if (canSplit.value) items.push({ label: 'Split chat from here', icon: 'lucide:split', onSelect: () => emit('split') })
+  if (canRewind.value) items.push({ label: rewindLabel.value, icon: 'lucide:history', onSelect: () => emit('rewind') })
+  return items
+})
 function openImage(url: string, all?: Media[]) {
   // What this bubble knows: its own attachments plus whatever the markdown reply collected.
   emit('image', url, all?.length ? all : images.value)
@@ -186,22 +208,25 @@ function openImage(url: string, all?: Media[]) {
     </div>
     <ChatMediaFrame v-for="d in msg.documents ?? []" :key="d.url" :url="d.url" kind="file" :name="d.name" :mime="d.mime" :size="d.size" />
     <ChatMediaFrame v-if="msg.audio" :url="msg.audio" kind="audio" name="Voice message" />
-    <div v-if="msg.text" :class="['max-w-full rounded-[22px] rounded-br-md px-4 py-2.5 text-[16px] leading-relaxed break-words whitespace-pre-wrap text-fg', msg.failed ? 'bg-danger-soft' : 'bg-surface-3']">{{ msg.text }}</div>
-    <div class="flex h-8 items-center gap-0.5 opacity-100 transition-opacity sm:opacity-0 sm:group-focus-within:opacity-100 sm:group-hover:opacity-100">
-      <span v-if="msg.outboxId" class="flex items-center gap-1 px-1.5 text-[11px] text-muted"><Icon name="lucide:clock" class="size-3" aria-hidden="true" />Queued</span>
-      <span v-else-if="msg.queued" class="flex items-center gap-1 px-1.5 text-[11px] text-accent"><Icon name="lucide:clock" class="size-3" />Up next</span>
-      <span v-else-if="msg.pending" class="px-1.5 text-[11px] text-faint">Sending…</span>
-      <span v-else-if="time" class="px-1.5 text-[11px] text-faint">{{ time }}</span>
-      <UiIconButton v-if="msg.outboxId" icon="lucide:x" label="Cancel queued message" size="sm" class="!size-8" @click="emit('cancelQueued')" />
+    <div v-if="msg.text" :class="['max-w-full rounded-2xl rounded-br-md px-4 py-2.5 text-[16px] leading-relaxed break-words whitespace-pre-wrap text-fg', msg.failed ? 'bg-danger-soft' : 'bg-surface-2']">{{ msg.text }}</div>
+    <div class="flex h-11 items-center gap-0.5 opacity-100 transition-opacity sm:opacity-0 sm:group-focus-within:opacity-100 sm:group-hover:opacity-100">
+      <span v-if="msg.outboxId" class="flex items-center gap-1 px-1.5 text-meta text-muted"><Icon name="lucide:clock" class="size-3.5" aria-hidden="true" />Queued</span>
+      <span v-else-if="msg.queued" class="flex items-center gap-1 px-1.5 text-meta text-accent"><Icon name="lucide:clock" class="size-3.5" />Up next</span>
+      <span v-else-if="msg.pending" class="px-1.5 text-meta text-faint">Sending…</span>
+      <span v-else-if="time" class="hidden px-1.5 text-meta text-faint sm:inline">{{ time }}</span>
       <UiCopy v-if="msg.text" :value="msg.text" label="Copy message" />
-      <UiIconButton v-if="msg.text && !msg.pending" icon="lucide:pencil" label="Edit and resend" size="sm" class="!size-8" @click="emit('edit', msg.text)" />
-      <UiIconButton v-if="canSplit" icon="lucide:split" label="Split chat from here" size="sm" class="!size-8" @click="emit('split')" />
-      <UiIconButton v-if="canRewind" icon="lucide:history" :label="rewindLabel" size="sm" class="!size-8" @click="emit('rewind')" />
+      <span class="hidden items-center gap-0.5 sm:flex">
+        <UiIconButton v-if="msg.outboxId" icon="lucide:x" label="Cancel queued message" size="sm" @click="emit('cancelQueued')" />
+        <UiIconButton v-if="msg.text && !msg.pending" icon="lucide:pencil" label="Edit and resend" size="sm" @click="emit('edit', msg.text)" />
+        <UiIconButton v-if="canSplit" icon="lucide:split" label="Split chat from here" size="sm" @click="emit('split')" />
+        <UiIconButton v-if="canRewind" icon="lucide:history" :label="rewindLabel" size="sm" @click="emit('rewind')" />
+      </span>
+      <UiMenu class="sm:hidden" :items="userMoreItems" label="Message actions" />
     </div>
   </div>
 
   <!-- tool call -->
-  <div v-else-if="msg.role === 'tool' && msg.tool" class="sm:pl-11">
+  <div v-else-if="msg.role === 'tool' && msg.tool" class="min-w-0">
     <ChatToolCard :tool="msg.tool" :session-key="sessionKey" :reasoning="msg.reasoning" />
     <div v-if="images.length" class="mt-2 flex flex-wrap gap-2">
       <ChatMediaFrame v-for="m in images" :key="m.url" :url="m.url" :name="m.name" @open="openImage(m.url)" />
@@ -212,7 +237,7 @@ function openImage(url: string, all?: Media[]) {
   </div>
 
   <!-- error -->
-  <div v-else-if="msg.role === 'error'" class="flex items-start gap-3 rounded-2xl border border-danger/30 bg-danger-soft p-3.5 sm:ml-11" role="alert">
+  <div v-else-if="msg.role === 'error'" class="flex items-start gap-3 rounded-2xl bg-danger-soft p-3.5" role="alert">
     <Icon name="lucide:cloud-alert" class="mt-0.5 size-5 shrink-0 text-danger" aria-hidden="true" />
     <div class="min-w-0 flex-1">
       <p class="text-[15px] font-medium text-fg">{{ msg.error?.title || 'Something went wrong' }}</p>
@@ -242,18 +267,12 @@ function openImage(url: string, all?: Media[]) {
   </div>
 
   <!-- assistant -->
-  <div v-else ref="root" class="group flex gap-3" @contextmenu.prevent="openMenu" @pointerdown="onPressStart" @pointermove="onPressMove" @pointerup="cancelPress" @pointercancel="cancelPress">
-    <div class="hidden w-8 shrink-0 pt-0.5 sm:block">
-      <UiAgentAvatar v-if="showAvatar" :id="speakerId" :name="speakerName" :size="32" accent />
-    </div>
-    <div class="min-w-0 flex-1">
-      <!-- phones have no gutter: a compact avatar opens the run instead -->
-      <div v-if="showName || showAvatar" :class="['mb-1 flex min-w-0 items-center gap-2', !showName && 'sm:hidden']">
-        <span v-if="showAvatar" class="flex shrink-0 sm:hidden"><UiAgentAvatar :id="speakerId" :name="speakerName" :size="22" accent /></span>
-        <template v-if="showName">
-          <span class="truncate text-[13.5px] font-semibold" :style="{ color: crewColor(speakerId) }">{{ speakerName }}</span>
-          <span v-if="speaker?.role" class="truncate text-[12px] text-faint">{{ speaker.role }}</span>
-        </template>
+  <div v-else ref="root" class="group min-w-0" @contextmenu.prevent="openMenu" @pointerdown="onPressStart" @pointermove="onPressMove" @pointerup="cancelPress" @pointercancel="cancelPress">
+    <div class="min-w-0">
+      <div v-if="showName" class="mb-1 flex min-w-0 items-center gap-2">
+        <UiAgentAvatar v-if="showAvatar" :id="speakerId" :name="speakerName" :size="20" accent />
+        <span class="truncate text-[13px] font-medium text-fg">{{ speakerName }}</span>
+        <span v-if="speaker?.role" class="truncate text-meta text-faint">{{ speaker.role }}</span>
       </div>
       <ChatThinking v-if="msg.reasoning" :text="msg.reasoning" :duration-ms="msg.usage?.durationMs" />
       <ChatMarkdown v-if="msg.text" :text="msg.text" :streaming="msg.streaming" @image="openImage" @action="(t) => emit('action', t)" />
@@ -265,22 +284,21 @@ function openImage(url: string, all?: Media[]) {
         <ChatMediaFrame v-if="msg.audio" :url="msg.audio" kind="audio" name="Spoken reply" />
         <ChatMediaFrame v-for="d in msg.documents ?? []" :key="d.url" :url="d.url" kind="file" :name="d.name" :mime="d.mime" :size="d.size" />
       </div>
-      <div v-if="!msg.streaming && msg.text" class="-ml-2 flex h-9 items-center gap-0.5 opacity-100 transition-opacity sm:opacity-0 sm:group-focus-within:opacity-100 sm:group-hover:opacity-100">
+      <div v-if="!msg.streaming && msg.text" class="-ml-1 flex h-11 items-center gap-0.5 opacity-100 transition-opacity sm:opacity-0 sm:group-focus-within:opacity-100 sm:group-hover:opacity-100">
         <UiCopy :value="msg.text" label="Copy reply" />
-        <UiIconButton icon="lucide:volume-2" label="Read aloud" size="sm" class="!size-8" @click="emit('speak')" />
-        <UiIconButton v-if="canRetry" icon="lucide:rotate-ccw" label="Try again" size="sm" class="!size-8" @click="emit('retry')" />
-        <UiIconButton v-if="canSplit" icon="lucide:split" label="Split chat from here" size="sm" class="!size-8" @click="emit('split')" />
-        <UiIconButton v-if="canRewind" icon="lucide:history" :label="rewindLabel" size="sm" class="!size-8" @click="emit('rewind')" />
-        <UiIconButton icon="lucide:share" label="Share chat" size="sm" class="!size-8" @click="emit('share')" />
-        <template v-if="feedback && msg.runId">
-          <UiIconButton icon="lucide:thumbs-up" label="Good reply" size="sm" class="!size-8" :active="msg.feedback === 'positive'" @click="emit('rate', 'positive')" />
-          <UiIconButton icon="lucide:thumbs-down" label="Bad reply" size="sm" class="!size-8" :active="msg.feedback === 'negative'" @click="emit('rate', 'negative')" />
-        </template>
-        <span class="ml-1.5 truncate text-[11px] text-faint">
-          <template v-if="modelShort">{{ modelShort }}</template>
-          <template v-if="speed"> · {{ speed }}</template>
-          <template v-if="time"> · {{ time }}</template>
+        <span class="hidden items-center gap-0.5 sm:flex">
+          <UiIconButton icon="lucide:volume-2" label="Read aloud" size="sm" @click="emit('speak')" />
+          <UiIconButton v-if="canRetry" icon="lucide:rotate-ccw" label="Try again" size="sm" @click="emit('retry')" />
+          <UiIconButton v-if="canSplit" icon="lucide:split" label="Split chat from here" size="sm" @click="emit('split')" />
+          <UiIconButton v-if="canRewind" icon="lucide:history" :label="rewindLabel" size="sm" @click="emit('rewind')" />
+          <UiIconButton icon="lucide:share" label="Share chat" size="sm" @click="emit('share')" />
+          <template v-if="feedback && msg.runId">
+            <UiIconButton icon="lucide:thumbs-up" label="Good reply" size="sm" :active="msg.feedback === 'positive'" @click="emit('rate', 'positive')" />
+            <UiIconButton icon="lucide:thumbs-down" label="Bad reply" size="sm" :active="msg.feedback === 'negative'" @click="emit('rate', 'negative')" />
+          </template>
+          <span class="ml-1.5 truncate text-meta text-faint">{{ metaLine }}</span>
         </span>
+        <UiMenu class="sm:hidden" :items="moreItems" label="Reply actions" />
       </div>
     </div>
   </div>

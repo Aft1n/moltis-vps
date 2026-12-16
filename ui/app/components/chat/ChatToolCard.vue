@@ -1,7 +1,6 @@
 <script setup lang="ts">
 // A friendly, collapsible card for one tool call: what the assistant did, at a glance.
 import type { ChatToolCall } from '~/api/chat'
-import { crewColor } from '~/utils/crew'
 
 interface ToolResult {
   stdout?: string; stderr?: string; exit_code?: number; screenshot?: string; document_ref?: string; filename?: string
@@ -88,8 +87,8 @@ const hasDetails = computed(() => !!(props.reasoning || argsJson.value || result
       type="button"
       :aria-expanded="open"
       :disabled="!hasDetails"
-      class="press flex w-full items-center gap-2 rounded-lg px-1 py-1 text-left text-[12.5px] transition-colors disabled:cursor-default"
-      :class="failed ? 'text-danger/80 hover:text-danger' : 'text-faint hover:text-muted'"
+      class="press flex min-h-9 w-full items-center gap-2 rounded-lg px-1.5 py-1 text-left text-[13px] font-medium transition-colors hover:bg-surface-2 disabled:cursor-default disabled:hover:bg-transparent"
+      :class="failed ? 'text-danger hover:text-danger' : running ? 'text-muted hover:text-fg' : 'text-faint hover:text-muted'"
       @click="open = !open"
     >
       <span v-if="delegate" class="relative shrink-0">
@@ -103,7 +102,7 @@ const hasDetails = computed(() => !!(props.reasoning || argsJson.value || result
       </span>
       <span class="min-w-0 flex-1 truncate">
         <span v-if="delegate" class="line-clamp-2">
-          <span :style="delegate.known ? { color: crewColor(delegate.id) } : undefined">{{ delegate.name }}</span><span v-if="delegate.task" class="font-normal text-muted"> · {{ delegate.task }}</span><span v-if="running" class="text-muted">…</span>
+          <span class="text-fg">{{ delegate.name }}</span><span v-if="delegate.task" class="font-normal text-muted"> · {{ delegate.task }}</span><span v-if="running" class="text-muted">…</span>
           <span v-if="failed" class="font-normal text-danger"> · didn't work</span>
         </span>
         <span v-else class="block">
@@ -124,8 +123,8 @@ const hasDetails = computed(() => !!(props.reasoning || argsJson.value || result
 
     <div :class="['grid transition-[grid-template-rows] duration-400 ease-[var(--ease-out)]', open ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]']">
       <div class="min-h-0 overflow-hidden">
-        <div class="ml-2 flex flex-col gap-2 border-l border-line/60 py-1.5 pl-3">
-          <p v-if="reasoning" class="rounded-xl bg-surface-2/40 px-3 py-2 text-[13px] leading-relaxed whitespace-pre-wrap text-muted">{{ reasoning }}</p>
+        <div class="ml-3 flex flex-col gap-2 py-1.5 pl-2.5">
+          <p v-if="reasoning" class="text-[13px] leading-relaxed whitespace-pre-wrap text-muted">{{ reasoning }}</p>
           <p v-if="errorText" class="rounded-xl bg-danger-soft px-3 py-2 text-[13px] text-danger">{{ errorText }}</p>
           <UiCode v-if="argsJson" :code="argsJson" lang="input" max-height="14rem" />
           <UiCode v-if="result?.stdout" :code="result.stdout.replace(/\n+$/, '')" lang="output" max-height="18rem" />

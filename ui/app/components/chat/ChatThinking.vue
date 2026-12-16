@@ -10,22 +10,24 @@ const label = computed(() => {
 </script>
 
 <template>
-  <div class="my-1">
+  <div class="my-0.5 min-w-0">
     <button
       type="button"
       :aria-expanded="open"
       :disabled="!text"
-      class="press inline-flex h-8 items-center gap-2 rounded-pill pr-3 pl-2 text-[13px] font-medium text-muted hover:bg-surface-2 hover:text-fg disabled:cursor-default disabled:hover:bg-transparent"
+      class="press flex h-9 max-w-full items-center gap-2 rounded-lg px-1.5 text-left text-[13px] font-medium text-muted transition-colors hover:bg-surface-2 hover:text-fg disabled:cursor-default disabled:hover:bg-transparent"
       @click="open = !open"
     >
-      <Icon name="lucide:brain" :class="['size-4 text-accent', active && 'animate-spin [animation-duration:2.4s]']" aria-hidden="true" />
-      <span :class="active && 'animate-pulse'">{{ label }}</span>
-      <UiDots v-if="active && !text" class="text-accent" />
-      <Icon v-if="text" name="lucide:chevron-down" :class="['size-3.5 transition-transform duration-300', open && 'rotate-180']" aria-hidden="true" />
+      <span class="grid size-4 shrink-0 place-items-center">
+        <UiSpinner v-if="active" :size="12" />
+        <Icon v-else name="lucide:brain" class="size-3.5" aria-hidden="true" />
+      </span>
+      <span class="truncate">{{ label }}</span>
+      <Icon v-if="text" name="lucide:chevron-down" :class="['size-3.5 shrink-0 opacity-60 transition-transform duration-[var(--dur-quick)]', open && 'rotate-180']" aria-hidden="true" />
     </button>
-    <div :class="['grid transition-[grid-template-rows,opacity] duration-400 ease-[var(--ease-out)]', open && text ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0']">
+    <div :class="['grid transition-[grid-template-rows,opacity] duration-[var(--dur-quick)] ease-[var(--ease-out)]', open && text ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0']">
       <div class="min-h-0 overflow-hidden">
-        <div class="mt-1 mb-2 rounded-xl bg-surface-2/40 px-3.5 py-2 text-[14px] leading-relaxed whitespace-pre-wrap text-muted">{{ text }}</div>
+        <div class="mt-0.5 mb-1.5 ml-3 px-1 text-[13px] leading-relaxed whitespace-pre-wrap text-muted">{{ text }}</div>
       </div>
     </div>
   </div>

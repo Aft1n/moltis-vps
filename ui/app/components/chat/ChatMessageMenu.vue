@@ -30,13 +30,13 @@ onBeforeUnmount(() => {
 
 <template>
   <Teleport to="body">
-    <div ref="el" class="glass fixed z-[var(--z-menu)] w-56 rounded-2xl p-1.5 shadow-lift" :style="style" role="menu" aria-label="Message actions">
+    <div ref="el" class="fixed z-[var(--z-menu)] w-56 rounded-xl bg-surface p-1.5 shadow-lift" :style="style" role="menu" aria-label="Message actions">
       <button
         v-for="a in actions"
         :key="a.label"
         type="button"
         role="menuitem"
-        :class="['flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[13.5px] transition-colors', a.danger ? 'text-danger hover:bg-danger-soft' : a.primary ? 'bg-accent-soft font-medium text-accent hover:bg-accent-soft/80' : 'text-fg hover:bg-surface-2']"
+        :class="['flex min-h-11 w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[14px] transition-colors', a.danger ? 'text-danger hover:bg-danger-soft' : a.primary ? 'bg-surface-2 font-medium text-fg hover:bg-surface-3' : 'text-fg hover:bg-surface-2']"
         @click="run(a)"
       >
         <Icon :name="a.icon" class="size-4 shrink-0" aria-hidden="true" />

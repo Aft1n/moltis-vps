@@ -37,31 +37,32 @@ const isTeam = computed(() => spawns.value.length > 1 && team.value.length > 0)
 </script>
 
 <template>
-  <div v-if="visible.length" class="sm:pl-11">
+  <div v-if="visible.length" class="min-w-0">
     <button
       type="button"
       :aria-expanded="open"
-      class="press flex w-full items-center gap-2 rounded-lg px-1 py-1 text-left text-[12.5px] text-faint transition-colors hover:text-muted"
+      class="press flex min-h-9 w-full items-center gap-2 rounded-lg px-1.5 py-1 text-left text-[13px] font-medium transition-colors hover:bg-surface-2"
+      :class="running ? 'text-muted hover:text-fg' : 'text-faint hover:text-muted'"
       @click="open = !open"
     >
       <span v-if="isTeam" class="flex shrink-0 -space-x-2">
-        <UiAgentAvatar v-for="m in team.slice(0, 4)" :key="m.id" :id="m.id" :name="m.name" :size="24" :busy="m.busy" ring />
+        <UiAgentAvatar v-for="m in team.slice(0, 4)" :key="m.id" :id="m.id" :name="m.name" :size="22" :busy="m.busy" ring />
       </span>
-      <span v-else class="relative grid size-4 shrink-0 place-items-center">
-        <Icon name="lucide:layers" class="size-3.5" aria-hidden="true" />
-        <span v-if="running" class="absolute -right-0.5 -bottom-0.5 size-1.5 animate-pulse rounded-full bg-accent" aria-hidden="true" />
+      <span v-else class="grid size-4 shrink-0 place-items-center">
+        <UiSpinner v-if="running" :size="12" />
+        <Icon v-else name="lucide:layers" class="size-3.5" aria-hidden="true" />
       </span>
       <span v-if="isTeam" class="min-w-0 flex-1 truncate">
         Team at work
-        <span class="opacity-70">· {{ team.length }} member{{ team.length === 1 ? '' : 's' }}</span>
+        <span class="opacity-80">· {{ team.length }} member{{ team.length === 1 ? '' : 's' }}</span>
       </span>
       <span v-else class="min-w-0 flex-1 truncate">
-        {{ visible.length }} {{ visible.length === 1 ? 'step' : 'steps' }}
-        <span class="opacity-70">· {{ lastLabel }}</span>
+        {{ running ? 'Working' : `${visible.length} ${visible.length === 1 ? 'step' : 'steps'}` }}
+        <span class="opacity-80">· {{ lastLabel }}</span>
       </span>
       <Icon :name="open ? 'lucide:chevron-up' : 'lucide:chevron-down'" class="size-3.5 shrink-0 opacity-60" aria-hidden="true" />
     </button>
-    <div v-if="open" class="flex flex-col gap-0.5 border-l border-line/60 pl-2 sm:ml-1">
+    <div v-if="open" class="flex flex-col gap-0.5 pl-4">
       <ChatMessage
         v-for="m in visible"
         :key="m.id"

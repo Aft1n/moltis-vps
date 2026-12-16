@@ -2,7 +2,6 @@
 import type { ChatMessage } from '~/api/chat'
 import { isHiddenTool } from '~/utils/tool-filter'
 import { buildRecap } from '~/utils/ephemeral'
-import { crewColor } from '~/utils/crew'
 
 interface Media { url: string; name?: string }
 interface Status { replying: boolean; thinking: boolean; thinkingText: string; voicePending: boolean; retry: { at: number; inMs: number; rateLimited: boolean } | null }
@@ -180,19 +179,15 @@ defineExpose({ toBottom })
           <Motion
             :data-msg-id="b.kind === 'tools' ? b.msgs[0]!.id : b.msg.id"
             :data-msg-ids="b.kind === 'tools' ? b.msgs.map((m) => m.id).join(' ') : undefined"
-            :initial="seen.has(blockKey(b)) ? false : { opacity: 0, y: 14, scale: 0.98 }"
-            :animate="{ opacity: 1, y: 0, scale: 1 }"
-            :transition="{ type: 'spring', stiffness: 420, damping: 34 }"
+            :initial="seen.has(blockKey(b)) ? false : { opacity: 0, y: 4 }"
+            :animate="{ opacity: 1, y: 0 }"
+            :transition="{ duration: 0.16, ease: [0.2, 0, 0, 1] }"
           >
             <!-- a run that opens with tool work still says who is working -->
-            <div v-if="isToolBlock(b) && speakers.by.get(blockKey(b))?.head" class="mb-2 flex min-w-0 items-center gap-3">
-              <span class="grid w-8 shrink-0 place-items-center">
-                <UiAgentAvatar :id="speakers.by.get(blockKey(b))!.agentId" :name="nameOf(speakers.by.get(blockKey(b))!.agentId)" :size="24" accent />
-              </span>
-              <span v-if="speakers.by.get(blockKey(b))!.label" class="flex min-w-0 items-baseline gap-2">
-                <span class="truncate text-[13.5px] font-semibold" :style="{ color: crewColor(speakers.by.get(blockKey(b))!.agentId) }">{{ nameOf(speakers.by.get(blockKey(b))!.agentId) }}</span>
-                <span v-if="crew.byId(speakers.by.get(blockKey(b))!.agentId)?.role" class="truncate text-[12px] text-faint">{{ crew.byId(speakers.by.get(blockKey(b))!.agentId)?.role }}</span>
-              </span>
+            <div v-if="isToolBlock(b) && speakers.by.get(blockKey(b))?.label" class="mb-1 flex min-w-0 items-center gap-2">
+              <UiAgentAvatar v-if="speakers.by.get(blockKey(b))?.head" :id="speakers.by.get(blockKey(b))!.agentId" :name="nameOf(speakers.by.get(blockKey(b))!.agentId)" :size="20" accent />
+              <span class="truncate text-[13px] font-medium text-fg">{{ nameOf(speakers.by.get(blockKey(b))!.agentId) }}</span>
+              <span v-if="crew.byId(speakers.by.get(blockKey(b))!.agentId)?.role" class="truncate text-meta text-faint">{{ crew.byId(speakers.by.get(blockKey(b))!.agentId)?.role }}</span>
             </div>
             <ChatToolGroup
               v-if="b.kind === 'tools'"
@@ -233,19 +228,21 @@ defineExpose({ toBottom })
         </template>
 
         <Transition name="rise">
-          <div v-if="status.thinking || status.voicePending || retryIn" class="flex items-start gap-3" role="status">
-            <UiAgentAvatar v-if="!retryIn" :id="currentId" :name="nameOf(currentId)" :size="32" accent busy />
-            <UiOrb v-else state="error" :size="34" class="-ml-0.5" />
-            <div class="min-w-0 flex-1 pt-1.5">
-              <p class="flex items-center gap-2 text-[14px] font-medium text-muted">
+          <div v-if="status.thinking || status.voicePending || retryIn" class="min-w-0 px-1.5" role="status">
+            <p class="flex items-center gap-2 text-[13px] font-medium text-muted">
+              <span class="grid size-4 shrink-0 place-items-center">
+                <UiSpinner v-if="!retryIn" :size="12" />
+                <Icon v-else name="lucide:circle-alert" class="size-3.5 text-danger" aria-hidden="true" />
+              </span>
+              <span class="min-w-0 truncate">
                 <template v-if="retryIn">{{ status.retry?.rateLimited ? 'The provider asked me to slow down' : 'Hit a hiccup' }}. Trying again in {{ retryIn }}s</template>
                 <template v-else-if="status.voicePending">Warming up my voice</template>
-                <template v-else-if="toolRunning">Thinking</template>
+                <template v-else-if="toolRunning">Working</template>
                 <template v-else>{{ nameOf(currentId) }} is thinking</template>
-                <UiDots v-if="!retryIn" class="text-accent" />
-              </p>
-              <p v-if="status.thinkingText && !retryIn" class="mt-1 line-clamp-3 text-[13px] leading-relaxed text-faint">{{ status.thinkingText.slice(-400) }}</p>
-            </div>
+              </span>
+              <UiDots v-if="!retryIn" class="text-muted" />
+            </p>
+            <p v-if="status.thinkingText && !retryIn" class="mt-0.5 line-clamp-2 pl-6 text-[13px] leading-relaxed text-faint">{{ status.thinkingText.slice(-400) }}</p>
           </div>
         </Transition>
 
