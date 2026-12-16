@@ -6,6 +6,7 @@ const lean = useLocalStorage('moltis-entry-lean', true)
 const genUi = useLocalStorage<string>('moltis-genui', 'native')
 const genUiOn = ref(true)
 const officialRich = ref(false)
+const followupsOn = useFollowupsEnabled()
 const btwSync = ref(false)
 function saveBtwSync() {
   setSidechatSync(btwSync.value)
@@ -67,6 +68,7 @@ const motionOptions = [
           ]" @update:model-value="saveGenUi" />
         </UiField>
         <UiSwitch v-model="officialRich" label="Official rich replies" description="Send richReplies: true with each message so Moltis v2 can emit its native reply directives. Ignored by v1 servers; off by default." @update:model-value="saveOfficialRich" />
+        <UiSwitch v-model="followupsOn" label="Suggested follow-ups" description="Auto shows up to 3 next-step chips under the latest reply; Off hides them." />
         <UiButton size="sm" variant="soft" icon="lucide:layout-gallery" to="/ui-preview">See every block in the UI gallery</UiButton>
         <p class="text-[12.5px] leading-relaxed text-faint">Install the <strong class="text-fg">rich-replies</strong> skill in your agent so it actually uses these blocks; the skill ships with this stack.</p>
       </UiCard>

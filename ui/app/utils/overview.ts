@@ -357,7 +357,10 @@ function planOf(m: ChatMessage): OverviewPlan | null {
   for (const b of blocksOf(m)) {
     let items: PlanItem[] = []
     if (b.type === 'checklist') {
-      const raw = (b.items ?? []).map((it) => ({ text: String(it?.text || it?.label || '').trim(), done: !!it?.done, hint: it?.hint }))
+      const raw = (b.items ?? []).map((it) => {
+        const o = typeof it === 'string' ? { text: it } : it
+        return { text: String(o?.text || o?.label || '').trim(), done: !!o?.done, hint: o?.hint }
+      })
       const current = raw.findIndex((it) => !it.done)
       items = raw.map((it, i) => ({ text: it.text, status: it.done ? 'done' : i === current ? 'current' : 'todo', hint: it.hint }))
     } else if (b.type === 'stepper') {

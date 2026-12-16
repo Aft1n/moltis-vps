@@ -66,6 +66,14 @@ ordinary user message (advisory confirmation, not enforcement), and Cancel/"No"/
 stop: do nothing, and never retry without a fresh go-ahead. After the confirming reply, do the step
 and report with `summary`/`callout` (failure: `tone: "danger"`). Full JSON: the rich-replies skill.
 
+## Suggested follow-ups
+
+End substantive replies with a `followups` fence of 2–3 short next steps (≤60 chars each) — e.g.
+```followups
+{ "items": ["Go deeper", "Summarize in 3 bullets"] }
+```
+The app renders them as chips under the latest reply (hidden from prose); do not also emit `actions`/`choices` for the same next steps.
+
 ## Schema reminders
 
 - Fence language is `ui`, body is one JSON object: always `{ "blocks": [...] }` — never a bare

@@ -7,6 +7,11 @@ export function rewindPoint(m: RewindBoundary): number | null {
   return (m.role === 'user' || m.role === 'assistant') && !m.streaming && m.historyIndex !== undefined ? m.historyIndex + 1 : null
 }
 
+/** Fork index that drops the selected user message and everything after it (undo send). */
+export function undoForkPoint(m: RewindBoundary): number | null {
+  return m.role === 'user' && !m.streaming && m.historyIndex !== undefined ? m.historyIndex : null
+}
+
 /** `dropped` counts raw history entries after the boundary; 0 when the session total is unknown. */
 export function rewindPlan(m: RewindBoundary, total?: number | null): { forkPoint: number; dropped: number } | null {
   const forkPoint = rewindPoint(m)

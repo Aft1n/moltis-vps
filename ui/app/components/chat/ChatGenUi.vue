@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Renders agent-authored UI blocks (see app/utils/genui.ts) with the app's design tokens.
 // Data-only: JSON in, curated components out. Raw HTML artifacts are opt-in (Settings → Appearance).
-import type { GenBlock, GenTreeNode } from '~/utils/genui'
+import type { GenBlock, GenItem, GenTreeNode } from '~/utils/genui'
 import { useSessions } from '~/api/sessions'
 import { normalizeBrowserUrl } from '~/utils/browser'
 import { genBlockId, useGenResolved } from '~/composables/useGenResolved'
@@ -31,6 +31,8 @@ const { sessions } = useSessions()
 const router = useRouter()
 
 const SESSIONS_MAX = 8
+const itemObj = (it: GenItem | string): GenItem => (typeof it === 'string' ? { text: it } : it)
+const checkItems = (b: GenBlock): GenItem[] => (b.items ?? []).map(itemObj)
 
 interface SessionRow { key: string; title: string; snippet: string; updatedAt: number; agentId: string | null; divider?: boolean }
 
@@ -369,7 +371,7 @@ function funnelRows(b: GenBlock) {
 interface Tile { x: number; y: number; w: number; h: number; label: string; value: number; color: string }
 // Squarified treemap: lay rows along the shorter side until the worst aspect ratio stops improving.
 function treemapRects(b: GenBlock): Tile[] {
-  const items = (b.items ?? [])
+  const items = (b.items ?? []).map(itemObj)
     .map((it, i) => ({ label: (it.label ?? it.text ?? '').trim(), value: Math.max(0, Number(it.value) || 0), i }))
     .filter((d) => d.value > 0)
   const total = items.reduce((n, d) => n + d.value, 0)
@@ -593,7 +595,7 @@ function matrixDots(b: GenBlock) {
   const W = 240
   const H = 240
   const P = 20
-  return (b.items ?? [])
+  return (b.items ?? []).map(itemObj)
     .filter((it) => Number.isFinite(Number(it.x)) && Number.isFinite(Number(it.y)))
     .slice(0, 40)
     .map((it, i) => {
@@ -746,7 +748,7 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
       <div v-else-if="b.type === 'checklist'" class="rounded-2xl border border-line bg-surface-2/50 p-4">
         <p v-if="b.title" class="mb-3 text-[14px] font-medium text-fg">{{ b.title }}</p>
         <ul class="flex flex-col gap-2">
-          <li v-for="(it, ii) in b.items || []" :key="ii" class="flex items-start gap-2.5 text-[14px]">
+          <li v-for="(it, ii) in checkItems(b)" :key="ii" class="flex items-start gap-2.5 text-[14px]">
             <Icon :name="it.done ? 'lucide:check-circle-2' : 'lucide:circle'" :class="['mt-0.5 size-4 shrink-0', it.done ? 'text-success' : 'text-faint']" aria-hidden="true" />
             <span class="min-w-0"><span :class="it.done ? 'text-muted line-through' : 'text-fg'">{{ it.text }}</span>
               <span v-if="it.hint" class="block text-[12px] text-faint">{{ it.hint }}</span></span>
@@ -866,6 +868,16 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
           :aria-pressed="pickedLabel(i) === a.label && !reusable(a.send) ? true : undefined"
           @click="pick(i, a.label, a.send || a.label)">
           <Icon :name="pickedLabel(i) === a.label && !reusable(a.send) ? 'lucide:check' : a.icon || 'lucide:arrow-right'" class="size-3.5 text-accent" aria-hidden="true" />{{ a.label }}
+        </button>
+      </div>
+
+      <!-- followups: next-step chips; ChatMessageList renders these under the latest reply -->
+      <div v-else-if="b.type === 'followups'" class="flex flex-wrap gap-2" role="group" aria-label="Suggested follow-ups">
+        <button v-for="(it, fi) in checkItems(b)" :key="fi" type="button"
+          class="press flex max-w-full items-center gap-1.5 rounded-pill border border-line bg-surface-2/70 px-3.5 py-2 text-[13px] font-medium text-fg hover:border-accent hover:bg-accent-soft"
+          :title="it.text" :aria-label="`Send: ${it.text}`"
+          @click="emit('action', it.text || '')">
+          <Icon name="lucide:arrow-up-right" class="size-3.5 shrink-0 text-accent" aria-hidden="true" />{{ it.text }}
         </button>
       </div>
 

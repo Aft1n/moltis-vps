@@ -276,6 +276,13 @@ Lead line with the price range, then `table` (Item · Price · Spec · Where · 
 ```
 Clicking a chip sends `send` (or its label) as your next message, so use it for confirmations and next steps.
 
+### followups — short next-step chips under the latest reply
+End substantive replies with a `followups` block of 2–3 short next steps (≤60 chars each). The app renders
+these as chips under the reply; never also emit `actions`/`choices` for the same next steps.
+```followups
+{ "items": ["Go deeper", "Summarize in 3 bullets"] }
+```
+
 ### choices — expressive cards, one click picks it
 ```ui
 { "blocks": [ { "type": "choices", "choices": [

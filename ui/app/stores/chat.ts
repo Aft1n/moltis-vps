@@ -566,7 +566,7 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   /** Send a message (text, images, files) to the active (or given) session. Audio files are never uploaded. */
-  async function send(input: SendInput & { resume?: ChatMessage; newSession?: boolean; agentId?: string }): Promise<SendOutcome> {
+  async function send(input: SendInput & { resume?: ChatMessage; newSession?: boolean; agentId?: string; onMessage?: (msg: ChatMessage) => void }): Promise<SendOutcome> {
     const key = input.sessionKey || activeKey.value
     const v = viewOf(key)
     const st = statusFor(key)
@@ -593,6 +593,7 @@ export const useChatStore = defineStore('chat', () => {
       if (images.length) msg.images = images.map((f) => ({ url: f.dataUrl, name: f.name }))
       const docs = encoded.filter((f) => !f.type.startsWith('image/'))
       if (docs.length) msg.documents = docs.map((f) => ({ url: f.dataUrl, name: f.name, mime: f.type, size: f.size }))
+      input.onMessage?.(msg)
       return 'queued'
     }
 
@@ -603,6 +604,8 @@ export const useChatStore = defineStore('chat', () => {
     if (resume) {
       msg.pending = true
       msg.failed = false
+    } else {
+      input.onMessage?.(msg)
     }
     try {
       const imageSources: (File | string)[] = [...(input.images ?? [])]
@@ -1011,14 +1014,28 @@ export const useChatStore = defineStore('chat', () => {
     msg.feedback = next === 'clear' ? null : signal
   }
 
-  /** Rewind to `msg` by forking there (this message kept); stops a running reply first, returns the replacement session key. */
-  async function rewindTo(msg: ChatMessage, label?: string): Promise<string> {
+  /** Fork the active session at `forkPoint` (entries before it are kept); stops a running reply first. */
+  async function rewindAt(forkPoint: number, label?: string): Promise<string> {
     const key = activeKey.value
-    const forkPoint = rewindPoint(msg)
-    if (forkPoint === null) throw new Error('Rewind needs a completed user or assistant message')
     if (statusFor(key).replying) await abort(key)
     const res = await rpc<{ sessionKey: string }>('sessions.fork', { key, forkPoint, label })
     return res.sessionKey
+  }
+
+  /** Rewind to `msg` by forking there (this message kept); stops a running reply first, returns the replacement session key. */
+  async function rewindTo(msg: ChatMessage, label?: string): Promise<string> {
+    const forkPoint = rewindPoint(msg)
+    if (forkPoint === null) throw new Error('Rewind needs a completed user or assistant message')
+    return rewindAt(forkPoint, label)
+  }
+
+  /** Drop a local-only message from a session and its offline cache. */
+  function removeLocal(key: string, id: string) {
+    const v = views[key]
+    if (!v) return
+    const i = v.messages.findIndex((m) => m.id === id)
+    if (i >= 0) v.messages.splice(i, 1)
+    scheduleCache(key)
   }
 
   /** Model for a session (effective id, may include `@reasoning-*`); remembered as the default for new chats. */
@@ -1493,7 +1510,7 @@ export const useChatStore = defineStore('chat', () => {
     activeKey, views, statuses, approvals, activeApprovals, context, contextUsage, feedbackEnabled,
     view, messages, queue, status, replying, anyReplying, model,
     statusOf, open, newSession, loadOlder, reload, send, steer, sendVoice, abort, cancelQueued, clear, compact, retry,
-    continueRun, resolveApproval, voiceIt, rate, rewindTo, setModel, runSlash, refreshContext, rawPrompt,
+    continueRun, resolveApproval, voiceIt, rate, rewindTo, rewindAt, removeLocal, setModel, runSlash, refreshContext, rawPrompt,
     fullContext, refreshPromptMemory, dismiss, dropCache, prefetch, chatCacheKeys,
     deliverOutbox, cancelOutbox,
   }

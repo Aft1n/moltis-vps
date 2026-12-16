@@ -3,6 +3,7 @@ import type { ChatMessage } from '~/api/chat'
 import { crewColor } from '~/utils/crew'
 import { messageProse } from '~/utils/genui'
 import { detectRoutinePrompt, onRoutineOriginsChange } from '~/utils/routineDelivery'
+import { useVariantsStore } from '~/stores/variants'
 
 interface Media { url: string; name?: string }
 // `agentEmoji` is still accepted from older callers but no longer drawn: the speaker is the crew avatar.
@@ -16,6 +17,18 @@ const emit = defineEmits<{
 }>()
 
 const crew = useCrew()
+const variants = useVariantsStore()
+const toast = useToast()
+const variantSet = computed(() => variants.get(props.sessionKey, props.msg))
+const displayText = computed(() => variants.display(props.sessionKey, props.msg))
+function stepVariant(delta: number) {
+  const before = variantSet.value?.active
+  const next = variants.step(props.sessionKey, props.msg, delta)
+  if (!next || next.active === before) return
+  if (variants.warnOnce(props.sessionKey)) {
+    toast.info('Showing a saved answer', 'The assistant keeps the latest answer as context; your next message continues from it.')
+  }
+}
 const originsRev = ref(0)
 const stopOrigins = onRoutineOriginsChange(() => { originsRev.value++ })
 onBeforeUnmount(stopOrigins)
@@ -101,7 +114,7 @@ onBeforeUnmount(() => {
 
 /** Text of this message without raw UI JSON (assistant prose only); user text untouched. */
 function visibleText(): string {
-  return props.msg.role === 'assistant' ? messageProse(props.msg.text || '') : (props.msg.text || '')
+  return props.msg.role === 'assistant' ? messageProse(displayText.value || '') : (props.msg.text || '')
 }
 /** Full visible prose of this message, without UI JSON/code fences; ≤3000 chars. */
 function sourceText(): string {
@@ -282,7 +295,7 @@ function openImage(url: string, all?: Media[]) {
         </template>
       </div>
       <ChatThinking v-if="msg.reasoning" :text="messageProse(msg.reasoning)" :duration-ms="msg.usage?.durationMs" />
-      <ChatMarkdown v-if="msg.text" :text="msg.text" :streaming="msg.streaming" @image="openImage" @action="(t) => emit('action', t)" />
+      <ChatMarkdown v-if="displayText" :text="displayText" :streaming="msg.streaming" @image="openImage" @action="(t) => emit('action', t)" />
       <p v-if="msg.aborted" class="mt-1 flex items-center gap-1.5 text-[13px] text-faint"><Icon name="lucide:square" class="size-3" />Stopped</p>
       <div v-if="images.length" class="mt-2 flex flex-wrap gap-2">
         <ChatMediaFrame v-for="m in images" :key="m.url" :url="m.url" :name="m.name" @open="openImage(m.url)" />
@@ -290,10 +303,15 @@ function openImage(url: string, all?: Media[]) {
       <div v-if="msg.documents?.length" class="mt-2 flex flex-col gap-2">
         <ChatMediaFrame v-for="d in msg.documents ?? []" :key="d.url" :url="d.url" kind="file" :name="d.name" :mime="d.mime" :size="d.size" />
       </div>
-      <div v-if="!msg.streaming && msg.text" class="-ml-2 flex h-9 items-center gap-0.5 opacity-100 transition-opacity sm:opacity-0 sm:group-focus-within:opacity-100 sm:group-hover:opacity-100">
+      <div v-if="!msg.streaming && displayText" :class="['-ml-2 flex min-h-9 flex-wrap items-center gap-0.5 transition-opacity', variantSet && variantSet.variants.length > 1 ? 'opacity-100' : 'opacity-100 sm:opacity-0 sm:group-focus-within:opacity-100 sm:group-hover:opacity-100']">
         <UiCopy :value="visibleText()" label="Copy reply" />
         <UiIconButton icon="lucide:volume-2" label="Read aloud" size="sm" class="!size-8" @click="emit('speak')" />
         <UiIconButton v-if="canRetry" icon="lucide:rotate-ccw" label="Try again" size="sm" class="!size-8" @click="emit('retry')" />
+        <div v-if="variantSet && variantSet.variants.length > 1" class="mx-1 flex shrink-0 items-center gap-0.5 rounded-pill border border-line bg-surface-2/60 px-0.5" role="group" aria-label="Answer variants">
+          <UiIconButton icon="lucide:chevron-left" label="Previous answer" size="sm" class="!size-7" :disabled="variantSet.active === 0" @click="stepVariant(-1)" />
+          <span class="min-w-7 text-center text-[11px] text-muted tabular-nums" aria-live="polite">{{ variantSet.active + 1 }}/{{ variantSet.variants.length }}</span>
+          <UiIconButton icon="lucide:chevron-right" label="Next answer" size="sm" class="!size-7" :disabled="variantSet.active === variantSet.variants.length - 1" @click="stepVariant(1)" />
+        </div>
         <UiIconButton v-if="canSplit" icon="lucide:split" label="Split chat from here" size="sm" class="!size-8" @click="emit('split')" />
         <UiIconButton v-if="canRewind" icon="lucide:history" :label="rewindLabel" size="sm" class="!size-8" @click="emit('rewind')" />
         <UiIconButton icon="lucide:share" label="Share chat" size="sm" class="!size-8" @click="emit('share')" />

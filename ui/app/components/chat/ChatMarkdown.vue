@@ -57,12 +57,17 @@ const segments = computed<Segment[]>(() => {
       // While the fence is still arriving nothing of it may be shown; on a finished stream,
       // parse/repair it (a truncated fence may still yield blocks) or hide it.
       if (props.streaming) { out.push({ kind: 'ui-loading' }); continue }
-      const blocks = parseGenUi(seg.text)
-      out.push(blocks.length ? { kind: 'ui', blocks } : { kind: 'ui-missing' })
+      const parsed = parseGenUi(seg.text)
+      const blocks = parsed.filter((b) => b.type !== 'followups')
+      if (blocks.length) out.push({ kind: 'ui', blocks })
+      else if (parsed.some((b) => b.type === 'followups')) continue // rendered as chips under the reply
+      else out.push({ kind: 'ui-missing' })
     } else {
-      const blocks = parseGenUi(seg.text)
+      const parsed = parseGenUi(seg.text)
+      const blocks = parsed.filter((b) => b.type !== 'followups')
       // A closed fence renders all at once; invalid blocks stay hidden (or wait for the final frame).
       if (blocks.length) out.push({ kind: 'ui', blocks })
+      else if (parsed.some((b) => b.type === 'followups')) continue // rendered as chips under the reply
       else out.push({ kind: props.streaming ? 'ui-loading' : 'ui-missing' })
     }
   }

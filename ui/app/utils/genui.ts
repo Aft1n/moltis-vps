@@ -75,6 +75,16 @@ export interface GenItineraryStop {
   icon?: string
 }
 
+export interface GenItem {
+  text?: string
+  done?: boolean
+  hint?: string
+  label?: string
+  value?: number
+  x?: number
+  y?: number
+}
+
 export interface GenBlock {
   type: 'stat' | 'chart' | 'table' | 'checklist' | 'timeline' | 'cards' | 'progress' | 'kv' | 'callout' | 'gallery' | 'links' | 'html'
     | 'actions' | 'choices' | 'gauge' | 'donut' | 'heatmap' | 'kanban' | 'quote' | 'audio' | 'diff' | 'map' | 'embed'
@@ -87,6 +97,8 @@ export interface GenBlock {
     // Structured rich blocks (code, tests, references, docs & media).
     | 'code' | 'terminal' | 'test-results' | 'sources' | 'place' | 'offers'
     | 'recipe' | 'itinerary' | 'receipt' | 'files' | 'before-after' | 'flashcards'
+    // Suggested next steps under a reply (rendered by the chip row, never inline).
+    | 'followups'
   title?: string
   // stat
   value?: string | number
@@ -101,8 +113,8 @@ export interface GenBlock {
   // table
   columns?: (string | { title: string; items?: string[]; cards?: string[] })[]
   rows?: (string | number | null)[][]
-  // checklist
-  items?: { text?: string; done?: boolean; hint?: string; label?: string; value?: number; x?: number; y?: number }[]
+  // checklist / followups
+  items?: (GenItem | string)[]
   // timeline
   events?: { title: string; at?: string; text?: string; tone?: 'default' | 'success' | 'warning' | 'danger' }[]
   // cards
@@ -235,7 +247,10 @@ export interface GenUiSpec {
 }
 
 /** Languages whose fenced blocks we treat as generative UI, not code. */
-export const GENUI_LANGS: Record<string, true> = { ui: true, 'moltis-ui': true, moltis_ui: true, genui: true, a2ui: true }
+export const GENUI_LANGS: Record<string, true> = {
+  ui: true, 'moltis-ui': true, moltis_ui: true, genui: true, a2ui: true,
+  followups: true, suggestions: true,
+}
 
 export interface GenSegment {
   kind: 'md' | 'ui' | 'ui-loading'
@@ -569,6 +584,22 @@ function splitTrailingPartialFence(tail: string, streaming: boolean): { keep: st
   return { keep: tail }
 }
 
+/** A `followups`/`suggestions` fence may hold JSON or one plain suggestion per line; normalize to `{items}`. */
+function followupsFenceBody(body: string): string {
+  const t = body.trim()
+  if (!t) return body
+  try {
+    const data: unknown = JSON.parse(t)
+    if (Array.isArray(data) && data.every((x) => typeof x === 'string')) return JSON.stringify({ items: data })
+    if (data && typeof data === 'object' && !Array.isArray(data)) {
+      const o = data as Record<string, unknown>
+      if (Array.isArray(o.items) || Array.isArray(o.suggestions)) return JSON.stringify(o)
+    }
+  } catch { /* plain lines below */ }
+  const items = t.split(/\r?\n/).map((l) => l.replace(/^\s*(?:[-*\u2022]|\d+[.)])\s*/, '').trim()).filter(Boolean)
+  return JSON.stringify({ items })
+}
+
 /** Split assistant text into markdown and ui-fenced segments (fences stay out of the markdown renderer). */
 export function splitGenUi(text: string, opts: { streaming?: boolean } = {}): GenSegment[] {
   const src = text || ''
@@ -604,6 +635,7 @@ export function splitGenUi(text: string, opts: { streaming?: boolean } = {}): Ge
       lineIdx = lines.length
     }
     const isUiLang = !!GENUI_LANGS[op.lang]
+    if (isUiLang && (op.lang === 'followups' || op.lang === 'suggestions')) body = followupsFenceBody(body)
     const jsonFence = !!JSON_LANGS[op.lang]
     const genShape = jsonFence && looksGenUiJson(body, !closed)
     if (isUiLang || (jsonFence && genShape)) {
@@ -676,12 +708,18 @@ export function parseGenUi(raw: string): GenBlock[] {
     if (Array.isArray(data)) {
       // A2UI streams arrive as a list of envelope messages; anything else is a native block list.
       if (data.some(isEnvelope)) return renderEnvelopes(data)
+      if (data.length && data.every((x) => typeof x === 'string')) return normalizeBlocks([{ type: 'followups', items: data }])
       return normalizeBlocks(data as AnyBlock[])
     }
     const spec = obj(data)
     if (!spec) return []
     if (isEnvelope(spec)) return renderEnvelopes([spec])
     if (Array.isArray(spec.blocks)) return normalizeBlocks(spec.blocks as unknown as AnyBlock[])
+    // A bare followups/suggestions payload (`{items:[...]}` / `{suggestions:[...]}`).
+    const bareItems = Array.isArray(spec.items) ? spec.items : Array.isArray(spec.suggestions) ? spec.suggestions : null
+    if (bareItems && bareItems.length && bareItems.every((x) => typeof x === 'string')) {
+      return normalizeBlocks([{ type: 'followups', items: bareItems }])
+    }
     if (Array.isArray(spec.components)) {
       const comps = spec.components
       // A2UI surface list: wrappers carry `component`; the lite path carries `type`/`props`.
@@ -701,7 +739,7 @@ export function parseGenUi(raw: string): GenBlock[] {
   }
 }
 
-const KNOWN: Record<string, true> = { flow: true, funnel: true, treemap: true, radar: true, scatter: true, waterfall: true, bullet: true, tree: true, stepper: true, comparison: true, summary: true, gantt: true, matrix: true, sessions: true, stat: true, chart: true, table: true, checklist: true, timeline: true, cards: true, progress: true, kv: true, callout: true, gallery: true, links: true, html: true, actions: true, choices: true, gauge: true, donut: true, heatmap: true, kanban: true, quote: true, audio: true, diff: true, map: true, embed: true, browser: true, handoff: true, confirm: true, draft: true, form: true, poll: true, event: true, product: true, weather: true, contact: true, code: true, terminal: true, 'test-results': true, sources: true, place: true, offers: true, recipe: true, itinerary: true, receipt: true, files: true, 'before-after': true, flashcards: true }
+const KNOWN: Record<string, true> = { flow: true, funnel: true, treemap: true, radar: true, scatter: true, waterfall: true, bullet: true, tree: true, stepper: true, comparison: true, summary: true, gantt: true, matrix: true, sessions: true, stat: true, chart: true, table: true, checklist: true, timeline: true, cards: true, progress: true, kv: true, callout: true, gallery: true, links: true, html: true, actions: true, choices: true, gauge: true, donut: true, heatmap: true, kanban: true, quote: true, audio: true, diff: true, map: true, embed: true, browser: true, handoff: true, confirm: true, draft: true, form: true, poll: true, event: true, product: true, weather: true, contact: true, code: true, terminal: true, 'test-results': true, sources: true, place: true, offers: true, recipe: true, itinerary: true, receipt: true, files: true, 'before-after': true, flashcards: true, followups: true }
 /** Cheap numeric coercion: accepts 60.1, "60.1" and " 60.1 "; anything else is undefined. */
 function finite(v: unknown): number | undefined {
   if (typeof v === 'number') return Number.isFinite(v) ? v : undefined
@@ -1167,6 +1205,11 @@ function sanitizeGen(b: AnyBlock, type: string): AnyBlock | null {
       copyCapped(b, o, { title: 120, text: 500 })
       return o
     }
+    case 'followups': {
+      const items = [...new Set(stringList(alias(b, ['items', 'suggestions', 'followups']), 12, 60))].slice(0, 3)
+      if (!items.length) return null
+      return { items }
+    }
     case 'flashcards': {
       const raw = list(alias(b, ['flashcards', 'cards', 'deck'])) ?? []
       const flashcards: GenFlashcard[] = []
@@ -1331,6 +1374,7 @@ function hasVisibleContent(b: AnyBlock): boolean {
     case 'files': return arr('files').length > 0
     case 'before-after': return !!obj(b.before)?.url && !!obj(b.after)?.url
     case 'flashcards': return arr('flashcards').length > 0
+    case 'followups': return arr('items').length > 0
     case 'html': return str('html')
     default: return true
   }
@@ -1344,6 +1388,7 @@ function normalizeBlocks(blocks: AnyBlock[]): GenBlock[] {
     if (type === 'items' && entries(b.items)?.some((it) => it.key !== undefined || it.id !== undefined)) type = 'sessions'
     // `handoff` is the agent-friendly alias for the browser card.
     if (type === 'handoff') type = 'browser'
+    if (type === 'suggestions') type = 'followups'
     if (!KNOWN[type]) continue
     // New action/display cards are validated (required data, caps, http(s) URLs) before they render.
     const clean = sanitizeGen(b, type)
