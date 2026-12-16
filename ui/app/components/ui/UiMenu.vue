@@ -1,6 +1,6 @@
 <script setup lang="ts">
 interface MenuItem { label: string; icon?: string; danger?: boolean; disabled?: boolean; hint?: string; description?: string; onSelect: () => void }
-const props = withDefaults(defineProps<{ items: (MenuItem | 'divider')[]; align?: 'start' | 'end'; label?: string }>(), { align: 'end', label: 'Menu' })
+const props = withDefaults(defineProps<{ items: (MenuItem | 'divider')[]; align?: 'start' | 'end' | 'center'; label?: string }>(), { align: 'end', label: 'Menu' })
 const open = ref(false)
 const trigger = useTemplateRef<HTMLElement>('trigger')
 const menu = useTemplateRef<HTMLElement>('menu')
@@ -14,7 +14,7 @@ function place() {
   const estH = props.items.reduce<number>((h, item) => h + (item === 'divider' ? 9 : 44 + (item.description ? 18 : 0)), 16)
   pos.up = r.bottom + estH > window.innerHeight - 8 && r.top > estH
   pos.top = pos.up ? r.top - 6 : r.bottom + 6
-  const left = props.align === 'end' ? r.right - w : r.left
+  const left = props.align === 'end' ? r.right - w : props.align === 'center' ? r.left + r.width / 2 - w / 2 : r.left
   pos.left = Math.max(8, Math.min(left, window.innerWidth - w - 8))
 }
 async function toggle() {

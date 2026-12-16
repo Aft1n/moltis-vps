@@ -235,7 +235,7 @@ defineExpose({ focus: () => area.value?.focus(), addFiles, dictate: () => voice.
 
     <div
       :class="[
-        'glass relative rounded-[28px] shadow-lift transition-[box-shadow,border-color] duration-300 focus-within:border-line-strong focus-within:shadow-[0_0_0_4px_var(--c-accent-soft),var(--shadow-lift)]',
+        'relative rounded-2xl border border-line bg-surface-2 transition-[border-color,box-shadow] duration-200 focus-within:border-accent focus-within:shadow-[0_0_0_3px_var(--c-accent-soft)]',
         disabled && 'opacity-70',
       ]"
     >
@@ -259,10 +259,42 @@ defineExpose({ focus: () => area.value?.focus(), addFiles, dictate: () => voice.
           </button>
         </div>
       </TransitionGroup>
-      <div v-if="agentName" class="flex items-center px-3 pt-2">
-        <span class="flex items-center gap-1.5 rounded-pill bg-accent-soft py-0.5 pr-1.5 pl-0.5 text-[12px] font-medium text-accent">
-          <UiAgentAvatar :id="agent" :name="agentName" :size="20" accent />Asking {{ agentName }} this time
-          <button type="button" class="press grid size-5 place-items-center rounded-full hover:bg-accent/20" :aria-label="`Stop asking ${agentName}`" @click="clearAgent"><Icon name="lucide:x" class="size-3" /></button>
+      <div class="flex min-w-0 items-center gap-0.5 px-1.5 pt-1">
+        <button
+          type="button"
+          class="press flex h-11 min-w-0 max-w-[45%] items-center gap-1 rounded-pill px-2 text-[13px] font-medium text-muted hover:bg-surface-3 hover:text-fg"
+          :aria-label="`Model: ${modelLabel}. Change model`"
+          @click="modelOpen = true"
+        >
+          <Icon name="lucide:cpu" class="size-3.5 shrink-0" aria-hidden="true" />
+          <span class="min-w-0 truncate">{{ modelLabel }}</span>
+          <Icon v-if="reasoning" name="lucide:brain" class="size-3.5 shrink-0 text-accent" aria-label="Reasoning on" />
+          <Icon name="lucide:chevron-down" class="size-3 shrink-0 opacity-60" aria-hidden="true" />
+        </button>
+        <span class="shrink-0 text-faint" aria-hidden="true">·</span>
+        <ChatAgentSwitcher
+          :session-key="sessionKey"
+          :model-value="sessionKey ? undefined : agent"
+          class="min-w-0"
+          @update:model-value="agent = $event"
+        />
+        <div class="min-w-0 flex-1" />
+        <UiTooltip text="Talk without watching the chat" side="top">
+          <button
+            type="button"
+            class="press flex h-11 shrink-0 items-center gap-1.5 rounded-pill px-2.5 text-[13px] font-medium text-muted hover:bg-surface-3 hover:text-fg"
+            aria-label="Talk"
+            @click="openTalkingMode"
+          >
+            <Icon name="lucide:audio-lines" class="size-4" aria-hidden="true" />
+            <span class="max-sm:hidden">Talk</span>
+          </button>
+        </UiTooltip>
+      </div>
+      <div v-if="agentName" class="flex items-center px-3 pt-1">
+        <span class="flex items-center gap-1.5 rounded-pill bg-surface-3 py-0.5 pr-1 pl-0.5 text-[12px] font-medium text-fg">
+          <UiAgentAvatar :id="agent" :name="agentName" :size="20" />Asking {{ agentName }} this time
+          <button type="button" class="press grid size-6 place-items-center rounded-full hover:bg-surface-2" :aria-label="`Stop asking ${agentName}`" @click="clearAgent"><Icon name="lucide:x" class="size-3" /></button>
         </span>
       </div>
       <p v-if="visionWarning" class="flex items-center gap-1.5 px-4 pt-2 text-[12px] text-warning">
@@ -279,7 +311,7 @@ defineExpose({ focus: () => area.value?.focus(), addFiles, dictate: () => voice.
         :placeholder="disabled ? disabledHint : placeholder"
         aria-label="Message"
         enterkeyhint="send"
-        class="!rounded-none !border-0 !bg-transparent !px-4 !pt-3.5 !pb-1 !text-[16px] !shadow-none"
+        class="!rounded-none !border-0 !bg-transparent !px-4 !pt-1.5 !pb-1 !text-[16px] !shadow-none"
         @keydown="onKeydown"
         @input="refreshMention"
         @keyup="refreshMention"
@@ -288,42 +320,14 @@ defineExpose({ focus: () => area.value?.focus(), addFiles, dictate: () => voice.
         @paste="onPaste"
       />
 
-      <div class="flex min-w-0 items-center gap-1 px-2 pb-2">
+      <div class="flex min-w-0 items-center gap-1 px-2 pb-1.5">
         <UiMenu :items="attachItems" align="start" label="Attach">
           <template #trigger>
-            <UiIconButton icon="lucide:plus" label="Attach photos or files" variant="soft" size="md" />
+            <UiIconButton icon="lucide:plus" label="Attach photos or files" variant="ghost" size="md" />
           </template>
         </UiMenu>
-        <button
-          type="button"
-          :class="['press flex h-9 min-w-0 max-w-[42vw] items-center gap-1.5 rounded-pill px-3 text-[13px] font-medium text-muted hover:bg-surface-2 hover:text-fg sm:max-w-56', recording && 'max-sm:hidden']"
-          :aria-label="`Model: ${modelLabel}. Change model`"
-          @click="modelOpen = true"
-        >
-          <Icon name="lucide:cpu" class="size-4 shrink-0" aria-hidden="true" />
-          <span class="min-w-0 truncate">{{ modelLabel }}</span>
-          <Icon v-if="reasoning" name="lucide:brain" class="size-3.5 shrink-0 text-accent" aria-label="Reasoning on" />
-          <Icon name="lucide:chevron-down" class="size-3.5 shrink-0 opacity-60" aria-hidden="true" />
-        </button>
-        <ChatAgentSwitcher
-          :session-key="sessionKey"
-          :model-value="sessionKey ? undefined : agent"
-          :class="recording && 'max-sm:hidden'"
-          @update:model-value="agent = $event"
-        />
         <!-- while recording the pill owns the free space, so the spacer must not compete for it -->
         <div :class="[recording ? 'hidden' : 'min-w-0 flex-1']" />
-        <UiTooltip text="Talk without watching the chat" side="top">
-          <button
-            type="button"
-            :class="['press flex h-9 shrink-0 items-center gap-1.5 rounded-pill px-2.5 text-[13px] font-medium text-muted hover:bg-surface-2 hover:text-fg', recording && 'max-sm:hidden']"
-            aria-label="Talk"
-            @click="openTalkingMode"
-          >
-            <Icon name="lucide:audio-lines" class="size-4" aria-hidden="true" />
-            <span class="max-sm:hidden">Talk</span>
-          </button>
-        </UiTooltip>
         <ChatVoiceButton
           ref="voice"
           :mode="sttMode"
@@ -350,7 +354,7 @@ defineExpose({ focus: () => area.value?.focus(), addFiles, dictate: () => voice.
     <Teleport to="body">
       <Transition name="fade">
         <div v-if="dragging" class="pointer-events-none fixed inset-0 z-[var(--z-fullscreen)] grid place-items-center bg-scrim p-6 backdrop-blur-sm">
-          <div class="dot-grid flex flex-col items-center gap-3 rounded-3xl border-2 border-dashed border-accent bg-surface/90 px-12 py-10 text-center shadow-lift">
+          <div class="flex flex-col items-center gap-3 rounded-2xl border-2 border-dashed border-accent bg-surface px-12 py-10 text-center">
             <Icon name="lucide:image-plus" class="size-10 text-accent" aria-hidden="true" />
             <p class="text-lg font-semibold text-fg">Drop to share with me</p>
             <p class="text-sm text-muted">Images, PDFs, documents</p>
