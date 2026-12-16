@@ -4,7 +4,7 @@
 // `deriveOverview` (below the types) never throws.
 import type { ChatMessage } from '~/api/chat'
 import { deriveActivity, deriveArtifacts, toolLabel } from '~/utils/activity'
-import { parseGenUi, splitGenUi, type GenBlock } from '~/utils/genui'
+import { messageProse, parseGenUi, splitGenUi, type GenBlock } from '~/utils/genui'
 import { genBlockId } from '~/composables/useGenResolved'
 
 export type NeedKind = 'approval' | 'browser' | 'card' | 'queued' | 'error'
@@ -274,7 +274,7 @@ const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).trim
 
 /** Reply text without ui fences, code and markdown marks, one line. */
 function plain(text: string): string {
-  const md = splitGenUi(text || '').filter((s) => s.kind === 'md').map((s) => s.text).join(' ')
+  const md = messageProse(text || '')
   return md
     .replace(/```[\s\S]*?(```|$)/g, ' ')
     .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')

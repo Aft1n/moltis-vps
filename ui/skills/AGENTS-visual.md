@@ -70,6 +70,7 @@ and report with `summary`/`callout` (failure: `tone: "danger"`). Full JSON: the 
 
 - Fence language is `ui`, body is one JSON object: always `{ "blocks": [...] }` — never a bare
   array, never raw JSON in prose, no HTML unless explicitly asked.
+- Inside ```ui JSON use only straight ASCII quotes " and no trailing commas; never use curly quotes.
 - `map` takes numeric `lat`/`lon` (not strings); `gallery` takes `images: [{ url }]` (absolute https
   or `/api/sessions/<key>/media/<file>`); `cards[]` take `title` + `description` (1–3 sentences);
   `table` takes `columns` and `rows` arrays; `chart` takes `series`; `links[].href` is absolute https.

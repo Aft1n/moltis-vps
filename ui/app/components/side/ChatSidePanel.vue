@@ -3,6 +3,7 @@
 // and Plans (project + recurring). Detail views (artifact, live browser, a sidechat) replace the tabs
 // with a back header to the tab they came from.
 import type { ChatMessage } from '~/api/chat'
+import { messageProse } from '~/utils/genui'
 import { fetchHistory } from '~/api/chat'
 import { errMsg } from '~/api/shared'
 import { sidechatSyncEnabled, SIDECHAT_PREFIX, BTW_SYNC_KEY } from '~/utils/ephemeral'
@@ -243,12 +244,12 @@ onMounted(() => window.addEventListener('moltis:sidechat-saved', onSidechatSaved
 onUnmounted(() => window.removeEventListener('moltis:sidechat-saved', onSidechatSaved))
 
 function titleOf(t: BtwThread) {
-  return t.title || (t.messages[0]?.text.slice(0, 30) ?? '') || 'New question'
+  return t.title || messageProse(t.messages[0]?.text || '').trim().slice(0, 30) || 'New question'
 }
 function snippetOf(t: BtwThread) {
   const m = t.messages.at(-1)
   if (!m) return 'No messages yet'
-  const plain = m.text.replace(/```[\s\S]*?```/g, ' ').replace(/\s+/g, ' ').trim()
+  const plain = messageProse(m.text).replace(/\s+/g, ' ').trim()
   return plain.slice(0, 90) || 'Visual content'
 }
 function unread(t: BtwThread) {
@@ -281,7 +282,7 @@ function newThread(): BtwThread {
 
 function promptFor(prior: BtwMsg[], q: string): string {
   if (!prior.length) return q
-  const lines = prior.map((m) => `${m.role === 'user' ? 'Q' : 'A'}: ${m.text}`)
+  const lines = prior.map((m) => `${m.role === 'user' ? 'Q' : 'A'}: ${m.role === 'assistant' ? messageProse(m.text) : m.text}`)
   return `Side thread so far:\n${lines.join('\n')}\nNow: ${q}`
 }
 
@@ -304,17 +305,18 @@ async function send(thread: BtwThread, q: string) {
     }, 300_000)
     if (pending.get(thread.id) !== token) return
     const answer = (typeof res === 'string' ? res : res?.text) || '(no response)'
-    const target: BtwMsg = { role: 'assistant', text: '', at: Date.now(), streaming: true }
-    thread.messages.push(target)
+    thread.messages.push({ role: 'assistant', text: '', at: Date.now(), streaming: true })
+    // Mutate the reactive proxy, not the raw object, so each reveal step renders through ChatMarkdown.
+    const live = thread.messages[thread.messages.length - 1]!
     thread.updatedAt = Date.now()
     // Same renderer rules as chat: partial ```ui fences stay hidden while this reveal runs.
     for (let i = 0; i < answer.length; i += 28) {
       if (pending.get(thread.id) !== token) return
-      target.text = answer.slice(0, i + 28)
+      live.text = answer.slice(0, i + 28)
       await new Promise((r) => setTimeout(r, 16))
     }
     if (pending.get(thread.id) !== token) return
-    target.streaming = false
+    live.streaming = false
     if (thread.serverKey) {
       void sessions.patch(thread.serverKey, { label: `${SIDECHAT_PREFIX}${titleOf(thread)}`, archived: true }).catch(() => {})
     }
@@ -912,7 +914,7 @@ watch(() => selected.value?.messages.length, () => {
             </div>
           </details>
           <template v-if="selected.messages.length">
-            <ChatSideThreadBubble v-for="(m, i) in selected.messages" :key="i" :role="m.role" :text="m.text" @image="onBubbleImage" />
+            <ChatSideThreadBubble v-for="(m, i) in selected.messages" :key="i" :role="m.role" :text="m.text" :streaming="m.streaming" @image="onBubbleImage" />
             <div v-if="asking" class="flex items-center gap-2 self-start rounded-2xl border border-line bg-surface-2/60 px-3 py-2 text-[13px] text-muted">
               <UiSpinner :size="14" />
               Processing…

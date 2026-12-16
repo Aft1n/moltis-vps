@@ -214,3 +214,153 @@ test('new rich blocks keep markup-looking text literal and output numbers finite
   assert.equal(terminal?.exit, undefined)
   assert.equal(one({ type: 'place', title: 'P', rating: 'NaN' })?.rating, undefined)
 })
+
+import { messageProse, repairGenUiJson, splitGenUi } from './genui.ts'
+
+// The live failure: the model used typographic quotes as JSON delimiters and the fence/tail broke.
+const CURLY_TABLE = `{“blocks”:[{“type”:“table”,“columns”:[“Item”,“Cost”,“Notes”],“rows”:[
+[“Dinner”,“€60”,“it's at “Jerónimos””],
+[“Transport”, “€60”, “24h metro passes €6.80 + Rossio–Sintra train + tram 15/28”],
+[“Entries & fado”, “€180”, “…”],
+[“Total on the ground”, “~€940”, “with flights ≈ €1,190–1,340 — under budget”],]}]}`
+
+test('curly-quoted table with € and inner curly quotes repairs and keeps values intact', () => {
+  const table = parseGenUi(CURLY_TABLE)[0]
+  assert.equal(table?.type, 'table')
+  assert.equal(table?.columns?.length, 3)
+  assert.equal(table?.rows?.length, 4)
+  assert.equal(table?.rows?.[0]?.[2], "it's at “Jerónimos”")
+  assert.equal(table?.rows?.[1]?.[1], '€60')
+  assert.match(String(table?.rows?.[1]?.[2]), /€6\.80 \+ Rossio–Sintra/)
+  assert.equal(table?.rows?.[3]?.[0], 'Total on the ground')
+  assert.equal(table?.rows?.[3]?.[2], 'with flights ≈ €1,190–1,340 — under budget')
+})
+
+test('repair handles trailing commas, Python literals, unquoted keys, BOM and zero-width chars', () => {
+  const raw = '\uFEFF\u200B{blocks:[{type:\'stat\',label:\'A\',value:True,},],}'
+  const stat = parseGenUi(raw)[0]
+  assert.equal(stat?.type, 'stat')
+  assert.equal(stat?.label, 'A')
+  assert.match(repairGenUiJson(raw), /"value":true/)
+  assert.equal(parseGenUi('{"blocks":[{"type":"stat","label":"A","value":None}]}')[0]?.value, null)
+  assert.match(repairGenUiJson(raw), /^\{/)
+})
+
+test('truncated tail is balanced when possible and otherwise dropped', () => {
+  const truncated = `{“blocks”:[{“type”:“table”,“columns”:[“Item”,“Cost”],“rows”:[[“Transport”,“€60”],
+[“Total”,“~€940”`
+  const table = parseGenUi(truncated)[0]
+  assert.equal(table?.type, 'table')
+  assert.equal(table?.rows?.[0]?.[0], 'Transport')
+  assert.deepEqual(parseGenUi('not json at all {{{'), [])
+})
+
+test('json, UI and tilde fences with extra info line text are recognised when genui-shaped', () => {
+  const body = JSON.stringify({ blocks: [{ type: 'callout', text: 'hi' }] })
+  for (const text of [
+    '```json title="x"\n' + body + '\n```',
+    '```UI extra words\n' + body + '\n```',
+    '~~~ui\n' + body + '\n~~~',
+    '~~~ a2ui something\n' + body + '\n~~~',
+  ]) {
+    const segs = splitGenUi(`Intro\n${text}\nAfter`)
+    assert.equal(segs.filter((s) => s.kind === 'ui').length, 1, text)
+    assert.equal(parseGenUi(segs.find((s) => s.kind === 'ui')!.text)[0]?.type, 'callout')
+    assert.ok(!segs.some((s) => s.kind === 'md' && /"blocks"|“blocks”/.test(s.text)))
+  }
+})
+
+test('leaked tail fragments after a closed ui fence never reach displayed prose', () => {
+  const msg = `Here is the Lisbon plan.
+
+\`\`\`ui
+{"blocks":[{"type":"table","columns":["Item","Cost","Notes"],"rows":[["Dinner","€60","Fado night"]]}]}
+\`\`\`
+dinner"],
+[“Transport”, “€60”, “24h metro passes €6.80 + Rossio–Sintra train + tram 15/28”],
+[“Entries & fado”, “€180”, “…”],
+[“Total on the ground”, “~€940”, “with flights ≈ €1,190–1,340 — under budget”]
+] } ] }
+
+Total on the ground: ~€940.`
+  const segs = splitGenUi(msg)
+  const md = segs.filter((s) => s.kind === 'md').map((s) => s.text).join('')
+  assert.match(md, /Here is the Lisbon plan\./)
+  assert.match(md, /Total on the ground: ~€940\./)
+  for (const bad of ['“Transport”', '] } ] }', 'dinner"]', '“Entries & fado”', '"blocks"']) {
+    assert.ok(!md.includes(bad), `leaked ${bad}`)
+  }
+  assert.equal(segs.filter((s) => s.kind === 'ui').length, 1)
+  assert.equal(messageProse(msg), md)
+  // Unfenced raw genui JSON in prose is removed too.
+  const raw = `Before ${JSON.stringify({ blocks: [{ type: 'stat', label: 'A', value: 1 }] })} After`
+  assert.equal(messageProse(raw).trim(), 'Before  After')
+})
+
+test('unclosed ui fence in a finished message never becomes prose and can still repair', () => {
+  const body = '{"blocks":[{"type":"stat","label":"A","value":1}]'
+  const msg = `Intro\n\n\`\`\`ui\n${body}`
+  const segs = splitGenUi(msg)
+  assert.equal(segs.filter((s) => s.kind === 'md').map((s) => s.text).join('').trim(), 'Intro')
+  assert.equal(parseGenUi(segs.find((s) => s.kind === 'ui-loading')!.text)[0]?.type, 'stat')
+  const rawFence = splitGenUi('Intro\n\n```ui\n{"blocks":[{"type":"stat","label":"A","value":1}]}')
+  assert.ok(!rawFence.some((s) => s.kind === 'md' && /"blocks"/.test(s.text)))
+})
+
+test('legitimate python and json code blocks are left untouched', () => {
+  const python = 'Before\n\n```python\nprint({"blocks": [1], "x": "it\'s"})\n```\n\nAfter'
+  const py = splitGenUi(python)
+  assert.ok(py.some((s) => s.kind === 'md' && s.text.includes('print({"blocks": [1], "x": "it\'s"})')))
+  assert.ok(!py.some((s) => s.kind === 'ui'))
+  assert.equal(messageProse(python), python)
+  const json = 'Config:\n\n```json\n{"name":"moltis","type":"user","items":[1,2]}\n```\n\nDone.'
+  const js = splitGenUi(json)
+  assert.ok(js.some((s) => s.kind === 'md' && s.text.includes('"name":"moltis"')))
+  assert.ok(!js.some((s) => s.kind === 'ui'))
+})
+
+test('token-by-token streaming hides partial fences/JSON and renders blocks monotonically after close', () => {
+  const fenceBody = `{“blocks”:[{“type”:“table”,“columns”:[“Item”,“Cost”,“Notes”],“rows”:[
+[“Dinner”,“€60”,“it's at “Jerónimos””],
+[“Transport”, “€60”, “24h metro passes €6.80 + Rossio–Sintra train + tram 15/28”],
+[“Entries & fado”, “€180”, “…”],
+[“Total on the ground”, “~€940”, “with flights ≈ €1,190–1,340 — under budget”]
+] } ] }`
+  const msg = `Here is the plan.\n\n\`\`\`ui\n${fenceBody}\n\`\`\`\n\nTakeaway line.`
+  const closeAt = msg.lastIndexOf('```')
+  let prev = 0
+  for (let i = 1; i <= msg.length; i++) {
+    const prefix = msg.slice(0, i)
+    const segs = splitGenUi(prefix, { streaming: true })
+    const md = segs.filter((s) => s.kind === 'md').map((s) => s.text).join('')
+    for (const bad of ['```', '``u', '{"blocks"', '“blocks”', '"type":', '“type”', '] }', '] } ] }', '“Transport”', '"blocks":']) {
+      assert.ok(!md.includes(bad), `prefix ${i} leaked ${JSON.stringify(bad)} in ${JSON.stringify(md.slice(-60))}`)
+    }
+    let blocks = 0
+    for (const s of segs) {
+      if (s.kind === 'ui') {
+        const parsed = parseGenUi(s.text)
+        assert.ok(parsed.length > 0, `closed fence at prefix ${i} parsed to nothing`)
+        blocks += parsed.length
+      }
+    }
+    assert.ok(blocks >= prev, `block count dropped at prefix ${i}`)
+    if (i < closeAt + 3) assert.equal(blocks, 0, `block visible before fence closed at prefix ${i}`)
+    if (i >= closeAt + 3) assert.equal(blocks, 1, `block missing after fence closed at prefix ${i}`)
+    prev = blocks
+  }
+  // A cached mid-stream message (non-streaming) must not restore raw partial JSON either.
+  for (const i of [40, 120, 240, 360, closeAt - 10, closeAt + 3]) {
+    const segs = splitGenUi(msg.slice(0, i))
+    const md = segs.filter((s) => s.kind === 'md').map((s) => s.text).join('')
+    assert.ok(!/```|"blocks"|“blocks”|"type":|“type”|\] \}/.test(md), `cached prefix ${i} leaked: ${JSON.stringify(md.slice(-60))}`)
+  }
+})
+
+test('partial backtick fence openers are held back while streaming', () => {
+  for (const probe of ['`', '``', '```', '```u', '```ui', '```UI', '~~~u', '~~~ui']) {
+    const segs = splitGenUi(`Hi ${probe}`, { streaming: true })
+    const md = segs.filter((s) => s.kind === 'md').map((s) => s.text).join('')
+    assert.ok(!/[`~]/.test(md), `probe ${JSON.stringify(probe)} leaked ${JSON.stringify(md)}`)
+  }
+})

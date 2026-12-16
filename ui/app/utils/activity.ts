@@ -1,7 +1,7 @@
 // What the agent is doing right now, derived from the chat timeline (Canvas side panel).
 // Tool results are server-shaped and loosely typed, so every read here is defensive.
 import type { ChatMessage, ChatToolCall } from '~/api/chat'
-import { parseGenUi, splitGenUi, type GenBlock } from '~/utils/genui'
+import { parseGenUi, repairGenUiJson, splitGenUi, type GenBlock } from '~/utils/genui'
 
 export type ActivityStatus = ChatToolCall['status']
 
@@ -299,9 +299,10 @@ export function deriveArtifacts(messages: ChatMessage[]): SideArtifact[] {
 }
 
 function prettyJson(raw: string): string {
-  try {
-    return JSON.stringify(JSON.parse(raw), null, 2)
-  } catch {
-    return raw.trim()
+  for (const candidate of [raw, repairGenUiJson(raw)]) {
+    try {
+      return JSON.stringify(JSON.parse(candidate), null, 2)
+    } catch { /* try repaired */ }
   }
+  return raw.trim()
 }

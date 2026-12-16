@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // A friendly, collapsible card for one tool call: what the assistant did, at a glance.
 import type { ChatToolCall } from '~/api/chat'
+import { messageProse } from '~/utils/genui'
 import { crewColor } from '~/utils/crew'
 
 interface ToolResult {
@@ -125,7 +126,7 @@ const hasDetails = computed(() => !!(props.reasoning || argsJson.value || result
     <div :class="['grid transition-[grid-template-rows] duration-400 ease-[var(--ease-out)]', open ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]']">
       <div class="min-h-0 overflow-hidden">
         <div class="ml-2 flex flex-col gap-2 border-l border-line/60 py-1.5 pl-3">
-          <p v-if="reasoning" class="rounded-xl bg-surface-2/40 px-3 py-2 text-[13px] leading-relaxed whitespace-pre-wrap text-muted">{{ reasoning }}</p>
+          <p v-if="reasoning" class="rounded-xl bg-surface-2/40 px-3 py-2 text-[13px] leading-relaxed whitespace-pre-wrap text-muted">{{ messageProse(reasoning) }}</p>
           <p v-if="errorText" class="rounded-xl bg-danger-soft px-3 py-2 text-[13px] text-danger">{{ errorText }}</p>
           <UiCode v-if="argsJson" :code="argsJson" lang="input" max-height="14rem" />
           <UiCode v-if="result?.stdout" :code="result.stdout.replace(/\n+$/, '')" lang="output" max-height="18rem" />

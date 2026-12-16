@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { ChatMessage } from '~/api/chat'
 import { crewColor } from '~/utils/crew'
+import { messageProse } from '~/utils/genui'
 import { detectRoutinePrompt, onRoutineOriginsChange } from '~/utils/routineDelivery'
 
 interface Media { url: string; name?: string }
@@ -98,9 +99,13 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', hideOnEscape)
 })
 
+/** Text of this message without raw UI JSON (assistant prose only); user text untouched. */
+function visibleText(): string {
+  return props.msg.role === 'assistant' ? messageProse(props.msg.text || '') : (props.msg.text || '')
+}
 /** Full visible prose of this message, without UI JSON/code fences; ≤3000 chars. */
 function sourceText(): string {
-  let t = props.msg.text || ''
+  let t = visibleText()
   t = t.replace(/```[\s\S]*?```/g, '\n')
   t = t.replace(/\r/g, '')
   return t.replace(/\s+/g, ' ').trim().slice(0, 3000)
@@ -141,7 +146,7 @@ function selectionInside(): string {
 }
 function openMenu(e: MouseEvent) {
   closePopover()
-  quoted.value = selectionInside() || (props.msg.text ?? '').trim().slice(0, 1200)
+  quoted.value = selectionInside() || visibleText().trim().slice(0, 1200)
   menu.value = { x: e.clientX, y: e.clientY }
 }
 let pressTimer: ReturnType<typeof setTimeout> | null = null
@@ -151,7 +156,7 @@ function onPressStart(e: PointerEvent) {
   pressedAt = { x: e.clientX, y: e.clientY }
   pressTimer = setTimeout(() => {
     if (pressedAt) menu.value = { x: pressedAt.x, y: pressedAt.y }
-    quoted.value = selectionInside() || (props.msg.text ?? '').trim().slice(0, 1200)
+    quoted.value = selectionInside() || visibleText().trim().slice(0, 1200)
     pressedAt = null
   }, 500)
 }
@@ -276,7 +281,7 @@ function openImage(url: string, all?: Media[]) {
           <span v-if="speaker?.role" class="truncate text-[12px] text-faint">{{ speaker.role }}</span>
         </template>
       </div>
-      <ChatThinking v-if="msg.reasoning" :text="msg.reasoning" :duration-ms="msg.usage?.durationMs" />
+      <ChatThinking v-if="msg.reasoning" :text="messageProse(msg.reasoning)" :duration-ms="msg.usage?.durationMs" />
       <ChatMarkdown v-if="msg.text" :text="msg.text" :streaming="msg.streaming" @image="openImage" @action="(t) => emit('action', t)" />
       <p v-if="msg.aborted" class="mt-1 flex items-center gap-1.5 text-[13px] text-faint"><Icon name="lucide:square" class="size-3" />Stopped</p>
       <div v-if="images.length" class="mt-2 flex flex-wrap gap-2">
@@ -286,7 +291,7 @@ function openImage(url: string, all?: Media[]) {
         <ChatMediaFrame v-for="d in msg.documents ?? []" :key="d.url" :url="d.url" kind="file" :name="d.name" :mime="d.mime" :size="d.size" />
       </div>
       <div v-if="!msg.streaming && msg.text" class="-ml-2 flex h-9 items-center gap-0.5 opacity-100 transition-opacity sm:opacity-0 sm:group-focus-within:opacity-100 sm:group-hover:opacity-100">
-        <UiCopy :value="msg.text" label="Copy reply" />
+        <UiCopy :value="visibleText()" label="Copy reply" />
         <UiIconButton icon="lucide:volume-2" label="Read aloud" size="sm" class="!size-8" @click="emit('speak')" />
         <UiIconButton v-if="canRetry" icon="lucide:rotate-ccw" label="Try again" size="sm" class="!size-8" @click="emit('retry')" />
         <UiIconButton v-if="canSplit" icon="lucide:split" label="Split chat from here" size="sm" class="!size-8" @click="emit('split')" />

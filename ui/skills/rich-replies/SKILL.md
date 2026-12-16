@@ -100,6 +100,7 @@ Write a fenced code block with the language `ui` and a JSON object. It renders i
 
 Rules:
 - JSON only, valid, no comments, no trailing commas. 1–4 blocks per reply, each carrying real content.
+- Inside ```ui JSON use only straight ASCII quotes " and no trailing commas; never use curly quotes.
 - Every substantive reply ships at least the 2–3 `cards`/`summary` minimum; never answer a
   comparison, price, plan or place question in prose alone.
 - **Always emit `{ "blocks": [...] }`** — a bare `[...]` array is accepted but less reliable, and a nested object is not.

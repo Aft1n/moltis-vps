@@ -7,6 +7,7 @@ import { useProjects } from '~/api/projects'
 // Explicit import: directory components otherwise auto-import as ChatChatMessageMenu.
 import ChatMessageMenu from '~/components/chat/ChatMessageMenu.vue'
 import { useBotFilter, botScope } from '~/composables/useBotFilter'
+import { messageProse } from '~/utils/genui'
 
 const emit = defineEmits<{ navigate: [] }>()
 const route = useRoute()
@@ -518,7 +519,7 @@ function rel(ts: number) {
             <UiBadge v-if="h.pinned" class="!h-5" tone="accent">Pinned</UiBadge>
             <UiBadge v-if="h.archived" class="!h-5">Archived</UiBadge>
           </span>
-          <span class="line-clamp-2 text-[13px] text-muted">{{ h.snippet }}</span>
+          <span class="line-clamp-2 text-[13px] text-muted">{{ messageProse(h.snippet) }}</span>
         </button>
       </template>
 
