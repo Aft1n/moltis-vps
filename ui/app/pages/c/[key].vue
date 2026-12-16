@@ -12,6 +12,8 @@ import { chatMedia, mediaList } from '~/utils/media'
 import type { BrowserHandoffRequest } from '~/composables/useBrowserHandoff'
 import { PORTAL_CHANNEL, useBrowserHandoff } from '~/composables/useBrowserHandoff'
 import { useGenResolved } from '~/composables/useGenResolved'
+import { useChatAction } from '~/composables/useChatAction'
+import { promptFromQuery, stripPromptQuery } from '~/utils/chatAction'
 
 const route = useRoute()
 const chat = useChatStore()
@@ -26,9 +28,10 @@ const session = computed(() => sessions.sessions.value.find((s) => s.key === key
 const title = computed(() => key.value === 'main' ? 'Launchpad' : session.value?.title || 'Chat')
 useHead({ title })
 
+let opening: Promise<void> = Promise.resolve()
 watch(key, (k) => {
   // Always open: on a cold boot activeKey already defaults to `main`, so a guard here skipped loading it.
-  chat.open(k).catch((e) => toast.error("Couldn't open this chat", errMsg(e)))
+  opening = chat.open(k).then(() => {}, (e) => { toast.error("Couldn't open this chat", errMsg(e)) })
 }, { immediate: true })
 
 // Leaving an untouched non-Launchpad chat makes it disposable; Launchpad never is.
@@ -233,23 +236,40 @@ function quoteInto(quotedText: string, kind: 'reply' | 'ask' | 'memory') {
   text.value = prefix + text.value
   nextTick(() => composer.value?.focus?.())
 }
+const action = useChatAction()
 async function quickSend(text: string) {
   if (!text.trim()) return
-  // Assistant-emitted "Open a themed chat" chips carry `@new <title>`.
-  const newThread = text.trim().match(/^@new\s+(.+)$/i)
-  if (newThread) {
-    run("Couldn't start that chat", async () => {
-      const k = await sessions.fork(key.value, { forkPoint: 0, label: newThread[1]!.trim().slice(0, 60) })
-      await navigateTo(`/c/${encodeURIComponent(k)}`)
-    })
-    return
-  }
   list.value?.toBottom()
-  try {
-    if (!await bindAgent()) return
-    await chat.send({ text })
-  } catch (e) { toast.error("Couldn't send that", errMsg(e)) }
+  await action.handleAction(text, {
+    sessionKey: key.value,
+    beforeSend: bindAgent,
+    agentId: mentionAgent.value || undefined,
+    onOfflineSession: (k) => { crew.stamp(k, crew.sessionAgentId(key.value)) },
+  })
+  nextTick(() => list.value?.toBottom())
 }
+
+// `?q=` / `?prompt=` carries a first-turn prompt (e.g. from a new-chat chip): send once, then
+// strip it from the URL so reload/back never repeats it.
+let lastPromptConsumed = ''
+async function consumePromptQuery() {
+  const prompt = promptFromQuery(route.query)
+  if (!prompt) return
+  const k = key.value
+  const stamp = `${route.fullPath}|${prompt}`
+  if (lastPromptConsumed === stamp) return
+  lastPromptConsumed = stamp
+  await navigateTo({ path: route.path, query: stripPromptQuery(route.query), hash: route.hash }, { replace: true })
+  await opening
+  list.value?.toBottom()
+  const sent = await action.sendToChat(prompt, { sessionKey: k, beforeSend: bindAgent })
+  if (sent) nextTick(() => list.value?.toBottom())
+}
+onMounted(() => { void consumePromptQuery() })
+watch(() => route.query.q ?? route.query.prompt, () => {
+  if (!promptFromQuery(route.query)) { lastPromptConsumed = ''; return }
+  void consumePromptQuery()
+})
 async function send() {
   const payload = {
     text: text.value.trim(),

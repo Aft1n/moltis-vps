@@ -1,6 +1,6 @@
 // On-device voice fallbacks (Web Speech API). Used when the server has no TTS/STT provider
 // configured, so voice in and out still work on phones and desktops without any API key.
-import { parseGenUi, splitGenUi, type GenBlock, type GenTreeNode } from '~/utils/genui'
+import { messageProse, parseGenUi, splitGenUi, type GenBlock, type GenTreeNode } from '~/utils/genui'
 export function deviceSpeechSupported(): boolean {
   return typeof window !== 'undefined' && 'speechSynthesis' in window
 }
@@ -66,7 +66,7 @@ export function startDictation(handlers: DictationHandlers): { stop: () => void 
 
 /** Markdown → speakable plain text (both engines read this). */
 export function plainSpeech(markdown: string): string {
-  return markdown
+  return messageProse(markdown)
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/`([^`]+)`/g, '$1')
     .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')

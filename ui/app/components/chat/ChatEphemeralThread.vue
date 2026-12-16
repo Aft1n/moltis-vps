@@ -2,6 +2,7 @@
 // Selection → disposable deep-dive in a modal. Sends only through the ephemeral sidechat path;
 // never touches the active chat, its branch or the Canvas sidechat list.
 import { errMsg } from '~/api/shared'
+import { messageProse } from '~/utils/genui'
 import { useSessions } from '~/api/sessions'
 import { useProjects } from '~/api/projects'
 import {
@@ -65,7 +66,7 @@ function scrollDown() {
 }
 function promptFor(q: string, first: boolean): string {
   if (first) return context.value.prompt
-  const prior = messages.value.map((m) => `${m.role === 'user' ? 'Q' : 'A'}: ${m.text}`).join('\n')
+  const prior = messages.value.map((m) => `${m.role === 'user' ? 'Q' : 'A'}: ${m.role === 'assistant' ? messageProse(m.text) : m.text}`).join('\n')
   return prior ? `${context.value.prompt}\n\nThread so far:\n${prior}\n\nNow: ${q}` : `${context.value.prompt}\n\nNow: ${q}`
 }
 function reveal(target: Msg, answer: string, token: number) {
@@ -99,12 +100,12 @@ async function send(q: string, first = false) {
     }, 300_000)
     if (token !== seq) return
     const answer = (typeof res === 'string' ? res : res?.text) || '(no response)'
-    const target: Msg = { role: 'assistant', text: '', at: Date.now(), streaming: true }
-    messages.value.push(target)
+    messages.value.push({ role: 'assistant', text: '', at: Date.now(), streaming: true })
+    const live = messages.value[messages.value.length - 1]!
     scrollDown()
-    await reveal(target, answer, token)
+    await reveal(live, answer, token)
     if (token !== seq) return
-    target.streaming = false
+    live.streaming = false
   } catch (e) {
     if (token === seq) toast.error("Couldn't answer", errMsg(e))
   } finally {

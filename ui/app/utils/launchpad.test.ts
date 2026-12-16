@@ -13,7 +13,7 @@ test('client-side navigation to root never redirects (New chat button, Cmd+N, sh
 })
 
 test('root with routing query params is left alone even on initial load', () => {
-  for (const query of [{ project: 'launch' }, { agent: 'writer' }, { prompt: 'hi' }, { new: '1' }, { share: 'x' }]) {
+  for (const query of [{ project: 'launch' }, { agent: 'writer' }, { prompt: 'hi' }, { q: 'Expand on this' }, { new: '1' }, { share: 'x' }]) {
     assert.equal(launchpadRedirect({ path: '/', query }, true), null, JSON.stringify(query))
   }
   assert.equal(launchpadRedirect({ path: '/', query: {}, hash: '#section' }, true), null)

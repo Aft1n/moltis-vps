@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { ApiError, api } from '~/core/api'
+import { carryPromptQuery } from '~/utils/chatAction'
 
 definePageMeta({ layout: 'blank' })
 useHead({ title: 'Welcome' })
 
 const conn = useConnection()
+const route = useRoute()
 const { rpc, onReady } = useMoltis()
 const toast = useToast()
 
@@ -156,7 +158,7 @@ function start() {
   step.value = needsAuth.value ? 'secure' : 'identity'
 }
 async function finish() {
-  await navigateTo('/welcome', { replace: true })
+  await navigateTo({ path: '/welcome', query: carryPromptQuery(route.query) }, { replace: true })
 }
 function copyRecovery() {
   navigator.clipboard?.writeText(recoveryKey.value).then(() => toast.success('Recovery key copied'))

@@ -44,22 +44,26 @@ const props = defineProps<{ text: string; streaming?: boolean }>()
 const genEnabled = ref(true)
 const genVariant = ref<'native' | 'a2ui'>('native')
 const tick = ref(0)
-interface Segment { kind: 'md' | 'ui' | 'ui-error' | 'ui-loading'; html?: string; blocks?: GenBlock[]; raw?: string }
+interface Segment { kind: 'md' | 'ui' | 'ui-missing' | 'ui-loading'; html?: string; blocks?: GenBlock[] }
 const segments = computed<Segment[]>(() => {
-  if (!genEnabled.value) return [{ kind: 'md', html: renderMarkdown(props.text || '') }]
   const out: Segment[] = []
   for (const seg of splitGenUi(props.text || '', { streaming: !!props.streaming })) {
-    if (seg.kind === 'md') out.push({ kind: 'md', html: renderMarkdown(seg.text) })
-    else if (seg.kind === 'ui-loading') {
+    if (seg.kind === 'md') {
+      if (seg.text) out.push({ kind: 'md', html: renderMarkdown(seg.text) })
+      continue
+    }
+    if (!genEnabled.value) continue // UI blocks stay hidden even when the renderer is off: never raw JSON.
+    if (seg.kind === 'ui-loading') {
       // While the fence is still arriving nothing of it may be shown; on a finished stream,
-      // parse/repair it (a truncated fence may still yield blocks) or fall back to the card.
+      // parse/repair it (a truncated fence may still yield blocks) or hide it.
       if (props.streaming) { out.push({ kind: 'ui-loading' }); continue }
       const blocks = parseGenUi(seg.text)
-      out.push(blocks.length ? { kind: 'ui', blocks } : { kind: 'ui-error', raw: seg.text })
+      out.push(blocks.length ? { kind: 'ui', blocks } : { kind: 'ui-missing' })
     } else {
       const blocks = parseGenUi(seg.text)
-      // Never let a malformed fence leak into the prose: show a compact card instead.
-      out.push(blocks.length ? { kind: 'ui', blocks } : { kind: 'ui-error', raw: seg.text })
+      // A closed fence renders all at once; invalid blocks stay hidden (or wait for the final frame).
+      if (blocks.length) out.push({ kind: 'ui', blocks })
+      else out.push({ kind: props.streaming ? 'ui-loading' : 'ui-missing' })
     }
   }
   return out
@@ -104,13 +108,6 @@ watch([segments, tick, () => props.streaming], () => nextTick(highlight), { flus
 onMounted(highlight)
 
 const toast = useToast()
-function copyRaw(raw?: string) {
-  if (!raw) return
-  navigator.clipboard?.writeText(raw).then(
-    () => toast.success('Raw UI data copied'),
-    () => toast.error('Could not copy'),
-  )
-}
 // Every image this reply can show, so the viewer opens with the whole set and swiping works.
 function replyImages(): Media[] {
   const out: Media[] = []
@@ -176,14 +173,7 @@ function onError(e: Event) {
           <span class="h-2 w-1/2 animate-pulse rounded-pill bg-surface-3" />
         </span>
       </div>
-      <div v-else-if="seg.kind === 'ui-error'" class="my-2 flex flex-wrap items-center gap-3 rounded-2xl border border-line bg-surface-2/60 px-3.5 py-3">
-        <Icon name="lucide:triangle-alert" class="size-4 shrink-0 text-warning" aria-hidden="true" />
-        <span class="min-w-0 flex-1">
-          <span class="block text-[13px] font-medium text-fg">Visual content failed to render</span>
-          <span class="block text-[12px] text-muted">The reply's UI data was malformed, so it was not shown on the page.</span>
-        </span>
-        <UiButton size="sm" variant="soft" icon="lucide:copy" @click="copyRaw(seg.raw)">Copy raw JSON</UiButton>
-      </div>
+      <div v-else-if="seg.kind === 'ui-missing'" class="my-2 text-[12px] text-faint" role="note">Visual unavailable</div>
     </template>
   </div>
 </template>

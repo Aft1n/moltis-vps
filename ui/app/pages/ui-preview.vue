@@ -25,11 +25,12 @@ const browserSample: GenBlock[] = [{ type: 'browser', url: 'https://example.com/
 const unsafeSample: GenBlock[] = [{ type: 'browser', url: 'javascript:alert(1)', title: 'Unsafe address', reason: 'must stay inert' }]
 const canvasOpen = ref(false)
 const actions = ref<string[]>([])
+const toast = useToast()
 function onAction(text: string) {
+  toast.info('Action chip', text)
   actions.value = [...actions.value, text]
 }
 const htmlBlock = computed(() => [{ type: 'html' as const, html: SAMPLE_HTML }])
-const toast = useToast()
 function apply(v: 'native' | 'a2ui') {
   localStorage.setItem('moltis-genui', v)
   localStorage.setItem('moltis-genui-enabled', '1')

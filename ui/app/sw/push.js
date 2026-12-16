@@ -25,13 +25,21 @@ async function sessionVisible(url) {
   return clients.some((c) => c.visibilityState === 'visible' && c.focused && new URL(c.url).pathname === url)
 }
 
+function cleanBody(text) {
+  let s = String(text || '')
+  s = s.replace(/(^|\n)[ \t]{0,3}(?:`{3,}|~{3,})[ \t]*(?:ui|moltis-ui|moltis_ui|genui|a2ui)[^\n]*\n[\s\S]*?(?:\n[ \t]{0,3}(?:`{3,}|~{3,})[ \t]*(?=\n|$)|$)/gi, '$1')
+  s = s.split('\n').filter((l) => !/["“”'‘’]?blocks["“”'‘’]?\s*:|^\s*[\]}]\s*[\]}]*\s*$/.test(l)).join('\n')
+  return s.replace(/\s+/g, ' ').trim()
+}
+
 async function show(data) {
   const tag = tagFor(data)
   const url = urlFor(data)
   const existing = (await self.registration.getNotifications({ tag })) || []
   const prev = existing.reduce((n, x) => n + ((x.data && x.data.count) || 1), 0)
   const count = prev + 1
-  const body = (data.body || 'New reply from your assistant') + (count > 1 ? `\n… and ${count - 1} earlier message${count === 2 ? '' : 's'}` : '')
+  const cleaned = cleanBody(data.body) || 'New reply from your assistant'
+  const body = cleaned + (count > 1 ? `\n… and ${count - 1} earlier message${count === 2 ? '' : 's'}` : '')
   const silent = data.silent === true || (await sessionVisible(url))
   await self.registration.showNotification(data.title || 'Moltis', {
     body,

@@ -10,6 +10,7 @@ import { useOutbox } from '~/stores/outbox'
 import { evictMediaCache, isSessionMediaUrl } from '~/utils/sessionMedia'
 import { filterTombstoned, isTombstoned, mergeSessionEntries, readTombstones, tombstoneKeys } from '~/utils/sessionTombstones'
 import { applyLocalPins, bumpSessionActivity, callOrganize, readLocalPins, sortSessions, writeLocalPins, type OrganizeCache, type OrganizeFields } from '~/utils/sessionOrganize'
+import { messageProse } from '~/utils/genui'
 
 export interface SessionEntry {
   key: string
@@ -126,7 +127,7 @@ export const canDelete = (entry: SessionEntry) => sessionKind(entry.key) !== 'ma
 export function sessionTitle(entry: SessionEntry): string {
   const label = entry.label?.trim()
   if (label) return label
-  const preview = (entry.preview || '').replace(/\s+/g, ' ').trim()
+  const preview = messageProse(entry.preview || '').replace(/\s+/g, ' ').trim()
   if (preview) return preview.length > 48 ? `${preview.slice(0, 47)}…` : preview
   const kind = sessionKind(entry.key)
   if (kind === 'main') return 'New chat'
@@ -256,6 +257,7 @@ export const useSessions = createSharedComposable((): SessionsState => {
   const sessions = computed<SessionItem[]>(() => {
     const items = applyLocalPins(entries.value, localPins.value).map((e): SessionItem => ({
       ...e,
+      preview: e.preview ? messageProse(e.preview).replace(/\s+/g, ' ').trim() : e.preview,
       replying: chat.statusOf(e.key)?.replying ?? e.replying ?? false,
       unread: (chat.statusOf(e.key)?.unread === true) || e.unread === true,
       routine: chat.statusOf(e.key)?.routine === true || (e.unread === true && sessionKind(e.key) === 'cron'),
@@ -522,9 +524,10 @@ export const useSessions = createSharedComposable((): SessionsState => {
     for (const m of entries) {
       const role = m.role === 'user' ? 'You' : m.role === 'assistant' ? 'Assistant' : m.role === 'notice' ? 'System' : ''
       if (!role) continue
-      const body = typeof m.content === 'string'
+      const rawBody = typeof m.content === 'string'
         ? m.content
         : asArray<{ type?: string; text?: string }>(m.content).filter((p) => p.type === 'text').map((p) => p.text ?? '').join('\n\n')
+      const body = m.role === 'assistant' ? messageProse(rawBody) : rawBody
       if (!body.trim()) continue
       chunks.push(`\n**${role}**\n\n${body.trim()}\n`)
     }

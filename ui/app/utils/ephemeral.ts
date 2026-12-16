@@ -1,5 +1,7 @@
 // Disposable deep-dive threads opened from a text selection. They live only while their
 // modal is open and are never added to the Canvas sidechat list or the chat cache.
+import { messageProse } from './genui.ts'
+
 export const EPHEMERAL_KEY = 'moltis:ephemeral-threads:v1'
 
 export interface EphemeralThread {
@@ -51,8 +53,7 @@ export function buildRecap(messages: { role: string; text?: string; routinePromp
   for (let i = beforeIndex - 1; i >= 0 && picked.length < max; i--) {
     const m = messages[i]
     if (!m || m.routinePrompt || (m.role !== 'user' && m.role !== 'assistant')) continue
-    const text = (m.text || '')
-      .replace(/```[\s\S]*?```/g, ' ')
+    const text = messageProse(m.text || '')
       .replace(/\s+/g, ' ')
       .trim()
     if (!text) continue

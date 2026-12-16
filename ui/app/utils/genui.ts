@@ -244,51 +244,399 @@ export interface GenSegment {
   lang?: string
 }
 
-/** A trailing opener that has no closing fence: english, partial language token or partial body. */
-function partialFence(tail: string, streaming: boolean): number {
-  const idx = tail.lastIndexOf('```')
-  if (idx < 0 || (idx > 0 && tail[idx - 1] !== '\n')) return -1
-  const rest = tail.slice(idx + 3)
-  const nl = rest.indexOf('\n')
-  const token = (nl >= 0 ? rest.slice(0, nl) : rest).replace(/\s+/g, '').toLowerCase()
-  const uiToken = token === ''
-    ? streaming // a bare ``` while streaming may still become a ui fence
-    : Object.keys(GENUI_LANGS).some((lang) => lang.startsWith(token))
-  if (nl < 0) return uiToken ? idx : -1
-  const body = rest.slice(nl + 1)
-  // Anyunclosed fence whose body starts as JSON may be a ui block: never expose the payload.
-  return uiToken || /^\s*[\[{]/.test(body) ? idx : -1
+const JSON_LANGS: Record<string, true> = { '': true, json: true, json5: true, jsonc: true, 'application/json': true }
+const ZERO_WIDTH_RE = /[\uFEFF\u200B-\u200D\u2060]/g
+const CURLY_DOUBLE_RE = /[“”„‟«»]/
+const CURLY_DOUBLE_OPEN_RE = /[“„‟«]/
+const CURLY_SINGLE_RE = /[‘’‚‛]/
+const CURLY_SINGLE_OPEN_RE = /[‘‚]/
+const ASCII_LETTER_RE = /[A-Za-z_$]/
+const IDENT_RE = /^[A-Za-z_$][\w$-]*/
+const GENUI_ENVELOPE_KEYS = ['surfaceUpdate', 'beginRendering', 'dataModelUpdate', 'updateComponents', 'updateDataModel', 'createSurface']
+
+function nextNonWs(s: string, i: number): number {
+  while (i < s.length && /\s/.test(s[i]!)) i++
+  return i
+}
+
+/** Whether a quote at `i` (inside a non-ASCII-delimited string) closes it rather than being content. */
+function closesString(s: string, i: number): boolean {
+  const j = nextNonWs(s, i)
+  if (j >= s.length) return true
+  const ch = s[j]!
+  if (ch === ',' || ch === ']' || ch === '}' || ch === ':' || ch === ')') return true
+  if (j > i && (ch === '"' || ch === "'" || CURLY_DOUBLE_OPEN_RE.test(ch) || CURLY_SINGLE_OPEN_RE.test(ch))) return true
+  return false
+}
+
+/** Tolerant JSON pre-pass: smart-quote delimiters, trailing commas, Python literals, unquoted keys. */
+function normalizeJsonish(input: string): string {
+  const s = input.replace(ZERO_WIDTH_RE, '')
+  const out: string[] = []
+  type Mode = 'code' | 'ascii' | 'curlyDouble' | 'single'
+  let mode: Mode = 'code'
+  let i = 0
+  while (i < s.length) {
+    const ch = s[i]!
+    if (mode === 'code') {
+      if (ch === '"') { out.push('"'); mode = 'ascii'; i++; continue }
+      if (ch === "'") { out.push('"'); mode = 'single'; i++; continue }
+      if (CURLY_DOUBLE_RE.test(ch)) { out.push('"'); mode = 'curlyDouble'; i++; continue }
+      if (CURLY_SINGLE_RE.test(ch)) { out.push('"'); mode = 'single'; i++; continue }
+      if (ch === ',') {
+        const j = nextNonWs(s, i + 1)
+        if (s[j] === ']' || s[j] === '}') { i++; continue }
+        out.push(','); i++; continue
+      }
+      if (ASCII_LETTER_RE.test(ch)) {
+        const m = IDENT_RE.exec(s.slice(i))
+        const word = m ? m[0] : ch
+        const j = nextNonWs(s, i + word.length)
+        if (word === 'True' || word === 'False' || word === 'None') {
+          out.push(word === 'True' ? 'true' : word === 'False' ? 'false' : 'null')
+        } else if (s[j] === ':') {
+          out.push(`"${word}"`)
+        } else {
+          out.push(word)
+        }
+        i += word.length
+        continue
+      }
+      out.push(ch); i++; continue
+    }
+    // Inside a string literal.
+    if (ch === '\\') {
+      if (i + 1 >= s.length) { i++; continue }
+      const nxt = s[i + 1]!
+      if (nxt === '\n' || nxt === '\r') { i += 2; continue }
+      if (nxt === "'" && mode === 'single') { out.push("'"); i += 2; continue }
+      if (mode === 'curlyDouble' && CURLY_DOUBLE_RE.test(nxt)) { out.push(nxt); i += 2; continue }
+      if (nxt === '"') { out.push('\\"'); i += 2; continue }
+      out.push('\\'); out.push(nxt); i += 2; continue
+    }
+    if (ch === '\n') { out.push('\\n'); i++; continue }
+    if (ch === '\r') { i++; continue }
+    if (ch === '\t') { out.push('\\t'); i++; continue }
+    if (mode === 'ascii') {
+      if (ch === '"') { out.push('"'); mode = 'code'; i++; continue }
+      out.push(ch); i++; continue
+    }
+    if (mode === 'curlyDouble') {
+      if (ch === '"' || CURLY_DOUBLE_RE.test(ch)) {
+        if (closesString(s, i + 1)) { out.push('"'); mode = 'code'; i++; continue }
+        if (ch === '"') { out.push('\\"'); i++; continue }
+        out.push(ch); i++; continue
+      }
+      out.push(ch); i++; continue
+    }
+    if (ch === "'" || CURLY_SINGLE_RE.test(ch)) {
+      if (closesString(s, i + 1)) { out.push('"'); mode = 'code'; i++; continue }
+      out.push(ch); i++; continue
+    }
+    if (ch === '"') { out.push('\\"'); i++; continue }
+    out.push(ch); i++; continue
+  }
+  return out.join('')
+}
+
+/** Balance a truncated JSON tail by closing an open string and the remaining `]` / `}`. */
+function balanceTruncated(s: string): string {
+  const stack: string[] = []
+  let inStr = false
+  let esc = false
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i]!
+    if (inStr) {
+      if (esc) esc = false
+      else if (ch === '\\') esc = true
+      else if (ch === '"') inStr = false
+      continue
+    }
+    if (ch === '"') { inStr = true; continue }
+    if (ch === '{') stack.push('}')
+    else if (ch === '[') stack.push(']')
+    else if (ch === '}' || ch === ']') {
+      if (!stack.length || stack.pop() !== ch) return s
+    }
+  }
+  if (!inStr && !stack.length) return s
+  let out = s
+  if (inStr) {
+    if (esc) out = out.slice(0, -1)
+    out += '"'
+  }
+  out = out.replace(/,\s*$/, '')
+  for (let k = stack.length - 1; k >= 0; k--) out += stack[k]
+  return out
+}
+
+/** Repair a model-emitted UI JSON body before parsing; returns best-effort valid JSON text. */
+export function repairGenUiJson(raw: string): string {
+  const s = String(raw ?? '').replace(ZERO_WIDTH_RE, '').trim()
+  const unfenced = s.replace(/^(?:`{3,}|~{3,})[^\n]*\n([\s\S]*?)(?:\n(?:`{3,}|~{3,})[ \t]*)?$/, '$1')
+  return balanceTruncated(normalizeJsonish(unfenced))
+}
+
+let genUiTypeReCache: RegExp | null = null
+function genUiTypeRe(): RegExp {
+  if (!genUiTypeReCache) {
+    const esc = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const types = Object.keys(KNOWN).map(esc).join('|')
+    genUiTypeReCache = new RegExp(`["“”'‘’]?type["“”'‘’]?\\s*:\\s*["“”'‘’]?(?:${types})\\b`, 'i')
+  }
+  return genUiTypeReCache
+}
+
+/** Does a fenced body look like generative UI (not an ordinary JSON/code block)? */
+function looksGenUiJson(body: string, partial = false): boolean {
+  const t = body.replace(/^\uFEFF/, '').trimStart()
+  if (!t || !/^[\[{]/.test(t)) return false
+  if (/["“”'‘’]?blocks["“”'‘’]?\s*:/.test(t.slice(0, 120)) || /^\{\s*["“”'‘’]?components["“”'‘’]?\s*[:}]/.test(t)) return true
+  if (genUiTypeRe().test(t)) return true
+  const env = GENUI_ENVELOPE_KEYS.join('|')
+  if (new RegExp(`["“”'‘’]?(?:${env})["“”'‘’]?\\s*:`).test(t)) return true
+  if (partial) {
+    const q = t.replace(/^[\[{]\s*/, '').replace(/^["“”'‘’]/, '')
+    const word = /^[A-Za-z]*/.exec(q)?.[0]?.toLowerCase() ?? ''
+    const keys = ['blocks', 'components', 'type', ...GENUI_ENVELOPE_KEYS.map((k) => k.toLowerCase())]
+    if (word && keys.some((k) => k.startsWith(word))) return true
+  }
+  return false
+}
+
+let genUiStartReCache: RegExp | null = null
+function genUiStartRe(): RegExp {
+  if (!genUiStartReCache) {
+    const esc = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const types = Object.keys(KNOWN).map(esc).join('|')
+    const keys = ['blocks', 'components', ...GENUI_ENVELOPE_KEYS].map(esc).join('|')
+    genUiStartReCache = new RegExp(
+      `\\{\\s*["“”'‘’]?(?:${keys})["“”'‘’]?\\s*:|\\{\\s*["“”'‘’]?type["“”'‘’]?\\s*:\\s*["“”'‘’]?(?:${types})\\b|\\[\\s*\\{\\s*["“”'‘’]?type["“”'‘’]?\\s*:\\s*["“”'‘’]?(?:${types})\\b`,
+      'gi',
+    )
+  }
+  return genUiStartReCache
+}
+
+/** End index (exclusive) of a balanced `{...}` or `[...]` starting at `start`, tolerant of curly quotes. */
+function findBalancedEnd(text: string, start: number): number {
+  const stack: string[] = []
+  let mode: 'code' | 'ascii' | 'curlyDouble' | 'single' = 'code'
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i]!
+    if (mode === 'code') {
+      if (ch === '"') mode = 'ascii'
+      else if (ch === "'") mode = 'single'
+      else if (CURLY_DOUBLE_RE.test(ch)) mode = 'curlyDouble'
+      else if (CURLY_SINGLE_RE.test(ch)) mode = 'single'
+      else if (ch === '{') stack.push('}')
+      else if (ch === '[') stack.push(']')
+      else if (ch === '}' || ch === ']') {
+        if (!stack.length || stack.pop() !== ch) return -1
+        if (!stack.length) return i + 1
+      }
+      continue
+    }
+    if (ch === '\\') { i++; continue }
+    if (mode === 'ascii' && ch === '"') mode = 'code'
+    else if (mode === 'curlyDouble' && (ch === '"' || CURLY_DOUBLE_RE.test(ch)) && closesString(text, i + 1)) mode = 'code'
+    else if (mode === 'single' && (ch === "'" || CURLY_SINGLE_RE.test(ch)) && closesString(text, i + 1)) mode = 'code'
+  }
+  return -1
+}
+
+/** Remove raw (unfenced) generative-UI JSON from prose. */
+function stripRawGenUi(text: string): string {
+  const re = genUiStartRe()
+  re.lastIndex = 0
+  const ranges: Array<[number, number]> = []
+  let m: RegExpExecArray | null
+  while ((m = re.exec(text))) {
+    const start = m.index
+    if (ranges.some(([a, b]) => start >= a && start < b)) { re.lastIndex = Math.max(re.lastIndex, start + 1); continue }
+    const end = findBalancedEnd(text, start)
+    if (end > start) {
+      if (looksGenUiJson(text.slice(start, end), true)) {
+        ranges.push([start, end])
+        re.lastIndex = end
+      }
+    } else if (looksGenUiJson(text.slice(start), true)) {
+      ranges.push([start, text.length])
+      break
+    }
+  }
+  if (!ranges.length) return text
+  let out = ''
+  let pos = 0
+  for (const [a, b] of ranges) { out += text.slice(pos, a); pos = b }
+  return out + text.slice(pos)
+}
+
+function isPureJsonFragmentLine(line: string): boolean {
+  const t = line.trim()
+  if (!t) return false
+  if (/^[\]}]+(?:\s*[\]},])*\s*$/.test(t)) return true
+  if (/^[\[\]{},:;'"“”‘’`\s]+$/.test(t)) return true
+  if (/["“”'‘’]?blocks["“”'‘’]?\s*:/.test(t)) return true
+  if (genUiTypeRe().test(t) && /[\[\]{}]/.test(t)) return true
+  return false
+}
+
+function isJsonishLine(line: string): boolean {
+  const t = line.trim()
+  if (!t) return false
+  if (isPureJsonFragmentLine(t)) return true
+  if (/["“”'’]\s*[\]}]\s*,?\s*$/.test(t)) return true
+  if (/^[\[{]\s*["“”'‘’]/.test(t)) return true
+  if (/^[\]}]/.test(t)) return true
+  if (/^["“”'‘’][^"“”'‘’]*["“”'‘’]\s*[,:\]}]/.test(t)) return true
+  const compact = t.replace(/\s+/g, '')
+  const jsonish = (compact.match(/[\[\]{}":,“”‘’',]/g) ?? []).length
+  if (compact.length >= 4 && jsonish / compact.length >= 0.5) return true
+  return false
+}
+
+/** Drop raw UI JSON and JSON-ish residue left in prose after a broken/closed UI fence. */
+function scrubMd(text: string, afterUi: boolean): string {
+  const stripped = stripRawGenUi(text)
+  if (!stripped.trim()) return ''
+  const lines = stripped.split('\n')
+  const kept: string[] = []
+  for (const line of lines) {
+    const t = line.trim()
+    if (!t) { kept.push(line); continue }
+    if (isPureJsonFragmentLine(line)) continue
+    if (afterUi && isJsonishLine(line)) continue
+    kept.push(line)
+  }
+  return kept.join('\n')
+}
+
+interface RawLine { start: number; end: number; next: number; text: string }
+function scanLines(text: string): RawLine[] {
+  const out: RawLine[] = []
+  let pos = 0
+  while (pos < text.length) {
+    const nl = text.indexOf('\n', pos)
+    const end = nl < 0 ? text.length : nl
+    const raw = text.slice(pos, end)
+    out.push({ start: pos, end, next: nl < 0 ? text.length : nl + 1, text: raw.endsWith('\r') ? raw.slice(0, -1) : raw })
+    if (nl < 0) break
+    pos = nl + 1
+  }
+  return out
+}
+
+const FENCE_OPEN_RE = /^(.*?)(`{3,}|~{3,})[ \t]*([^\n]*)$/
+
+function fenceOpener(lineText: string): { prefixLen: number; char: string; len: number; lang: string } | null {
+  const m = FENCE_OPEN_RE.exec(lineText)
+  if (!m) return null
+  const prefix = m[1] ?? ''
+  const run = m[2]!
+  const info = (m[3] ?? '').trim()
+  if (run[0] === '`' && info.includes('`')) return null
+  const token = (info.split(/\s+/)[0] ?? '').toLowerCase().replace(/^[{[.(]+/, '').replace(/[}\])},;:]+$/, '')
+  return { prefixLen: prefix.length, char: run[0]!, len: run.length, lang: token }
+}
+
+function isClosingFence(lineText: string, char: string, len: number): boolean {
+  const m = /^[ \t]{0,3}(`{3,}|~{3,})[ \t]*$/.exec(lineText)
+  return !!m && m[1]![0] === char && m[1]!.length >= len
+}
+
+/** Hold back a partial fence opener at the end of a streaming (or finished partial) message. */
+function splitTrailingPartialFence(tail: string, streaming: boolean): { keep: string; pending?: 'ui' | 'hold' } {
+  if (!tail) return { keep: '' }
+  const lineStart = tail.lastIndexOf('\n') + 1
+  const line = tail.slice(lineStart)
+  const m = /^(.*?)(`{1,}|~{1,})([A-Za-z0-9_-]*)[ \t]*$/.exec(line)
+  if (!m) return { keep: tail }
+  const before = m[1] ?? ''
+  const run = m[2]!
+  const token = (m[3] ?? '').toLowerCase()
+  const runChar = run[0]!
+  const runLen = run.length
+  if (runChar === '~' && runLen < 3) return { keep: tail }
+  if (before && !/[ \t]$/.test(before)) return { keep: tail }
+  if (runChar === '`' && runLen < 3) {
+    if (!streaming) return { keep: tail }
+    return { keep: tail.slice(0, lineStart) + before }
+  }
+  const uiToken = token === '' || Object.keys(GENUI_LANGS).some((l) => l.startsWith(token)) || 'json'.startsWith(token)
+  if (streaming) return { keep: tail.slice(0, lineStart) + before, pending: uiToken ? 'ui' : 'hold' }
+  if (uiToken) return { keep: tail.slice(0, lineStart) + before, pending: 'ui' }
+  return { keep: tail }
 }
 
 /** Split assistant text into markdown and ui-fenced segments (fences stay out of the markdown renderer). */
 export function splitGenUi(text: string, opts: { streaming?: boolean } = {}): GenSegment[] {
-  const out: GenSegment[] = []
-  const re = /```([\w-]*)\n([\s\S]*?)(?:```|$)/g
-  let last = 0
-  let m: RegExpExecArray | null
-  while ((m = re.exec(text))) {
-    const [whole, lang = '', body = ''] = m
-    const closed = whole.trimEnd().endsWith('```')
-    const isUi = !!GENUI_LANGS[lang.toLowerCase()]
-    const looksJson = /^\s*[\[{]/.test(body)
-    if (m.index > last) out.push({ kind: 'md', text: text.slice(last, m.index) })
-    if (isUi) out.push(closed ? { kind: 'ui', text: body, lang } : { kind: 'ui-loading', text: body, lang })
-    else if (closed) out.push({ kind: 'md', text: whole }) // a real code fence renders as code
-    else if (looksJson) out.push({ kind: 'ui-loading', text: body, lang }) // may be UI: hide the payload
-    else out.push({ kind: 'md', text: whole })
-    last = m.index + whole.length
-  }
-  const tail = text.slice(last)
-  if (tail) {
-    const cut = partialFence(tail, !!opts.streaming)
-    if (cut >= 0) {
-      if (cut > 0) out.push({ kind: 'md', text: tail.slice(0, cut) })
-      out.push({ kind: 'ui-loading', text: tail.slice(cut) })
+  const src = text || ''
+  const raw: { kind: 'md' | 'ui' | 'ui-loading'; text: string; lang?: string; code?: boolean }[] = []
+  const lines = scanLines(src)
+  let mdStart = 0
+  let lineIdx = 0
+  while (lineIdx < lines.length) {
+    const L = lines[lineIdx]!
+    if (lineIdx === lines.length - 1 && L.next === L.end) break // no newline: partial opener, handled by the tail
+    const op = fenceOpener(L.text)
+    if (!op) { lineIdx++; continue }
+    const fenceStart = L.start + op.prefixLen
+    if (fenceStart > mdStart) raw.push({ kind: 'md', text: src.slice(mdStart, fenceStart) })
+    let closeIdx = -1
+    for (let j = lineIdx + 1; j < lines.length; j++) {
+      if (isClosingFence(lines[j]!.text, op.char, op.len)) { closeIdx = j; break }
+    }
+    const bodyStart = L.next
+    let body: string
+    let fenceEnd: number
+    let closed: boolean
+    if (closeIdx >= 0) {
+      const CL = lines[closeIdx]!
+      body = src.slice(bodyStart, CL.start)
+      fenceEnd = CL.next
+      closed = true
+      lineIdx = closeIdx + 1
     } else {
-      out.push({ kind: 'md', text: tail })
+      body = src.slice(bodyStart)
+      fenceEnd = src.length
+      closed = false
+      lineIdx = lines.length
+    }
+    const isUiLang = !!GENUI_LANGS[op.lang]
+    const jsonFence = !!JSON_LANGS[op.lang]
+    const genShape = jsonFence && looksGenUiJson(body, !closed)
+    if (isUiLang || (jsonFence && genShape)) {
+      raw.push(closed ? { kind: 'ui', text: body, lang: op.lang } : { kind: 'ui-loading', text: body, lang: op.lang })
+    } else {
+      raw.push({ kind: 'md', text: src.slice(fenceStart, fenceEnd), code: true })
+    }
+    mdStart = fenceEnd
+  }
+  if (mdStart < src.length) {
+    const tail = src.slice(mdStart)
+    const held = splitTrailingPartialFence(tail, !!opts.streaming)
+    if (held.keep) raw.push({ kind: 'md', text: held.keep })
+    if (held.pending === 'ui') raw.push({ kind: 'ui-loading', text: '' })
+  }
+  const out: GenSegment[] = []
+  let afterUi = false
+  for (const seg of raw) {
+    if (seg.kind === 'md') {
+      const cleaned = seg.code ? seg.text : scrubMd(seg.text, afterUi)
+      if (cleaned) out.push({ kind: 'md', text: cleaned })
+      if (cleaned.trim()) afterUi = false
+    } else {
+      out.push(seg.lang ? { kind: seg.kind, text: seg.text, lang: seg.lang } : { kind: seg.kind, text: seg.text })
+      afterUi = true
     }
   }
   return out
+}
+
+/** Visible assistant prose: UI fences/leaks and raw UI JSON removed, regular code fences kept. */
+export function messageProse(text: string): string {
+  return splitGenUi(text || '').filter((s) => s.kind === 'md').map((s) => s.text).join('')
 }
 
 type AnyBlock = Record<string, unknown>
@@ -297,15 +645,32 @@ const obj = (v: unknown): AnyBlock | undefined =>
   v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as AnyBlock) : undefined
 const str = (v: unknown): string => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '')
 
-/** Parse a ui block body. Native `{blocks:[...]}` / `[...]`, or A2UI-ish `{components:[...]}`. */
+let lastFailedRaw = ''
+
+/**
+ * Parse a ui block body. Native `{blocks:[...]}` / `[...]`, or A2UI-ish `{components:[...]}`.
+ */
 export function parseGenUi(raw: string): GenBlock[] {
   let data: unknown
-  try {
-    data = JSON.parse(raw)
-  } catch {
-    // Models emit valid-looking JSON with a stray `] }`, trailing comma or smart quotes.
-    // Repair the text, then re-validate; the allowlist below still decides what can render.
-    try { data = JSON.parse(jsonrepair(raw)) } catch { return [] }
+  if (typeof raw === 'string' && raw.trim()) {
+    const repaired = repairGenUiJson(raw)
+    const candidates = [raw, repaired]
+    for (const c of candidates) {
+      try { data = JSON.parse(c); break } catch { /* try next */ }
+    }
+    if (data === undefined) {
+      for (const c of [repaired, raw]) {
+        try { data = JSON.parse(jsonrepair(c)); break } catch { /* try next */ }
+      }
+    }
+  }
+  if (data === undefined) {
+    const key = String(raw ?? '')
+    if (key.trim() && key !== lastFailedRaw) {
+      lastFailedRaw = key
+      try { console.debug('[genui] could not parse UI block') } catch { /* no console */ }
+    }
+    return []
   }
   try {
     if (Array.isArray(data)) {

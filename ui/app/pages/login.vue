@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { ApiError } from '~/core/api'
+import { carryPromptQuery } from '~/utils/chatAction'
 
 definePageMeta({ layout: 'blank' })
 useHead({ title: 'Sign in' })
 
 const conn = useConnection()
+const route = useRoute()
 const password = ref('')
 const loading = ref(false)
 const error = ref('')
@@ -45,7 +47,7 @@ async function submit() {
   error.value = ''
   try {
     await conn.login(password.value)
-    await navigateTo('/', { replace: true })
+    await navigateTo({ path: '/', query: carryPromptQuery(route.query) }, { replace: true })
   } catch (e) {
     if (e instanceof ApiError && e.status === 429) {
       retryIn.value = Math.max(1, Math.ceil(Number(e.data?.retry_after_seconds) || 30))
@@ -107,7 +109,7 @@ async function passkey() {
     if (!finish.ok) throw new Error((await finish.text()) || 'Passkey sign-in failed')
     await conn.refreshAuth()
     await conn.connect()
-    await navigateTo('/', { replace: true })
+    await navigateTo({ path: '/', query: carryPromptQuery(route.query) }, { replace: true })
   } catch (e) {
     const err = e as Error
     fail(err.name === 'NotAllowedError' ? 'Passkey sign-in was cancelled.' : err.message)

@@ -20,6 +20,8 @@
     "test:routines": "node --test app/utils/routineDelivery.test.ts",
     "test:tombstones": "node --test app/utils/sessionTombstones.test.ts",
     "test:launchpad": "node --test app/utils/launchpad.test.ts",
+    "test:actions": "node --test app/utils/chatAction.test.ts",
+    "check:actions": "node scripts/chip-action-check.ts",
     "postinstall": "nuxt prepare"
   },
   "dependencies": {
