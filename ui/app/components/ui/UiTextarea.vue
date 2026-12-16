@@ -39,8 +39,8 @@ defineExpose({ focus: () => el.value?.focus() })
     :aria-describedby="field?.describedBy.value"
     :style="attrs.style as StyleValue"
     :class="[
-      'scroll-y w-full resize-none rounded-xl border bg-surface-2/70 px-3.5 py-3 text-[15px] leading-relaxed text-fg placeholder:text-faint transition-[border-color,box-shadow,background-color] duration-200',
-      'focus:border-accent focus:bg-surface focus:shadow-[0_0_0_4px_var(--c-accent-soft)] focus:outline-none disabled:opacity-55',
+      'scroll-y w-full resize-none rounded-xl border bg-surface-2/70 px-3.5 py-3 text-[16px] leading-relaxed text-fg placeholder:text-faint transition-[border-color,box-shadow,background-color] duration-200 sm:text-[15px]',
+      'focus:border-accent focus:shadow-[0_0_0_3px_var(--c-accent-soft)] focus:outline-none disabled:opacity-55',
       field?.invalid.value ? 'border-danger' : 'border-line hover:border-line-strong',
       mono && 'font-mono text-[13px]',
       !autoresize && 'resize-y',

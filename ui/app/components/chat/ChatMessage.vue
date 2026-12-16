@@ -289,7 +289,7 @@ function openImage(url: string, all?: Media[]) {
       v-if="popover"
       role="toolbar"
       aria-label="Selected text actions"
-      class="fixed z-[85] flex max-w-[calc(100vw-16px)] flex-wrap items-center gap-0.5 rounded-pill border border-line bg-surface-2/95 px-1 py-1 shadow-lift backdrop-blur"
+      class="fixed z-[var(--z-popover)] flex max-w-[calc(100vw-16px)] flex-wrap items-center gap-0.5 rounded-pill border border-line bg-surface-2/95 px-1 py-1 shadow-lift backdrop-blur"
       :style="{
         top: `${popover.top}px`,
         left: popover.left !== undefined ? `${popover.left}px` : undefined,

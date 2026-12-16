@@ -12,7 +12,7 @@ const props = withDefaults(defineProps<{
 }>(), { variant: 'ghost', size: 'md', type: 'button' })
 
 const NuxtLink = resolveComponent('NuxtLink')
-const sizes = { sm: 'size-9', md: 'size-11', lg: 'size-13' }
+const sizes = { sm: 'size-11', md: 'size-11', lg: 'size-13' }
 const icons = { sm: 'size-[17px]', md: 'size-5', lg: 'size-6' }
 const variants = {
   solid: 'bg-accent text-accent-fg hover:brightness-[1.06]',

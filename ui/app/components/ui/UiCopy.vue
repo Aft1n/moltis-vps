@@ -17,7 +17,7 @@ async function run() {
     type="button"
     :aria-label="copied ? 'Copied' : label"
     :title="copied ? 'Copied' : label"
-    :class="['press inline-grid shrink-0 place-items-center rounded-pill text-faint hover:bg-surface-3 hover:text-fg', size === 'sm' ? 'size-8' : 'size-10', copied && 'text-success']"
+    :class="['press inline-grid shrink-0 place-items-center rounded-pill text-faint hover:bg-surface-3 hover:text-fg', size === 'sm' ? 'size-11' : 'size-12', copied && 'text-success']"
     @click.stop="run"
   >
     <Transition name="pop" mode="out-in">

@@ -1,9 +1,10 @@
 <script setup lang="ts">
-const props = withDefaults(defineProps<{ side?: 'right' | 'bottom' | 'left'; title?: string; description?: string; width?: string }>(), { side: 'right', width: '28rem' })
+const props = withDefaults(defineProps<{ side?: 'right' | 'bottom' | 'left'; title?: string; description?: string; width?: string; z?: number }>(), { side: 'right', width: '28rem', z: 50 })
 const open = defineModel<boolean>('open', { default: false })
 const mobile = useMediaQuery('(max-width: 639px)')
 const eff = computed(() => (mobile.value && props.side === 'right' ? 'bottom' : props.side))
 const titleId = useId()
+const descId = useId()
 
 // drag-to-dismiss for bottom sheets
 const drag = reactive({ y: 0, active: false, start: 0, t: 0 })
@@ -28,22 +29,24 @@ function up() {
 }
 
 const panelCls = computed(() => ({
-  right: 'top-2 right-2 bottom-2 rounded-3xl',
-  left: 'top-2 left-2 bottom-2 rounded-3xl',
-  bottom: 'inset-x-0 bottom-0 mx-auto max-h-[92dvh] rounded-t-3xl sm:bottom-3 sm:max-w-xl sm:rounded-3xl',
+  right: 'top-2 right-2 bottom-2 rounded-2xl',
+  left: 'top-2 left-2 bottom-2 rounded-2xl',
+  bottom: 'inset-x-0 bottom-0 mx-auto max-h-[92dvh] rounded-t-2xl sm:bottom-3 sm:max-w-xl sm:rounded-2xl',
 }[eff.value]))
 const transitionName = computed(() => `sheet-${eff.value}`)
 </script>
 
 <template>
-  <UiOverlay :open="open" @close="open = false">
+  <UiOverlay :open="open" :z="z" @close="open = false">
     <Transition :name="transitionName">
       <section
         v-if="open"
         role="dialog"
         aria-modal="true"
         :aria-labelledby="title ? titleId : undefined"
-        :class="['pointer-events-auto absolute flex flex-col border border-line bg-surface shadow-lift', panelCls]"
+        :aria-describedby="description ? descId : undefined"
+        tabindex="-1"
+        :class="['pointer-events-auto absolute flex flex-col bg-surface shadow-lift outline-none', panelCls]"
         :style="{
           width: eff === 'bottom' ? undefined : `min(${width}, calc(100vw - 1rem))`,
           transform: drag.y ? `translateY(${drag.y}px)` : undefined,
@@ -63,8 +66,8 @@ const transitionName = computed(() => `sheet-${eff.value}`)
         <header v-if="title || $slots.header" class="flex shrink-0 items-start gap-3 px-5 pt-4 pb-3 sm:px-6 sm:pt-5">
           <div class="min-w-0 flex-1">
             <slot name="header">
-              <h2 :id="titleId" class="text-xl font-semibold tracking-tight text-fg">{{ title }}</h2>
-              <p v-if="description" class="mt-1 text-sm text-muted">{{ description }}</p>
+              <h2 :id="titleId" class="text-title font-semibold text-fg">{{ title }}</h2>
+              <p v-if="description" :id="descId" class="mt-1 text-sm text-muted">{{ description }}</p>
             </slot>
           </div>
           <UiIconButton icon="lucide:x" label="Close" size="sm" class="-mt-1 -mr-2" @click="open = false" />
@@ -80,8 +83,8 @@ const transitionName = computed(() => `sheet-${eff.value}`)
 </template>
 
 <style scoped>
-.sheet-right-enter-active, .sheet-left-enter-active, .sheet-bottom-enter-active { transition: transform 0.55s var(--ease-spring), opacity 0.25s var(--ease-out); }
-.sheet-right-leave-active, .sheet-left-leave-active, .sheet-bottom-leave-active { transition: transform 0.25s var(--ease-out), opacity 0.2s var(--ease-out); }
+.sheet-right-enter-active, .sheet-left-enter-active, .sheet-bottom-enter-active { transition: transform var(--dur-calm) var(--ease-out), opacity var(--dur-quick) var(--ease-out); }
+.sheet-right-leave-active, .sheet-left-leave-active, .sheet-bottom-leave-active { transition: transform var(--dur-quick) var(--ease-out), opacity var(--dur-tap) var(--ease-out); }
 .sheet-right-enter-from, .sheet-right-leave-to { transform: translateX(calc(100% + 1rem)); opacity: 0.6; }
 .sheet-left-enter-from, .sheet-left-leave-to { transform: translateX(calc(-100% - 1rem)); opacity: 0.6; }
 .sheet-bottom-enter-from, .sheet-bottom-leave-to { transform: translateY(100%); }

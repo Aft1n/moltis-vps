@@ -18,14 +18,14 @@ const id = field?.id ?? useId()
       :aria-checked="model"
       :disabled="disabled"
       :class="[
-        'relative inline-flex h-7 w-12 shrink-0 items-center rounded-pill border transition-colors duration-300 disabled:opacity-45',
+        'relative inline-flex h-7 w-12 shrink-0 items-center rounded-pill border transition-colors duration-200 disabled:opacity-45',
         model ? 'border-transparent bg-accent' : 'border-line-strong bg-surface-3',
       ]"
       @click="model = !model"
     >
       <span
         :class="[
-          'block size-5.5 rounded-pill shadow-soft transition-[translate,width,background-color] duration-[450ms] ease-[var(--ease-spring)]',
+          'block size-5.5 rounded-pill shadow-soft transition-[translate,background-color] duration-200 ease-[var(--ease-out)]',
           model ? 'translate-x-[22px] bg-accent-fg' : 'translate-x-[3px] bg-fg/85',
         ]"
       />

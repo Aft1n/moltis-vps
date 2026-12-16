@@ -22,8 +22,8 @@ const rest = computed(() => {
       :aria-invalid="field?.invalid.value || undefined"
       :aria-describedby="field?.describedBy.value"
       :class="[
-        'h-11 w-full cursor-pointer appearance-none rounded-xl border bg-surface-2/70 pr-10 pl-3.5 text-[15px] text-fg transition-[border-color,box-shadow] duration-200',
-        'focus:border-accent focus:shadow-[0_0_0_4px_var(--c-accent-soft)] focus:outline-none disabled:opacity-55',
+        'h-11 w-full cursor-pointer appearance-none rounded-xl border bg-surface-2/70 pr-10 pl-3.5 text-[16px] text-fg transition-[border-color,box-shadow] duration-200 sm:text-[15px]',
+        'focus:border-accent focus:shadow-[0_0_0_3px_var(--c-accent-soft)] focus:outline-none disabled:opacity-55',
         field?.invalid.value ? 'border-danger' : 'border-line hover:border-line-strong',
         (model === undefined || model === null || model === '') && 'text-faint',
       ]"

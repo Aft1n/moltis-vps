@@ -647,7 +647,7 @@ watch(() => selected.value?.messages.length, () => {
     <div
       v-if="browserPane && !artifactDetail"
       :class="browserFull
-        ? 'fixed inset-0 z-[90] flex flex-col gap-2 overflow-hidden bg-bg p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]'
+        ? 'fixed inset-0 z-[var(--z-fullscreen)] flex flex-col gap-2 overflow-hidden bg-bg p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]'
         : 'scroll-y min-h-0 flex-1 px-4 py-3'"
     >
       <div class="flex shrink-0 items-center gap-2">

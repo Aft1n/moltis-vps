@@ -64,7 +64,7 @@ defineExpose({ open: toggle, close })
         ref="menu"
         role="menu"
         :aria-label="label"
-        class="glass fixed z-[65] w-60 rounded-2xl p-1.5 shadow-lift"
+        class="fixed z-[var(--z-menu)] w-60 rounded-xl bg-surface p-1.5 shadow-lift"
         :style="{ top: `${pos.top}px`, left: `${pos.left}px`, translate: pos.up ? '0 -100%' : undefined, transformOrigin: pos.up ? 'bottom right' : 'top right' }"
         @keydown="onKey"
       >

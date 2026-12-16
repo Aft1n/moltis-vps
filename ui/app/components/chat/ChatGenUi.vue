@@ -1330,7 +1330,7 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
 
     <Teleport to="body">
       <Transition name="fade">
-        <div v-if="expandedTable" class="fixed inset-0 z-[80] flex flex-col gap-3 bg-bg p-3 sm:p-5" role="dialog" aria-modal="true" aria-label="Expanded table">
+        <div v-if="expandedTable" class="fixed inset-0 z-[var(--z-fullscreen)] flex flex-col gap-3 bg-bg p-3 sm:p-5" role="dialog" aria-modal="true" aria-label="Expanded table">
           <div class="flex shrink-0 items-center justify-between gap-3">
             <p class="min-w-0 truncate text-[15px] font-semibold text-fg">{{ expandedTable.title || 'Table' }}</p>
             <UiButton ref="closeTableBtn" size="sm" variant="soft" icon="lucide:x" @click="expandedTable = null">Close</UiButton>

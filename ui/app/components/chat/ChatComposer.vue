@@ -349,7 +349,7 @@ defineExpose({ focus: () => area.value?.focus(), addFiles, dictate: () => voice.
 
     <Teleport to="body">
       <Transition name="fade">
-        <div v-if="dragging" class="pointer-events-none fixed inset-0 z-[90] grid place-items-center bg-scrim p-6 backdrop-blur-sm">
+        <div v-if="dragging" class="pointer-events-none fixed inset-0 z-[var(--z-fullscreen)] grid place-items-center bg-scrim p-6 backdrop-blur-sm">
           <div class="dot-grid flex flex-col items-center gap-3 rounded-3xl border-2 border-dashed border-accent bg-surface/90 px-12 py-10 text-center shadow-lift">
             <Icon name="lucide:image-plus" class="size-10 text-accent" aria-hidden="true" />
             <p class="text-lg font-semibold text-fg">Drop to share with me</p>

@@ -53,7 +53,7 @@ function onKey(e: KeyboardEvent) {
     </button>
     <span
       aria-hidden="true"
-      class="absolute bottom-0 left-0 h-[3px] rounded-t-pill bg-accent transition-[translate,width] duration-500 ease-[var(--ease-spring)]"
+      class="absolute bottom-0 left-0 h-[2px] rounded-t-pill bg-accent transition-[translate,width] duration-[var(--dur-quick)] ease-[var(--ease-out)]"
       :style="{ width: `${bar.w}px`, translate: `${bar.x}px 0`, opacity: bar.ready ? 1 : 0 }"
     />
   </div>

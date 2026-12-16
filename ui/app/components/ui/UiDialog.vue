@@ -15,11 +15,13 @@ const descId = useId()
           aria-modal="true"
           :aria-labelledby="title ? titleId : undefined"
           :aria-describedby="description ? descId : undefined"
-          class="pointer-events-auto flex max-h-[88dvh] w-full flex-col rounded-3xl border border-line bg-surface shadow-lift"
+          tabindex="-1"
+          class="pointer-events-auto relative flex max-h-[88dvh] w-full flex-col rounded-2xl bg-surface shadow-lift outline-none"
           :style="{ maxWidth: width }"
         >
-          <header v-if="title" class="px-6 pt-6">
-            <h2 :id="titleId" class="text-xl font-semibold tracking-tight text-fg">{{ title }}</h2>
+          <UiIconButton icon="lucide:x" label="Close" size="sm" class="absolute top-2.5 right-2.5" @click="open = false" />
+          <header v-if="title" class="px-6 pt-6 pr-14">
+            <h2 :id="titleId" class="text-title font-semibold text-fg">{{ title }}</h2>
             <p v-if="description" :id="descId" class="mt-1.5 text-[15px] leading-relaxed text-muted">{{ description }}</p>
           </header>
           <div v-if="$slots.default" class="scroll-y min-h-0 flex-1 px-6 pt-4 pb-2"><slot /></div>
@@ -33,7 +35,7 @@ const descId = useId()
 </template>
 
 <style scoped>
-.dialog-enter-active { transition: transform 0.5s var(--ease-spring), opacity 0.2s var(--ease-out); }
-.dialog-leave-active { transition: transform 0.18s var(--ease-out), opacity 0.15s var(--ease-out); }
-.dialog-enter-from, .dialog-leave-to { opacity: 0; transform: translateY(16px) scale(0.96); }
+.dialog-enter-active { transition: transform var(--dur-calm) var(--ease-out), opacity var(--dur-quick) var(--ease-out); }
+.dialog-leave-active { transition: transform var(--dur-quick) var(--ease-out), opacity var(--dur-tap) var(--ease-out); }
+.dialog-enter-from, .dialog-leave-to { opacity: 0; transform: translateY(8px); }
 </style>

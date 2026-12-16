@@ -30,7 +30,7 @@ onBeforeUnmount(() => {
 
 <template>
   <Teleport to="body">
-    <div ref="el" class="glass fixed z-[80] w-56 rounded-2xl p-1.5 shadow-lift" :style="style" role="menu" aria-label="Message actions">
+    <div ref="el" class="glass fixed z-[var(--z-menu)] w-56 rounded-2xl p-1.5 shadow-lift" :style="style" role="menu" aria-label="Message actions">
       <button
         v-for="a in actions"
         :key="a.label"

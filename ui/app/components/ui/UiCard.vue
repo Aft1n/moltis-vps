@@ -1,13 +1,19 @@
 <script setup lang="ts">
-withDefaults(defineProps<{ interactive?: boolean; padded?: boolean }>(), { padded: true })
+withDefaults(defineProps<{ interactive?: boolean; padded?: boolean; variant?: 'quiet' | 'inset' | 'elevated' }>(), { padded: true, variant: 'quiet' })
+const variants = {
+  quiet: 'bg-surface',
+  inset: 'bg-surface-2/60',
+  elevated: 'bg-surface shadow-lift',
+}
 </script>
 
 <template>
   <div
     :class="[
-      'rounded-2xl border border-line bg-surface shadow-soft',
+      'rounded-2xl',
+      variants[variant],
       padded && 'p-4 sm:p-5',
-      interactive && 'press cursor-pointer transition-[box-shadow,border-color,translate] duration-300 hover:-translate-y-0.5 hover:border-line-strong hover:shadow-lift',
+      interactive && 'press cursor-pointer transition-colors hover:bg-surface-2',
     ]"
   >
     <slot />

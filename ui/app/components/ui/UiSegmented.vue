@@ -38,7 +38,7 @@ function onKey(e: KeyboardEvent) {
   >
     <span
       aria-hidden="true"
-      class="absolute top-1 bottom-1 rounded-pill bg-surface shadow-soft transition-[translate,width] duration-500 ease-[var(--ease-spring)] light:bg-surface"
+      class="absolute top-1 bottom-1 rounded-pill bg-surface-3 shadow-soft transition-[translate,width] duration-[var(--dur-quick)] ease-[var(--ease-out)]"
       :style="{ width: `${pill.w}px`, translate: `${pill.x - 4}px 0`, opacity: pill.ready ? 1 : 0, left: '4px' }"
     />
     <button
@@ -50,7 +50,7 @@ function onKey(e: KeyboardEvent) {
       :tabindex="model === o.value ? 0 : -1"
       :class="[
         'press relative z-10 inline-flex items-center justify-center gap-1.5 rounded-pill font-medium whitespace-nowrap transition-colors',
-        size === 'sm' ? 'h-8 px-3 text-[13px]' : 'h-9 px-4 text-sm',
+        size === 'sm' ? 'h-11 px-3 text-[13px]' : 'h-11 px-4 text-sm',
         block && 'flex-1',
         model === o.value ? 'text-fg' : 'text-muted hover:text-fg',
       ]"

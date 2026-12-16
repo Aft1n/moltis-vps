@@ -122,6 +122,19 @@
   --shadow-soft: 0 1px 2px var(--c-shadow), 0 6px 20px -8px var(--c-shadow);
   --shadow-lift: 0 2px 6px var(--c-shadow), 0 24px 48px -16px var(--c-shadow);
 
+  /* One z-index ladder: every overlay reads its level from here. */
+  --z-nav: 30;
+  --z-panel: 40;
+  --z-sheet: 50;
+  --z-dialog: 60;
+  --z-menu: 65;
+  --z-confirm: 70;
+  --z-lightbox: 75;
+  --z-fullscreen: 80;
+  --z-popover: 85;
+  --z-toast: 90;
+  --z-tooltip: 100;
+
   --dur-tap: 120ms;
   --dur-quick: 180ms;
   --dur-calm: 280ms;

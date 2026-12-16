@@ -77,7 +77,7 @@ onBeforeUnmount(() => {
         :id="id"
         ref="tip"
         role="tooltip"
-        class="pointer-events-none fixed z-[90] w-max max-w-60 rounded-xl bg-fg px-2.5 py-1.5 text-xs font-medium text-bg shadow-lift"
+        class="pointer-events-none fixed z-[var(--z-tooltip)] w-max max-w-60 rounded-xl bg-fg px-2.5 py-1.5 text-xs font-medium text-bg shadow-lift"
         :style="{ top: `${pos.top}px`, left: `${pos.left}px` }"
       >{{ text }}</span>
     </Transition>

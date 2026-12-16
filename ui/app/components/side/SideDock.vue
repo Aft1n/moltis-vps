@@ -146,7 +146,7 @@ defineExpose({ show })
       role="dialog"
       aria-label="Chat panel"
       tabindex="-1"
-      class="absolute inset-y-0 right-0 z-40 flex max-w-[92vw] flex-col overflow-hidden border-l border-line bg-surface outline-none"
+      class="absolute inset-y-0 right-0 z-[var(--z-panel)] flex max-w-[92vw] flex-col overflow-hidden border-l border-line bg-surface outline-none"
       :style="{ width: `${width}px` }"
     >
       <div
@@ -174,7 +174,7 @@ defineExpose({ show })
 
   <!-- Phone: scrim + full-height pane from the right. -->
   <Transition name="fade">
-    <div v-if="open && !desktop" class="fixed inset-0 z-40 bg-scrim" aria-hidden="true" @click="open = false" />
+    <div v-if="open && !desktop" class="fixed inset-0 z-[var(--z-panel)] bg-scrim" aria-hidden="true" @click="open = false" />
   </Transition>
   <Transition name="dock">
     <section
@@ -185,7 +185,7 @@ defineExpose({ show })
       aria-modal="true"
       aria-label="Chat panel"
       tabindex="-1"
-      class="fixed top-0 right-0 bottom-0 z-50 flex w-full max-w-md flex-col overflow-hidden border-l border-line bg-surface pt-[env(safe-area-inset-top)] outline-none"
+      class="fixed top-0 right-0 bottom-0 z-[var(--z-sheet)] flex w-full max-w-md flex-col overflow-hidden border-l border-line bg-surface pt-[env(safe-area-inset-top)] outline-none"
       :style="kbInset ? { bottom: `${kbInset}px` } : undefined"
     >
       <SideChatSidePanel

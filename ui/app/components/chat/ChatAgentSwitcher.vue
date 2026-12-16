@@ -143,7 +143,7 @@ useEventListener('resize', () => { if (open.value && !mobile.value) close(false)
         <div
           v-if="open"
           ref="pop"
-          class="glass fixed z-[65] scroll-y max-h-[min(28rem,70dvh)] rounded-xl p-1.5 shadow-lift"
+          class="glass fixed z-[var(--z-menu)] scroll-y max-h-[min(28rem,70dvh)] rounded-xl p-1.5 shadow-lift"
           :style="{ top: `${pos.top}px`, left: `${pos.left}px`, width: `min(${W}px, calc(100vw - 16px))`, translate: pos.up ? '0 -100%' : undefined, transformOrigin: pos.up ? 'bottom left' : 'top left' }"
         >
           <ReuseList />
