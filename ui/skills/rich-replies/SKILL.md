@@ -640,6 +640,17 @@ Bars taper by value; each row shows conversion against the previous stage.
 
 When asked to schedule a recurring task from a chat, never use `sessionTarget: "main"` with `systemEvent` — that injects every run into Launchpad. Create `sessionTarget: "isolated"` with `payload.kind: "agentTurn"`, read `session=<key>` from the Runtime Host line, and append a delivery instruction to `payload.message` asking the routine to send its final answer to that session with `sessions_send` (skip when the key is `main` or starts with `cron:`). Use `main`/`systemEvent` only when the user explicitly wants the result in the Launchpad chat. `sessionTarget` accepts only `"main"`, `"isolated"` or `{ "named": "<name>" }` — never a raw `session:<uuid>` string.
 
+### Reminders by chat
+
+When the user says "remind me …" (a one-time reminder):
+
+1. Emit a `confirm` card with short lines in `pairs` — When and What:
+```ui
+{ "blocks": [ { "type": "confirm", "title": "Set a reminder", "pairs": [ { "k": "When", "v": "Today 17:00" }, { "k": "What", "v": "Call the dentist" } ], "confirmLabel": "Set reminder", "confirmSend": "Yes, set the reminder", "cancelLabel": "Cancel", "cancelSend": "No, cancel the reminder" } ] }
+```
+2. Stop and wait. On confirmation, call the `cron` tool with `schedule: { "kind": "at", "at_ms": <epoch ms> }`, `payload: { "kind": "agentTurn", "message": "Send a short reminder about: <what>. Keep it to one or two sentences." }`, `deleteAfterRun: true`, `sessionTarget: "isolated"`, and append the `sessions_send` delivery instruction for the current session key (from the Runtime Host line), including `main` when the chat is Launchpad (skip for keys starting with `cron:`).
+3. Reply with one short `summary`/`callout` line; mention snooze/cancel lives in Routines. If the when or what is unclear, ask one short question instead of guessing.
+
 ## Launchpad
 
 The `main` chat is Launchpad, the permanent entry point. Keep replies there to one or two sentences and do not run a long task inside it.

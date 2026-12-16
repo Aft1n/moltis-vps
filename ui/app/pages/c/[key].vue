@@ -14,6 +14,7 @@ import { PORTAL_CHANNEL, useBrowserHandoff } from '~/composables/useBrowserHando
 import { useGenResolved } from '~/composables/useGenResolved'
 import { useChatAction } from '~/composables/useChatAction'
 import { promptFromQuery, stripPromptQuery } from '~/utils/chatAction'
+import ReminderSheet from '~/components/reminders/ReminderSheet.vue'
 
 const route = useRoute()
 const chat = useChatStore()
@@ -190,6 +191,9 @@ async function createProjectAndAssign() {
   } catch (e) { toast.error("Couldn't create the project", errMsg(e)) }
   finally { savingProject.value = false }
 }
+
+// One-shot reminder creation from this chat.
+const reminderOpen = ref(false)
 
 // Turn this chat into a routine (a scheduled follow-up in the same session).
 const routineOpen = ref(false)
@@ -454,6 +458,7 @@ async function suggestName() {
 const menu = computed(() => [
   { label: 'Rename chat', icon: 'lucide:pencil', onSelect: startRename },
   { label: projectOf.value ? 'Change project' : 'Add to project', icon: 'lucide:folder-kanban', onSelect: () => { projectOpen.value = true } },
+  { label: 'Remind me', icon: 'lucide:bell-ring', onSelect: () => { reminderOpen.value = true } },
   { label: 'Make a routine', icon: 'lucide:alarm-clock', onSelect: openRoutine },
   { label: 'Split chat', icon: 'lucide:split', onSelect: splitSession },
   { label: 'Share link', icon: 'lucide:share', onSelect: () => shareChat('public') },
@@ -520,6 +525,10 @@ function openImage(url: string, all?: { url: string; name?: string }[]) {
       </button>
       <UiMenu :items="menu" label="Chat options" />
     </header>
+
+    <div v-if="key === 'main'" class="shrink-0 px-3 pt-2 sm:px-6">
+      <HomeTodayCard class="mx-auto max-w-3xl" origin-session-key="main" />
+    </div>
 
     <UiDialog v-model:open="renameOpen" title="Rename chat" description="This name shows in your chat list.">
       <form id="rename-chat" class="flex flex-col gap-3" @submit.prevent="saveRename">
@@ -640,6 +649,16 @@ function openImage(url: string, all?: { url: string; name?: string }[]) {
 
     <div class="mx-auto w-full max-w-3xl shrink-0 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-5">
       <ChatRoutineStrip v-if="key === 'main'" />
+      <div class="mb-1.5 flex items-center gap-1.5 px-1">
+        <button
+          type="button"
+          class="press inline-flex h-7 items-center gap-1.5 rounded-pill border border-line bg-surface/70 px-2.5 text-[12px] font-medium text-muted transition-colors hover:border-line-strong hover:text-fg"
+          aria-label="Remind me"
+          @click="reminderOpen = true"
+        >
+          <Icon name="lucide:bell-ring" class="size-3.5" aria-hidden="true" />Remind me
+        </button>
+      </div>
       <ChatOutboxLine :session-key="key" />
       <Transition name="rise">
         <div v-if="chat.queue.length" class="mb-2 flex items-center justify-between gap-2 rounded-2xl bg-accent-soft px-3.5 py-2 text-[13px] text-accent">
@@ -673,6 +692,7 @@ function openImage(url: string, all?: { url: string; name?: string }[]) {
       />
     </div>
 
+    <ReminderSheet v-model:open="reminderOpen" :origin-session-key="key" :prefill="text" />
     <ChatApprovalSheet :approvals="chat.activeApprovals" @resolve="(id, ok) => run(`Couldn't answer`, () => chat.resolveApproval(id, ok ? 'approved' : 'denied'))" />
     <ChatLightbox v-model:open="lightbox.open" v-model:index="lightbox.index" :images="lightbox.images" />
   </div>

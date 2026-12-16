@@ -3,6 +3,7 @@ import { ref, shallowRef } from 'vue'
 import { api } from '~/core/api'
 import { useMoltis } from '~/composables/useMoltis'
 import { isUnsupportedTargetError, planRoutineCreation, setRoutineOrigin, syncRoutineOriginsFromJobs, targetSessionKey, type RoutineSessionTarget } from '~/utils/routineDelivery'
+import { buildReminderJob, type ReminderJobPlan } from '~/utils/reminderParse'
 import { asArray, errMsg, useGon } from './shared'
 
 export interface CronSchedule {
@@ -344,6 +345,36 @@ export function useRoutines() {
     return { job: job ?? { id: '', name: input.name, enabled: base.enabled, schedule: input.schedule, payload }, isolated }
   }
 
+  /** Create a one-shot "at" reminder job, following the named-routine + origin delivery pattern. */
+  async function createReminder(input: { what: string; atMs: number; originSessionKey?: string | null }): Promise<{ job: CronJob; isolated: boolean }> {
+    const plan: ReminderJobPlan = buildReminderJob(input)
+    const base = {
+      name: plan.name,
+      schedule: plan.schedule,
+      payload: plan.payload,
+      deleteAfterRun: plan.deleteAfterRun,
+      enabled: plan.enabled,
+      sandbox: plan.sandbox,
+    }
+    let isolated = false
+    let job: CronJob | null = null
+    try {
+      job = await rpc<CronJob>('cron.add', { ...base, sessionTarget: plan.sessionTarget })
+    } catch (e) {
+      if (!isUnsupportedTargetError(errMsg(e))) throw e
+      isolated = true
+      job = await rpc<CronJob>('cron.add', { ...base, sessionTarget: 'isolated' })
+    }
+    if (job?.id) {
+      setRoutineOrigin(job.id, {
+        ...plan.origin,
+        targetSessionKey: isolated ? null : plan.origin.targetSessionKey,
+      })
+    }
+    await refresh()
+    return { job: job ?? { id: '', name: plan.name, enabled: true, schedule: plan.schedule, payload: plan.payload }, isolated }
+  }
+
   async function remove(id: string) {
     await rpc('cron.remove', { id })
     await refresh()
@@ -388,6 +419,6 @@ export function useRoutines() {
     heartbeat, heartbeatStatus, heartbeatRuns, heartbeatLoading,
     refreshHeartbeat, refreshHeartbeatRuns, loadHeartbeatConfig, saveHeartbeat, runHeartbeat,
     channelAccounts, sandboxImages, loadOptions,
-    create, createForChat, update, remove, runNow, setEnabled, runs,
+    create, createForChat, createReminder, update, remove, runNow, setEnabled, runs,
   }
 }

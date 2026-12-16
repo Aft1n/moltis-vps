@@ -5,6 +5,7 @@ import { useProjects } from '~/api/projects'
 import { useRoutines, cronExpr } from '~/api/routines'
 import { errMsg } from '~/api/shared'
 import { promptFromQuery, stripPromptQuery } from '~/utils/chatAction'
+import ReminderSheet from '~/components/reminders/ReminderSheet.vue'
 
 useHead({ title: 'New chat' })
 const chat = useChatStore()
@@ -93,6 +94,8 @@ async function createWeekly() {
     toast.error("Couldn't create the routine", errMsg(e))
   } finally { savingRoutine.value = false }
 }
+
+const reminderOpen = ref(false)
 
 const projectOpen = ref(false)
 const projectDraft = reactive({ label: '', goal: '' })
@@ -232,22 +235,30 @@ function command(action: string) {
 
 <template>
   <div class="dot-grid bg-aura relative flex h-full flex-col">
-    <div class="scroll-y flex min-h-0 flex-1 flex-col justify-center py-8">
-      <ChatEmptyState :orb-state="orbState" :level="voiceLevel" :agent-name="agentName" :agent-id="baseAgent" :user-name="userName" @pick="pick">
-        <template #extras>
-          <div class="mt-5 flex max-w-xl flex-wrap justify-center gap-2">
-            <button type="button" class="press inline-flex h-10 items-center gap-1.5 rounded-pill border border-line bg-surface/70 px-3.5 text-[13.5px] text-muted hover:border-line-strong hover:text-fg" @click="openThemed">
-              <Icon name="lucide:sparkles" class="size-4" aria-hidden="true" />New themed chat
-            </button>
-            <button type="button" class="press inline-flex h-10 items-center gap-1.5 rounded-pill border border-line bg-surface/70 px-3.5 text-[13.5px] text-muted hover:border-line-strong hover:text-fg" @click="openRoutine">
-              <Icon name="lucide:alarm-clock" class="size-4" aria-hidden="true" />Weekly routine
-            </button>
-            <button type="button" class="press inline-flex h-10 items-center gap-1.5 rounded-pill border border-line bg-surface/70 px-3.5 text-[13.5px] text-muted hover:border-line-strong hover:text-fg" @click="openProject">
-              <Icon name="lucide:folder-kanban" class="size-4" aria-hidden="true" />New project
-            </button>
-          </div>
-        </template>
-      </ChatEmptyState>
+    <div class="scroll-y flex min-h-0 flex-1 flex-col py-4 sm:py-6">
+      <div class="mx-auto w-full max-w-3xl shrink-0 px-3 sm:px-6">
+        <HomeTodayCard origin-session-key="main" />
+      </div>
+      <div class="flex flex-1 flex-col justify-center py-4 sm:py-8">
+        <ChatEmptyState :orb-state="orbState" :level="voiceLevel" :agent-name="agentName" :agent-id="baseAgent" :user-name="userName" @pick="pick">
+          <template #extras>
+            <div class="mt-5 flex max-w-xl flex-wrap justify-center gap-2">
+              <button type="button" class="press inline-flex h-10 items-center gap-1.5 rounded-pill border border-line bg-surface/70 px-3.5 text-[13.5px] text-muted hover:border-line-strong hover:text-fg" @click="openThemed">
+                <Icon name="lucide:sparkles" class="size-4" aria-hidden="true" />New themed chat
+              </button>
+              <button type="button" class="press inline-flex h-10 items-center gap-1.5 rounded-pill border border-line bg-surface/70 px-3.5 text-[13.5px] text-muted hover:border-line-strong hover:text-fg" @click="openRoutine">
+                <Icon name="lucide:alarm-clock" class="size-4" aria-hidden="true" />Weekly routine
+              </button>
+              <button type="button" class="press inline-flex h-10 items-center gap-1.5 rounded-pill border border-line bg-surface/70 px-3.5 text-[13.5px] text-muted hover:border-line-strong hover:text-fg" @click="reminderOpen = true">
+                <Icon name="lucide:bell-ring" class="size-4" aria-hidden="true" />Remind me
+              </button>
+              <button type="button" class="press inline-flex h-10 items-center gap-1.5 rounded-pill border border-line bg-surface/70 px-3.5 text-[13.5px] text-muted hover:border-line-strong hover:text-fg" @click="openProject">
+                <Icon name="lucide:folder-kanban" class="size-4" aria-hidden="true" />New project
+              </button>
+            </div>
+          </template>
+        </ChatEmptyState>
+      </div>
     </div>
     <div class="mx-auto w-full max-w-3xl shrink-0 px-3 pb-3 sm:px-6 sm:pb-6">
       <ChatComposer
@@ -299,5 +310,7 @@ function command(action: string) {
         <UiButton variant="solid" icon="lucide:folder-kanban" :loading="savingProject" :disabled="!projectDraft.label.trim()" @click="createProject">Create project</UiButton>
       </div>
     </UiSheet>
+
+    <ReminderSheet v-model:open="reminderOpen" origin-session-key="main" :prefill="text" />
   </div>
 </template>

@@ -11,6 +11,9 @@ import {
   getRoutineOrigin, isUnsupportedTargetError, namedTarget, namedTargetName, newRoutineSessionName,
   setRoutineOrigin, stripOriginDelivery, targetKind, targetLabel, targetSessionKey, withOriginDelivery,
 } from '~/utils/routineDelivery'
+import { BRIEFING_NAME, buildBriefingPrompt } from '~/utils/briefing'
+import { browserTimezone } from '~/utils/reminderParse'
+import ReminderUpcoming from '~/components/reminders/ReminderUpcoming.vue'
 
 const route = useRoute()
 const originSessionKey = computed(() => (typeof route.query.session === 'string' ? route.query.session : ''))
@@ -124,6 +127,18 @@ function presetFromExpr(expr: string): string {
 function newJob() {
   form.value = emptyForm()
   formError.value = ''
+}
+function fillBriefingTemplate() {
+  if (!form.value) return
+  form.value.name = BRIEFING_NAME
+  form.value.schedKind = 'cron'
+  form.value.preset = 'daily'
+  form.value.time = '09:00'
+  form.value.tz = browserTimezone()
+  form.value.payloadKind = 'agentTurn'
+  form.value.message = buildBriefingPrompt()
+  form.value.sessionTarget = 'routine'
+  form.value.deleteAfterRun = false
 }
 function editJob(job: CronJob) {
   form.value = formFromJob(job)
@@ -377,6 +392,10 @@ watch(tab, (v) => {
         <span v-if="status.nextRunAtMs" class="ml-auto text-[13px] text-faint">next {{ formatWhen(status.nextRunAtMs) }}</span>
       </div>
 
+      <UiSection title="Upcoming" description="One-time reminders fire once, then remove themselves. Snooze or cancel here.">
+        <ReminderUpcoming :jobs="jobs" :heading="false" @changed="refresh()" />
+      </UiSection>
+
       <div v-if="loading && !jobs.length" class="flex flex-col gap-3">
         <UiSkeleton v-for="i in 4" :key="i" class="h-16" />
       </div>
@@ -506,6 +525,15 @@ watch(tab, (v) => {
     <!-- Create / edit sheet -->
     <UiSheet v-model:open="sheetOpen" :title="form?.id ? 'Edit routine' : 'New routine'" description="When should it run, and what should it say?">
       <form v-if="form" id="routine-form" class="flex flex-col gap-4" @submit.prevent="saveJob">
+        <div v-if="!form.id" class="flex justify-end">
+          <button
+            type="button"
+            class="press inline-flex items-center gap-1.5 rounded-pill border border-line bg-surface-2 px-3 py-1.5 text-[12px] font-medium text-muted transition-colors hover:border-line-strong hover:text-fg"
+            @click="fillBriefingTemplate"
+          >
+            <Icon name="lucide:sunrise" class="size-3.5 text-accent" aria-hidden="true" />Morning briefing template
+          </button>
+        </div>
         <UiField label="Name" required>
           <UiInput v-model="form.name" placeholder="e.g. Morning briefing" autofocus />
         </UiField>

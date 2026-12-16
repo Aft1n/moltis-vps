@@ -67,6 +67,15 @@ async function check() {
       </UiCard>
     </UiSection>
 
+    <UiSection title="Setup" description="Revisit what your assistant knows about you and your morning briefing.">
+      <UiCard>
+        <div class="flex flex-wrap items-center gap-3">
+          <UiButton icon="lucide:sparkles" to="/welcome">Run setup again</UiButton>
+          <span class="text-[13px] text-muted">Nothing changes until you finish; every step can be skipped.</span>
+        </div>
+      </UiCard>
+    </UiSection>
+
     <UiSection title="Links" description="Docs, source and release notes.">
       <UiCard :padded="false">
         <div class="divide-y divide-line">

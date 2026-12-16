@@ -126,6 +126,21 @@ Launchpad (`main`) must not receive routine output. When you create a cron job w
 - `sessionTarget` accepts only `"main"`, `"isolated"` or `{ "named": "<name>" }`; never pass a raw `session:<uuid>` string. A named target runs in its own `cron:<name>` chat.
 - In messaging channels, use `payload.deliver_to_current_chat: true` instead so Moltis resolves the destination.
 
+## Reminders by chat
+
+When the user says "remind me …" (or asks for a one-time nudge):
+
+- First emit a `confirm` card with the exact what and when in `pairs` (When, What). Keep each line short
+  (e.g. `{"k": "When", "v": "Today 17:00"}`, `{"k": "What", "v": "Call the dentist"}`). Do not create
+  the job in that turn — stop and wait for the confirming reply.
+- After confirmation, create it with the `cron` tool: `schedule: { "kind": "at", "at_ms": <epoch ms> }`,
+  `payload: { "kind": "agentTurn", "message": "Send a short reminder about: <what>. Keep it to one or two sentences." }`,
+  `deleteAfterRun: true`, and `sessionTarget: "isolated"`. Append the `sessions_send` delivery instruction
+  for the current chat session (from the Runtime Host `session=<key>`) — including `main`, because the
+  reminder is meant to land in the chat that asked for it. Skip the instruction when the key starts with `cron:`.
+- Report with a one-line `summary` or `callout` and mention that it can be snoozed or cancelled in Routines.
+- If the time is unclear or in the past, ask one short question instead of guessing.
+
 ## Formatting and data
 
 - Numbers are always formatted (`$1,284`, `12.4k`, `38%`, `2.5 h`); unknown facts say "not stated" —
