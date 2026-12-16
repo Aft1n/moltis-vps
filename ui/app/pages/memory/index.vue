@@ -202,6 +202,8 @@ function setExtract(v: boolean) {
         </UiCard>
       </UiSection>
 
+      <MemoryTimeline />
+
       <MemoryFiles />
     </template>
 

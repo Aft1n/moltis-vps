@@ -14,6 +14,7 @@ const emit = defineEmits<{
   rate: [signal: 'positive' | 'negative']; image: [url: string, all?: Media[]]; action: [text: string]
   cancelQueued: []
   quote: [text: string, kind: 'reply' | 'ask' | 'memory']
+  card: [text: string]
 }>()
 
 const crew = useCrew()
@@ -190,6 +191,7 @@ const actions = computed(() => {
     a.push({ label: 'Ask about this', icon: 'lucide:messages-square', onSelect: sidechatSelection })
     a.push({ label: 'Read selected text', icon: 'lucide:volume-2', onSelect: speakSelection })
     a.push({ label: 'Copy', icon: 'lucide:copy', onSelect: () => void navigator.clipboard?.writeText(quoted.value) })
+    a.push({ label: 'Copy as card', icon: 'lucide:image', onSelect: () => emit('card', quoted.value) })
   }
   if (canSplit.value) a.push({ label: 'Split chat from here', icon: 'lucide:split', onSelect: () => emit('split') })
   if (canRewind.value) a.push({ label: props.busy ? 'Stop & rewind' : 'Rewind', icon: 'lucide:history', hint: props.busy ? 'stops reply' : undefined, onSelect: () => emit('rewind') })
@@ -305,6 +307,7 @@ function openImage(url: string, all?: Media[]) {
       </div>
       <div v-if="!msg.streaming && displayText" :class="['-ml-2 flex min-h-9 flex-wrap items-center gap-0.5 transition-opacity', variantSet && variantSet.variants.length > 1 ? 'opacity-100' : 'opacity-100 sm:opacity-0 sm:group-focus-within:opacity-100 sm:group-hover:opacity-100']">
         <UiCopy :value="visibleText()" label="Copy reply" />
+        <UiIconButton icon="lucide:brain" label="Save to memory" size="sm" class="!size-8" @click="emit('quote', visibleText().trim(), 'memory')" />
         <UiIconButton icon="lucide:volume-2" label="Read aloud" size="sm" class="!size-8" @click="emit('speak')" />
         <UiIconButton v-if="canRetry" icon="lucide:rotate-ccw" label="Try again" size="sm" class="!size-8" @click="emit('retry')" />
         <div v-if="variantSet && variantSet.variants.length > 1" class="mx-1 flex shrink-0 items-center gap-0.5 rounded-pill border border-line bg-surface-2/60 px-0.5" role="group" aria-label="Answer variants">
@@ -354,6 +357,7 @@ function openImage(url: string, all?: Media[]) {
           { label: 'Ask a follow-up in main chat', hint: 'main chat', icon: 'lucide:message-circle-question', onSelect: () => emit('quote', popText, 'ask') },
           { label: 'Reply with quote', hint: 'main chat', icon: 'lucide:quote', onSelect: () => emit('quote', popText, 'reply') },
           { label: 'Save to memory', icon: 'lucide:brain', onSelect: () => emit('quote', popText, 'memory') },
+          { label: 'Copy as card', icon: 'lucide:image', onSelect: () => { emit('card', popText); closePopover() } },
           { label: 'Ask about this', icon: 'lucide:messages-square', onSelect: sidechatSelection },
         ]"
         label="More selected text actions"

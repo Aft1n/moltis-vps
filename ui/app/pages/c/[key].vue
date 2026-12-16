@@ -5,6 +5,7 @@ import { useProjects } from '~/api/projects'
 import { useRoutines, cronExpr, SCHEDULE_PRESETS, TIMED_PRESETS } from '~/api/routines'
 import { useModels, parseModelId, withReasoning } from '~/api/models'
 import { useSessions } from '~/api/sessions'
+import { useMemory } from '~/api/memory'
 import { errMsg } from '~/api/shared'
 import { deriveActivity, deriveArtifacts } from '~/utils/activity'
 import { retainedHasMedia, rewindConfirmText, rewindPatch, rewindPlan, rewindPoint, undoForkPoint } from '~/utils/rewind'
@@ -17,6 +18,7 @@ import { useGenResolved } from '~/composables/useGenResolved'
 import { useChatAction } from '~/composables/useChatAction'
 import { promptFromQuery, stripPromptQuery } from '~/utils/chatAction'
 import ReminderSheet from '~/components/reminders/ReminderSheet.vue'
+import { copyTextAsCard } from '~/utils/shareCard'
 
 const route = useRoute()
 const chat = useChatStore()
@@ -25,6 +27,7 @@ const toast = useToast()
 const { confirm } = useConfirm()
 const { choices } = useModels()
 const sessions = useSessions()
+const memory = useMemory()
 const variants = useVariantsStore()
 
 const key = computed(() => decodeURIComponent(String(route.params.key ?? 'main')))
@@ -240,11 +243,48 @@ function applyModel(base: string | null, e: string) {
   chat.setModel(base ? withReasoning(base, e) : '', key.value).catch((err) => toast.error("Couldn't switch model", errMsg(err)))
 }
 
+/** Explicit "Save to memory": writes the fact (with chat provenance) to the memory timeline file. */
+async function remember(raw: string) {
+  const fact = raw.trim()
+  if (!fact) return
+  try {
+    const entry = await memory.addTimelineEntry({ text: fact, chat: { key: key.value, title: title.value }, at: Date.now() })
+    toast.push({
+      title: 'Saved to memory',
+      text: fact.length > 90 ? `${fact.slice(0, 89)}…` : fact,
+      tone: 'success',
+      duration: 8000,
+      action: {
+        label: 'Undo',
+        onSelect: () => {
+          void memory.removeTimelineEntry(entry.id)
+            .then(() => toast.success('Removed from memory'))
+            .catch((e) => toast.error("Couldn't undo that", errMsg(e)))
+        },
+      },
+      link: { label: 'View memory', to: '/memory' },
+    })
+  } catch (e) {
+    toast.error("Couldn't save to memory", errMsg(e))
+  }
+}
 function quoteInto(quotedText: string, kind: 'reply' | 'ask' | 'memory') {
+  if (kind === 'memory') { void remember(quotedText); return }
   const quoted = quotedText.split('\n').map((l) => `> ${l}`).join('\n')
-  const prefix = kind === 'memory' ? `Remember this:\n\n${quoted}\n\n` : kind === 'ask' ? `${quoted}\n\nQuestion: ` : `${quoted}\n\n`
+  const prefix = kind === 'ask' ? `${quoted}\n\nQuestion: ` : `${quoted}\n\n`
   text.value = prefix + text.value
   nextTick(() => composer.value?.focus?.())
+}
+async function copyCard(raw: string) {
+  const body = (raw ?? '').trim()
+  if (!body) return
+  try {
+    const outcome = await copyTextAsCard(body, { title: title.value, subtitle: agentName.value })
+    if (outcome === 'copied') toast.success('Card copied', 'Pasted as an image.')
+    else toast.success('Card downloaded', 'Clipboard images are unavailable here, so it was saved as a PNG.')
+  } catch (e) {
+    toast.error("Couldn't make a card", errMsg(e))
+  }
 }
 const action = useChatAction()
 async function quickSend(text: string) {
@@ -624,6 +664,7 @@ const menu = computed(() => [
   { label: 'Share privately', icon: 'lucide:lock', onSelect: () => shareChat('private') },
   { label: 'Summarise to save memory', icon: 'lucide:shrink', onSelect: () => run("Couldn't compact", () => chat.compact()) },
   { label: 'Export as Markdown', icon: 'lucide:download', onSelect: exportChat },
+  { label: 'Export as PDF', icon: 'lucide:printer', onSelect: () => navigateTo({ path: `/export/${encodeURIComponent(key.value)}`, query: { print: '1' } }) },
   'divider' as const,
   { label: 'Clear messages', icon: 'lucide:eraser', danger: true, onSelect: clearChat },
   ...(key.value !== 'main' ? [{ label: 'Delete chat', icon: 'lucide:trash-2', danger: true, onSelect: deleteChat }] : []),
@@ -804,6 +845,7 @@ function openImage(url: string, all?: { url: string; name?: string }[]) {
       @cancel-queued="(m) => chat.cancelOutbox(m.outboxId!)"
           @action="quickSend"
           @quote="quoteInto"
+          @card="copyCard"
     />
 
     <div class="mx-auto w-full max-w-3xl shrink-0 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-5">
