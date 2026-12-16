@@ -596,7 +596,7 @@ function openImage(url: string, all?: { url: string; name?: string }[]) {
         <template #action><UiButton icon="lucide:rotate-ccw" @click="chat.reload()">Try again</UiButton></template>
       </UiEmpty>
     </div>
-    <div v-else-if="empty" class="dot-grid bg-aura scroll-y flex flex-1 flex-col justify-center py-8">
+    <div v-else-if="empty" class="scroll-y flex flex-1 flex-col justify-center py-8">
       <ChatEmptyState :orb-state="voiceState === 'recording' ? 'listening' : 'idle'" :level="voiceLevel" :agent-name="agentName" :agent-id="crew.sessionAgentId(key)" :user-name="(conn.identity as { user_name?: string }).user_name" @pick="(s) => { text = s; composer?.focus() }" />
     </div>
     <ChatMessageList
