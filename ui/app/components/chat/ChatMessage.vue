@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { ChatMessage } from '~/api/chat'
 import { crewColor } from '~/utils/crew'
+import { detectRoutinePrompt, onRoutineOriginsChange } from '~/utils/routineDelivery'
 
 interface Media { url: string; name?: string }
 // `agentEmoji` is still accepted from older callers but no longer drawn: the speaker is the crew avatar.
@@ -14,6 +15,15 @@ const emit = defineEmits<{
 }>()
 
 const crew = useCrew()
+const originsRev = ref(0)
+const stopOrigins = onRoutineOriginsChange(() => { originsRev.value++ })
+onBeforeUnmount(stopOrigins)
+// Derive from current origin metadata so cached/old messages and late cron.list sync still fold correctly.
+const routinePrompt = computed(() => {
+  void originsRev.value
+  if (props.msg.role !== 'user') return null
+  return detectRoutinePrompt(props.msg.text, props.sessionKey) ?? props.msg.routinePrompt ?? null
+})
 const speakerId = computed(() => props.agentId || crew.attribute(props.sessionKey, props.msg.createdAt))
 const speaker = computed(() => crew.byId(speakerId.value))
 const speakerName = computed(() => speaker.value?.name || speakerId.value)
@@ -179,11 +189,11 @@ function openImage(url: string, all?: Media[]) {
 
 <template>
   <!-- cron-injected task prompt / sessions_send report: one tiny folded row -->
-  <div v-if="msg.role === 'user' && msg.routinePrompt" class="sm:pl-11">
+  <div v-if="msg.role === 'user' && routinePrompt" class="sm:pl-11">
     <details class="group/routine rounded-xl border border-line bg-surface-2/40 px-3 py-1.5 text-[12px] text-faint">
       <summary class="flex cursor-pointer list-none items-center gap-1.5 select-none [&::-webkit-details-marker]:hidden">
         <Icon name="lucide:repeat" class="size-3.5 shrink-0 text-accent" aria-hidden="true" />
-        <span class="min-w-0 truncate">Routine ran · {{ msg.routinePrompt.routineName || 'Routine' }} · {{ time }}</span>
+        <span class="min-w-0 truncate">Routine ran · {{ routinePrompt.routineName || 'Routine' }} · {{ time }}</span>
         <Icon name="lucide:chevron-down" class="ml-auto size-3 shrink-0 transition-transform group-open/routine:rotate-180" aria-hidden="true" />
       </summary>
       <div class="mt-1.5 max-h-64 overflow-y-auto border-t border-line pt-1.5 text-[12px] leading-relaxed whitespace-pre-wrap text-muted">{{ msg.text }}</div>

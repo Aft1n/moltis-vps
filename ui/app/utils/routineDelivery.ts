@@ -16,6 +16,8 @@ export interface RoutineOrigin {
   targetSessionKey?: string | null
   /** Normalized start of the routine prompt, used to fold old systemEvent injections with no marker. */
   promptHead?: string
+  /** Normalized full-prompt hash for matching legacy systemEvent injections. */
+  promptHash?: string
   updatedAt?: number
 }
 
@@ -173,6 +175,7 @@ export function readRoutineOrigins(storage: StorageLike | null = defaultStorage(
         ...(typeof o.routineName === 'string' ? { routineName: o.routineName } : {}),
         ...(typeof o.targetSessionKey === 'string' || o.targetSessionKey === null ? { targetSessionKey: o.targetSessionKey } : {}),
         ...(typeof o.promptHead === 'string' ? { promptHead: o.promptHead } : {}),
+        ...(typeof o.promptHash === 'string' ? { promptHash: o.promptHash } : {}),
         ...(typeof o.updatedAt === 'number' ? { updatedAt: o.updatedAt } : {}),
       }
     }
@@ -182,9 +185,20 @@ export function readRoutineOrigins(storage: StorageLike | null = defaultStorage(
   }
 }
 
+const originListeners = new Set<() => void>()
+
+/** Re-render hook for views that derive folded routine prompts from localStorage metadata. */
+export function onRoutineOriginsChange(fn: () => void): () => void {
+  originListeners.add(fn)
+  return () => { originListeners.delete(fn) }
+}
+
 export function writeRoutineOrigins(map: RoutineOriginMap, storage: StorageLike | null = defaultStorage()): void {
   if (!storage) return
-  try { storage.setItem(ROUTINE_ORIGINS_KEY, JSON.stringify(map)) } catch { /* private mode / quota */ }
+  try {
+    storage.setItem(ROUTINE_ORIGINS_KEY, JSON.stringify(map))
+    for (const fn of originListeners) fn()
+  } catch { /* private mode / quota */ }
 }
 
 export function getRoutineOrigin(jobId: string, storage: StorageLike | null = defaultStorage()): RoutineOrigin | null {
@@ -235,6 +249,22 @@ export function routinePromptHead(prompt: string | undefined): string {
   return stripOriginDelivery(prompt || '').replace(/\s+/g, ' ').trim().slice(0, 120)
 }
 
+function normalizedPromptText(prompt: string | undefined): string {
+  const noFrom = (prompt || '').replace(/^\s*\[From:[^\]]+\]\s*/i, '')
+  return stripOriginDelivery(noFrom).replace(/\s+/g, ' ').trim().toLowerCase()
+}
+
+/** Stable FNV-1a hash of the normalized routine prompt (base text without our delivery marker). */
+export function routinePromptHash(prompt: string | undefined): string {
+  const text = normalizedPromptText(prompt)
+  let hash = 0x811c9dc5
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i)
+    hash = Math.imul(hash, 0x01000193)
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0')
+}
+
 /** Rebuild/refresh `moltis:routine-origins` from cron jobs so RPC-retargeted routines link to their origin chat. */
 export function syncRoutineOriginsFromJobs(jobs: readonly RoutineJobLike[], storage: StorageLike | null = defaultStorage()): RoutineOriginMap {
   const map = readRoutineOrigins(storage)
@@ -249,22 +279,47 @@ export function syncRoutineOriginsFromJobs(jobs: readonly RoutineJobLike[], stor
     const originSessionKey = parsedOrigin || ''
     const targetSessionKeyValue = targetSessionKey(job.sessionTarget)
     const promptHead = routinePromptHead(prompt)
+    const promptHash = routinePromptHash(prompt)
     const prev = map[job.id]
     if (prev?.originSessionKey === originSessionKey
       && prev.routineName === job.name
       && prev.targetSessionKey === targetSessionKeyValue
-      && prev.promptHead === promptHead) continue
+      && prev.promptHead === promptHead
+      && prev.promptHash === promptHash) continue
     map[job.id] = {
       originSessionKey,
       ...(job.name ? { routineName: job.name } : {}),
       targetSessionKey: targetSessionKeyValue,
       ...(promptHead ? { promptHead } : {}),
+      ...(promptHash ? { promptHash } : {}),
       updatedAt: Date.now(),
     }
     changed = true
   }
   if (changed) writeRoutineOrigins(map, storage)
   return map
+}
+
+function matchOriginPrompt(text: string, origins: RoutineOrigin[]): RoutineOrigin | undefined {
+  const normalized = normalizedPromptText(text)
+  if (!normalized) return undefined
+  const hash = routinePromptHash(text)
+  const head = normalized.slice(0, 80)
+  return origins.find((o) => {
+    if (o.promptHash && o.promptHash === hash) return true
+    const storedHead = (o.promptHead || '').replace(/\s+/g, ' ').trim().toLowerCase().slice(0, 80)
+    return storedHead.length >= 24 && (normalized.startsWith(storedHead) || normalized.includes(storedHead) || head.startsWith(storedHead))
+  })
+}
+
+/** True when the text is a routine task prompt (legacy systemEvent or marked) rather than a report. */
+export function isRoutinePromptText(text: string | undefined, storage: StorageLike | null = defaultStorage()): boolean {
+  const raw = text || ''
+  const trimmed = raw.trim()
+  if (!trimmed) return false
+  if (raw.includes('Routine delivery (internal)') || /sessions_send tool with key/i.test(raw)) return true
+  if (/^Events occurred since your last check\./.test(trimmed) || /\[cron:[^\]]+\]/.test(trimmed) || /Cron job fired \[cron:/i.test(trimmed)) return true
+  return !!matchOriginPrompt(trimmed, Object.values(readRoutineOrigins(storage)))
 }
 
 /** Detect a cron-injected user message (task prompt or sessions_send report) that should be folded in chat. */
@@ -278,20 +333,35 @@ export function detectRoutinePrompt(text: string | undefined, sessionKey: string
   if (reportBody.startsWith('Routine report:') || reportBody.startsWith(ROUTINE_REPORT_PREFIX.trim())) {
     return { kind: 'report', routineName: origins.find((o) => o.originSessionKey === sessionKey)?.routineName || sessionName() }
   }
-  if (raw.includes('Routine delivery (internal)') || /sessions_send tool with key/i.test(raw)) {
-    return { kind: 'prompt', routineName: sessionName() }
+  // sessions_send from a routine/agent into a recorded origin chat (older runs lacked the Routine report prefix).
+  if (trimmed.startsWith('[From:') && origins.some((o) => o.originSessionKey === sessionKey)) {
+    return { kind: 'report', routineName: origins.find((o) => o.originSessionKey === sessionKey)?.routineName }
   }
-  if (/^Events occurred since your last check\./.test(trimmed) || /\[cron:[^\]]+\]/.test(trimmed) || /Cron job fired \[cron:/i.test(trimmed)) {
-    return { kind: 'prompt', routineName: sessionName() }
-  }
+  if (isRoutinePromptText(trimmed, storage)) return { kind: 'prompt', routineName: sessionName() }
+  // Hidden cron sessions only ever receive injected prompts/reports; fold long legacy prompts too.
   if (isRoutineSessionKey(sessionKey)) return { kind: 'prompt', routineName: sessionName() }
-  const flat = trimmed.replace(/\s+/g, ' ')
-  const match = origins.find((o) => {
-    const head = (o.promptHead || '').slice(0, 80)
-    return head.length >= 24 && (flat.startsWith(head) || flat.includes(head))
-  })
-  if (match) return { kind: 'prompt', routineName: match.routineName }
+  // Legacy systemEvent injections in Launchpad: match against synced cron prompt hashes/heads.
+  if (sessionKey === 'main') {
+    const match = matchOriginPrompt(trimmed, origins)
+    if (match) return { kind: 'prompt', routineName: match.routineName }
+  }
   return null
+}
+
+/** Re-derive folded-prompt flags (used when reading cached IndexedDB history and after origin sync). */
+export function rederiveRoutinePrompts<T extends { role: string; text?: string; routinePrompt?: RoutinePromptInfo }>(messages: readonly T[], sessionKey: string, storage: StorageLike | null = defaultStorage()): T[] {
+  return messages.map((m) => {
+    if (m.role !== 'user') return m
+    const routine = detectRoutinePrompt(m.text, sessionKey, storage)
+    if (routine) {
+      if (m.routinePrompt?.kind === routine.kind && m.routinePrompt?.routineName === routine.routineName) return m
+      return { ...m, routinePrompt: routine }
+    }
+    if (!m.routinePrompt) return m
+    const copy = { ...m }
+    delete copy.routinePrompt
+    return copy
+  })
 }
 
 export function stripOriginDelivery(prompt: string): string {
@@ -326,6 +396,7 @@ export function planRoutineCreation(input: {
       routineName: input.name,
       targetSessionKey: `cron:${sessionName}`,
       promptHead: routinePromptHead(input.prompt),
+      promptHash: routinePromptHash(input.prompt),
       updatedAt: Date.now(),
     },
   }
@@ -359,6 +430,7 @@ export function planRetarget(job: RoutineJobLike, originSessionKey: string, opts
       routineName: job.name,
       targetSessionKey: `cron:${sessionName}`,
       promptHead: routinePromptHead(base),
+      promptHash: routinePromptHash(base),
       updatedAt: Date.now(),
     },
   }
@@ -379,9 +451,10 @@ function stripMarkdown(text: string): string {
     .trim()
 }
 
-export function extractRoutineResult(output: string | undefined): { facts: string[]; excerpt: string; spark: number[] | null; hasUi: boolean } {
-  const text = (output || '').trim()
-  if (!text || text === 'system event injected') return { facts: [], excerpt: '', spark: null, hasUi: false }
+export function extractRoutineResult(output: string | undefined, storage: StorageLike | null = defaultStorage()): { facts: string[]; excerpt: string; spark: number[] | null; hasUi: boolean } {
+  const raw = (output || '').trim()
+  if (!raw || raw === 'system event injected' || isRoutinePromptText(raw, storage)) return { facts: [], excerpt: '', spark: null, hasUi: false }
+  const text = raw.replace(/^\[From:[^\]]+\]\s*/i, '').trim()
   const facts: string[] = []
   const push = (fact: string) => {
     const clean = cleanFact(fact)

@@ -2,11 +2,11 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   ROUTINE_ORIGINS_KEY, detectRoutinePrompt, extractRoutineResult, getRoutineOrigin, isMainRoutine,
-  isRoutineActivity, isRoutineOriginSessionKey, isRoutineSessionKey,
+  isRoutineActivity, isRoutineOriginSessionKey, isRoutinePromptText, isRoutineSessionKey,
   namedTarget, namedTargetName, newRoutineSessionName, parseRoutineOriginFromPrompt, planRetarget,
-  planRoutineCreation, readRoutineOrigins, routineSlug, setRoutineOrigin, stripOriginDelivery,
-  summarizeRoutineRun, syncRoutineOriginsFromJobs, targetKind, targetLabel, targetSessionKey,
-  withOriginDelivery,
+  planRoutineCreation, readRoutineOrigins, rederiveRoutinePrompts, routinePromptHash, routineSlug,
+  setRoutineOrigin, stripOriginDelivery, summarizeRoutineRun, syncRoutineOriginsFromJobs, targetKind,
+  targetLabel, targetSessionKey, withOriginDelivery,
 } from './routineDelivery.ts'
 import { buildRecap } from './ephemeral.ts'
 
@@ -102,6 +102,7 @@ test('origin sync parses RPC-retargeted job text and rebuilds metadata', () => {
   assert.equal(map['job-rpc']?.originSessionKey, 'session:93750355-0a76-4aa0-b7fb-2e1153669560')
   assert.equal(map['job-rpc']?.targetSessionKey, 'cron:routine-solis-watertank')
   assert.equal(map['job-rpc']?.promptHead, 'Scan marketplaces.')
+  assert.equal(map['job-rpc']?.promptHash, routinePromptHash('Scan marketplaces.'))
   assert.equal(getRoutineOrigin('job-rpc', storage)?.routineName, 'Solis routine')
   assert.equal(isRoutineOriginSessionKey('session:93750355-0a76-4aa0-b7fb-2e1153669560', storage), true)
 })
@@ -132,6 +133,28 @@ test('routine prompt detection folds cron prompts, sessions_send reports and old
   assert.deepEqual(detectRoutinePrompt('anything at all', 'cron:routine-x', storage), { kind: 'prompt', routineName: undefined })
   assert.equal(detectRoutinePrompt('normal user message', origin, storage), null)
   assert.equal(detectRoutinePrompt('normal user message', 'main', storage), null)
+
+  // Real origin shape: sessions_send with a long [From: ...] context and a Routine report body.
+  const liveOriginMessage = `[From: Morning marketplace scan for Solis Grind & Infuse Compact (Typ 1018) replacement water tank]\n\nRoutine report: **Solis 1018 water-tank scan**\n\nNothing new.`
+  assert.deepEqual(detectRoutinePrompt(liveOriginMessage, origin, storage), { kind: 'report', routineName: 'Solis routine' })
+  // Older sessions_send message into a known origin without the Routine report prefix still folds.
+  assert.deepEqual(detectRoutinePrompt('[From: routine]\n\nNothing new.', origin, storage), { kind: 'report', routineName: 'Solis routine' })
+  // Legacy systemEvent in main: user role, no marker, matching by normalized hash/head.
+  assert.deepEqual(detectRoutinePrompt('  MORNING TASK:   scan the second-hand marketplaces of Europe for a tank. ', 'main', storage), { kind: 'prompt', routineName: 'Old Launchpad report' })
+  // A long prompt in a cron:* session with no marker still folds.
+  assert.deepEqual(detectRoutinePrompt('x'.repeat(600), 'cron:routine-legacy', storage), { kind: 'prompt', routineName: undefined })
+  assert.equal(isRoutinePromptText('Morning task: scan the second-hand marketplaces of Europe for a tank.', storage), true)
+  assert.equal(extractRoutineResult('Morning task: scan the second-hand marketplaces of Europe for a tank.', storage).excerpt, '')
+
+  const cached: Array<{ role: string; text: string; routinePrompt?: { kind: 'prompt' | 'report'; routineName?: string } }> = [
+    { role: 'user', text: 'Morning task: scan the second-hand marketplaces of Europe for a tank.' },
+    { role: 'user', text: 'normal user message' },
+    { role: 'assistant', text: 'answer' },
+  ]
+  const rederived = rederiveRoutinePrompts(cached, 'main', storage)
+  assert.equal(rederived[0]?.routinePrompt?.kind, 'prompt')
+  assert.equal(rederived[0]?.routinePrompt?.routineName, 'Old Launchpad report')
+  assert.equal(rederived[1]?.routinePrompt, undefined)
 
   const recap = buildRecap([
     { role: 'user', text: 'Routine report: hidden', routinePrompt: { kind: 'report' } },

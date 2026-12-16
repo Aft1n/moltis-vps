@@ -140,6 +140,15 @@ reply renders normally. Detection covers:
 Hidden rows have no rewind/split/copy context menu, and `buildRecap` skips them so Elaborate /
 ephemeral threads never see the injected prompt as user context.
 
+Legacy `systemEvent` injections (plain user messages in `main` with no marker) are matched against
+the synced cron jobs' normalized prompt hash and head (`promptHash`/`promptHead` stored in
+`moltis:routine-origins` on every `cron.list` refresh). `ChatMessage.vue` also derives the folded
+state at render time from current origin metadata, so cached or late-synced messages fold without
+waiting for a reload. The IndexedDB chat cache is versioned (`chat:v2:<key>`), stores raw messages
+without routine flags, and re-derives them on hydrate/merge (schema bump discards pre-fix copies).
+Launchpad card excerpts pass through `isRoutinePromptText` and are stripped of `[From: ...]`
+prefixes, so prompts cannot leak into cards; the side panel list shows only routine name + schedule.
+
 ## Routine activity in the sidebar
 
 - `chat` events in a `cron:*` session, or incoming messages (no client `seq`) in a session recorded

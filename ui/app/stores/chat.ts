@@ -28,7 +28,7 @@ import { rewindPoint } from '~/utils/rewind'
 import { isTombstoned, readTombstones, tombstoneKeys } from '~/utils/sessionTombstones'
 import {
   canDeliverToOrigin, detectRoutinePrompt, getRoutineOrigin, isRoutineActivity, isRoutineOriginSessionKey,
-  isRoutineSessionKey, ROUTINE_REPORT_PREFIX, syncRoutineOriginsFromJobs,
+  isRoutineSessionKey, rederiveRoutinePrompts, ROUTINE_REPORT_PREFIX, syncRoutineOriginsFromJobs,
 } from '~/utils/routineDelivery'
 
 const MODEL_KEY = 'molt-ui:model'
@@ -38,7 +38,9 @@ const COMPACT_DEBOUNCE_MS = 500
 // Offline cache: 400 messages per session, newest 40 sessions overall.
 const CHAT_CACHE_CAP = 400
 const CHAT_CACHE_KEYS = 40
-const CHAT_KEYS_INDEX = 'chat-keys'
+// Bump when message derivation changes (e.g. folded routine prompt detection) to discard stale cached shapes.
+const CHAT_CACHE_VERSION = 'v2'
+const CHAT_KEYS_INDEX = `chat-keys-${CHAT_CACHE_VERSION}`
 // Launchpad ("entry") chat hygiene: compact when it is 70% full, digest every 20 user messages.
 const ENTRY_COMPACT_PCT = 70
 const ENTRY_COMPACT_WINDOW_MS = 10 * 60_000
@@ -259,7 +261,7 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   // ── offline cache ──────────────────────────────────────────
-  const chatCacheKey = (key: string) => `chat:${key}`
+  const chatCacheKey = (key: string) => `chat:${CHAT_CACHE_VERSION}:${key}`
 
   function chatCacheKeys(): string[] {
     return loadSync<string[]>(CHAT_KEYS_INDEX) ?? []
@@ -267,23 +269,28 @@ export const useChatStore = defineStore('chat', () => {
 
   /** Remember the newest N session keys and evict the rest, so the cache cannot grow forever. */
   function touchChatCacheKey(key: string) {
-    if (isTombstoned(key, readTombstones())) { void cacheDel(chatCacheKey(key)); return }
     const keys = chatCacheKeys().filter((k) => k !== key)
     keys.push(key)
     for (const k of keys.slice(0, Math.max(0, keys.length - CHAT_CACHE_KEYS))) void cacheDel(chatCacheKey(k))
     saveSync(CHAT_KEYS_INDEX, keys.slice(-CHAT_CACHE_KEYS))
   }
 
-  async function persistChat(key: string) {
-    const v = views[key]
-    if (!v?.loaded) return
-    const messages = v.messages.slice(-CHAT_CACHE_CAP).map((m) => {
+  /** Cache stores raw messages only; routine prompt flags are re-derived on load so they never go stale. */
+  function cacheSafeMessages(messages: ChatMessage[]): ChatMessage[] {
+    return messages.map((m) => {
+      if (!m.routinePrompt && !m.streaming && !m.pending) return m
       const copy = { ...m }
       delete copy.streaming
       delete copy.pending
+      delete copy.routinePrompt
       return copy
     })
-    await cacheSet(chatCacheKey(key), { messages })
+  }
+
+  async function persistChat(key: string) {
+    const v = views[key]
+    if (!v?.loaded) return
+    await cacheSet(chatCacheKey(key), { messages: cacheSafeMessages(v.messages.slice(-CHAT_CACHE_CAP)) })
     touchChatCacheKey(key)
   }
 
@@ -292,7 +299,7 @@ export const useChatStore = defineStore('chat', () => {
     clearTimeout(cacheTimers.get(key))
     cacheTimers.set(key, setTimeout(() => {
       cacheTimers.delete(key)
-      if (!isTombstoned(key, readTombstones())) void persistChat(key)
+      void persistChat(key)
     }, 300))
   }
 
@@ -301,10 +308,10 @@ export const useChatStore = defineStore('chat', () => {
     const v = viewOf(key)
     if (v.loaded) return v.cached === true
     if (isTombstoned(key, readTombstones())) return false
-    const env = await cacheGet<{ messages: ChatMessage[] }>(chatCacheKey(key))
+    const env = await cacheGet<{ v?: number; messages: ChatMessage[] }>(chatCacheKey(key))
     const cached = env?.data.messages
     if (!cached?.length) return false
-    v.messages = cached.map((m) => ({ ...m, streaming: false, pending: false }))
+    v.messages = rederiveRoutinePrompts(cached.map((m) => ({ ...m, streaming: false, pending: false })), key)
     v.loaded = true
     v.historyLoaded = false
     v.cached = true
@@ -359,8 +366,8 @@ export const useChatStore = defineStore('chat', () => {
         const page = await fetchHistory(key, { limit: 120 })
         const loaded = historyToMessages(page.history, key)
         const env = await cacheGet<{ messages: ChatMessage[] }>(chatCacheKey(key))
-        const merged = mergeMessages(loaded, env?.data.messages ?? [])
-        await cacheSet(chatCacheKey(key), { messages: merged.slice(-CHAT_CACHE_CAP) })
+        const merged = rederiveRoutinePrompts(mergeMessages(loaded, env?.data.messages ?? []), key)
+        await cacheSet(chatCacheKey(key), { messages: cacheSafeMessages(merged.slice(-CHAT_CACHE_CAP)) })
         touchChatCacheKey(key)
       } catch { /* a prefetch failure must not surface */ }
       if (gen === prefetchGen) prefetchHandle = idle(step)
@@ -415,7 +422,7 @@ export const useChatStore = defineStore('chat', () => {
       (m.role === 'user' && m.historyIndex === undefined && m.runId && !loadedRuns.has(m.runId) && !m.failed),
     )
     // Reconcile instead of blanking: cached messages the server dropped remain until an explicit delete.
-    v.messages = opts.replace ? [...loaded, ...live] : mergeMessages(loaded, previous)
+    v.messages = rederiveRoutinePrompts(opts.replace ? [...loaded, ...live] : mergeMessages(loaded, previous), key)
     v.queue = v.queue.filter((m) => (m.seq ?? 0) > maxSeq)
     v.hasMore = page.hasMore
     v.nextCursor = page.nextCursor
@@ -438,7 +445,7 @@ export const useChatStore = defineStore('chat', () => {
     try {
       const page = await fetchHistory(v.key, { cursor: v.nextCursor })
       const have = new Set(v.messages.map((m) => m.historyIndex).filter((i) => i !== undefined))
-      const older = historyToMessages(page.history, v.key).filter((m) => m.historyIndex === undefined || !have.has(m.historyIndex))
+      const older = rederiveRoutinePrompts(historyToMessages(page.history, v.key).filter((m) => m.historyIndex === undefined || !have.has(m.historyIndex)), v.key)
       v.messages.unshift(...older)
       v.hasMore = page.hasMore
       v.nextCursor = page.nextCursor
@@ -1481,7 +1488,10 @@ export const useChatStore = defineStore('chat', () => {
     if (!originsSynced) {
       originsSynced = true
       rpc('cron.list', {})
-        .then((res) => syncRoutineOriginsFromJobs(asArray(res, 'jobs')))
+        .then((res) => {
+          syncRoutineOriginsFromJobs(asArray(res, 'jobs'))
+          for (const [key, view] of Object.entries(views)) view.messages = rederiveRoutinePrompts(view.messages, key)
+        })
         .catch(() => { originsSynced = false })
     }
     syncApprovals()
