@@ -5,6 +5,7 @@ const motion = useLocalStorage<'full' | 'reduced'>('moltis-motion', 'full')
 const lean = useLocalStorage('moltis-entry-lean', true)
 const genUi = useLocalStorage<string>('moltis-genui', 'native')
 const genUiOn = ref(true)
+const officialRich = ref(false)
 const btwSync = ref(false)
 function saveBtwSync() {
   setSidechatSync(btwSync.value)
@@ -18,8 +19,15 @@ function saveGenUi() {
   } catch { /* private mode */ }
   toast.success('Rich replies updated', genUiOn.value ? 'Widgets are on.' : 'Plain text only.')
 }
+function saveOfficialRich() {
+  try { localStorage.setItem('moltis-official-rich-replies', officialRich.value ? '1' : '0') } catch { /* private mode */ }
+  toast.success(officialRich.value ? 'Official rich replies on' : 'Official rich replies off', officialRich.value ? 'New messages ask Moltis for its native reply directives.' : 'Back to plain replies with our widget blocks.')
+}
 onMounted(() => {
-  try { genUiOn.value = localStorage.getItem('moltis-genui-enabled') !== '0' } catch { /* private mode */ }
+  try {
+    genUiOn.value = localStorage.getItem('moltis-genui-enabled') !== '0'
+    officialRich.value = localStorage.getItem('moltis-official-rich-replies') === '1'
+  } catch { /* private mode */ }
 })
 
 
@@ -58,6 +66,7 @@ const motionOptions = [
             { value: 'html', label: 'Sandboxed HTML artifacts (experimental)' },
           ]" @update:model-value="saveGenUi" />
         </UiField>
+        <UiSwitch v-model="officialRich" label="Official rich replies" description="Send richReplies: true with each message so Moltis v2 can emit its native reply directives. Ignored by v1 servers; off by default." @update:model-value="saveOfficialRich" />
         <UiButton size="sm" variant="soft" icon="lucide:layout-gallery" to="/ui-preview">See every block in the UI gallery</UiButton>
         <p class="text-[12.5px] leading-relaxed text-faint">Install the <strong class="text-fg">rich-replies</strong> skill in your agent so it actually uses these blocks; the skill ships with this stack.</p>
       </UiCard>

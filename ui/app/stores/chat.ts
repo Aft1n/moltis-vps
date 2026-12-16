@@ -27,6 +27,7 @@ import { dedupeAgainstServer, findOutboxBubble, markOutboxSent, outboxBubble } f
 import { rewindPoint } from '~/utils/rewind'
 
 const MODEL_KEY = 'molt-ui:model'
+const OFFICIAL_RICH_REPLIES_KEY = 'moltis-official-rich-replies'
 const MAX_UPLOAD = 25 * 1024 * 1024
 const COMPACT_DEBOUNCE_MS = 500
 // Offline cache: 400 messages per session, newest 40 sessions overall.
@@ -71,6 +72,11 @@ interface SendResponse { ok?: boolean; runId?: string; queued?: boolean; rejecte
 type SendOutcome = 'sent' | 'queued' | 'retry' | 'failed'
 
 interface FailoverRun { key: string; params: Record<string, unknown>; chain: ChainFailover; models: ModelRef[] }
+
+/** Opt-in official v2 rich-reply directives; off by default so v1 receives identical params. */
+function officialRichRepliesEnabled(): boolean {
+  try { return localStorage.getItem(OFFICIAL_RICH_REPLIES_KEY) === '1' } catch { return false }
+}
 
 function errorInfo(error: ChatPayload['error'], fallback?: string): ChatErrorInfo {
   if (typeof error === 'string') return { detail: error }
@@ -605,6 +611,7 @@ export const useChatStore = defineStore('chat', () => {
       // A remembered model that was since removed would fail the turn; let the server pick instead.
       if (chosenModel && known.length && !known.some((m: { id?: string }) => m.id === chosenModel)) chosenModel = ''
       if (chosenModel) params.model = chosenModel
+      if (officialRichRepliesEnabled()) params.richReplies = true
       if (docs.length) params._document_files = docs
       if (input.voice) {
         params._input_medium = 'voice'

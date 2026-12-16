@@ -47,6 +47,8 @@ export interface ChannelConfig {
   api_base_url?: string
   dm_policy?: string
   mention_mode?: string
+  mention_word?: string
+  mention_match?: string
   allowlist?: string[]
   operators?: string[]
   user_allowlist?: string[]
@@ -144,6 +146,7 @@ export const DM_POLICIES = [
 
 export const MENTION_MODES = [
   { value: 'mention', label: 'Only when @mentioned' },
+  { value: 'word', label: 'Only on a keyword (v2)' },
   { value: 'always', label: 'Always respond' },
   { value: 'none', label: "Don't respond in groups" },
 ]

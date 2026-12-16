@@ -254,6 +254,7 @@ async function saveHb() {
   hbSaving.value = true
   try {
     await saveHeartbeat({
+      ...heartbeat.value,
       enabled: hb.value.enabled,
       every: hb.value.every.trim() || '30m',
       model: hb.value.model || null,

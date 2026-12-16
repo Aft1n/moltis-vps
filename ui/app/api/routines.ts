@@ -61,6 +61,10 @@ export interface HeartbeatConfig {
   channel?: string | null
   to?: string | null
   active_hours?: { start?: string; end?: string; timezone?: string }
+  /** v2 per-turn tool visibility/choice; preserved on save even without dedicated fields. */
+  tool_controls?: Record<string, unknown>
+  wake_cooldown?: string
+  agent_id?: string
   sandbox_enabled?: boolean
   sandbox_image?: string | null
 }
