@@ -1,8 +1,11 @@
 <script setup lang="ts">
+import { carryPromptQuery } from '~/utils/chatAction'
+
 definePageMeta({ layout: 'blank' })
 useHead({ title: 'Welcome' })
 
 const conn = useConnection()
+const route = useRoute()
 const push = usePush()
 const install = useInstall()
 const toast = useToast()
@@ -30,7 +33,7 @@ function go(n: number) {
 }
 async function finish() {
   done.value = true
-  await navigateTo('/', { replace: true })
+  await navigateTo({ path: '/', query: carryPromptQuery(route.query) }, { replace: true })
 }
 async function enablePush() {
   try {

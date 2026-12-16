@@ -4,6 +4,7 @@ import { useSessions } from '~/api/sessions'
 import { useProjects } from '~/api/projects'
 import { useRoutines, cronExpr } from '~/api/routines'
 import { errMsg } from '~/api/shared'
+import { promptFromQuery, stripPromptQuery } from '~/utils/chatAction'
 
 useHead({ title: 'New chat' })
 const chat = useChatStore()
@@ -23,7 +24,7 @@ const baseAgent = computed(() => mentionAgent.value || crew.sessionAgentId('main
 // "New chat in this project" arrives as /?project=<id>: start a fresh session there.
 onMounted(() => {
   const pid = typeof route.query.project === 'string' ? route.query.project : ''
-  if (!pid) return
+  if (!pid || promptFromQuery(route.query)) return
   const key = `session:${crypto.randomUUID()}`
   navigateTo(`/c/${encodeURIComponent(key)}?project=${encodeURIComponent(pid)}`)
 })
@@ -38,7 +39,7 @@ const sending = ref(false)
 const composer = useTemplateRef<{ focus: () => void }>('composer')
 
 const tourDone = useLocalStorage('moltis-tour-done', false)
-onMounted(() => { if (!tourDone.value) navigateTo('/welcome') })
+onMounted(() => { if (!tourDone.value && !promptFromQuery(route.query)) navigateTo('/welcome') })
 
 // ── default-chat actions ──
 // These only exist on "/", the entry surface of the pinned Assistant chat.
@@ -165,6 +166,35 @@ function send() {
   }
   start(async (k) => { await useAgentOnce(k); await chat.send(payload) })
 }
+// `?q=` / `?prompt=` opens a fresh chat and sends its first turn once, then the chat page takes over.
+let promptTaken = ''
+async function consumePromptQuery() {
+  const prompt = promptFromQuery(route.query)
+  if (!prompt) return
+  const stamp = `${route.fullPath}|${prompt}`
+  if (promptTaken === stamp) return
+  promptTaken = stamp
+  await navigateTo({ path: '/', query: stripPromptQuery(route.query), hash: route.hash }, { replace: true })
+  if (online.value && conn.status === 'connected') {
+    await start(async (k) => { await useAgentOnce(k); await chat.send({ text: prompt, sessionKey: k }) })
+    return
+  }
+  // Offline first prompt: queue it as a fresh session and open that chat; the outbox creates it on flush.
+  const key = `session:${crypto.randomUUID()}`
+  crew.stamp(key, baseAgent.value)
+  sending.value = true
+  try {
+    const outcome = await chat.send({ text: prompt, sessionKey: key, newSession: true, agentId: mentionAgent.value || undefined })
+    if (outcome === 'failed') { toast.error("Couldn't send that", 'The message was not queued.'); return }
+    await navigateTo(`/c/${encodeURIComponent(key)}`)
+  } finally { sending.value = false }
+}
+onMounted(() => { void consumePromptQuery() })
+watch(() => route.query.q ?? route.query.prompt, () => {
+  if (!promptFromQuery(route.query)) { promptTaken = ''; return }
+  void consumePromptQuery()
+})
+
 function steer() {
   const payload = {
     text: text.value.trim(),
