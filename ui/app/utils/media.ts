@@ -13,9 +13,28 @@ export function isBroken(url: string) {
   return broken.has(url)
 }
 
-/** Images a block list can show (gallery items, and anything else carrying `images`). */
-export function blocksMedia(blocks: readonly { images?: Media[] }[]): Media[] {
-  return blocks.flatMap((b) => b.images ?? []).filter((m) => m.url)
+/** Images a block list can show: galleries plus the single-image rich cards and before/after pairs. */
+export function blocksMedia(blocks: readonly {
+  images?: Media[]
+  image?: unknown
+  title?: unknown
+  before?: { url?: unknown; label?: unknown }
+  after?: { url?: unknown; label?: unknown }
+}[]): Media[] {
+  const out: Media[] = []
+  for (const b of blocks) {
+    for (const m of b.images ?? []) if (m.url) out.push(m)
+    if (typeof b.image === 'string' && b.image) {
+      out.push({ url: b.image, ...(typeof b.title === 'string' && b.title ? { name: b.title } : {}) })
+    }
+    for (const side of [b.before, b.after]) {
+      if (typeof side?.url === 'string' && side.url) {
+        const label = typeof side.label === 'string' && side.label ? side.label : typeof b.title === 'string' ? b.title : undefined
+        out.push({ url: side.url, ...(label ? { name: label } : {}) })
+      }
+    }
+  }
+  return out
 }
 
 const MD_IMAGE = /!\[([^\]]*)\]\((?:<([^>]+)>|([^\s)]+))\)/g
