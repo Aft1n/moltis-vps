@@ -395,7 +395,10 @@ async function removeThread(t: BtwThread) {
   })
   if (!ok) return
   pending.delete(t.id)
-  if (t.serverKey) void sessions.remove(t.serverKey, { force: true }).catch(() => {})
+  if (t.serverKey) {
+    try { await sessions.remove(t.serverKey, { force: true }) }
+    catch (e) { toast.error("Couldn't delete side question", errMsg(e)) }
+  }
   threads.value = threads.value.filter((x) => x.id !== t.id)
   if (selectedId.value === t.id) selectedId.value = ''
 }
@@ -409,8 +412,14 @@ async function clearAll() {
   })
   if (!ok) return
   pending.clear()
-  for (const t of threads.value) if (t.serverKey) void sessions.remove(t.serverKey, { force: true }).catch(() => {})
+  let failed = 0
+  for (const t of threads.value) {
+    if (!t.serverKey) continue
+    try { await sessions.remove(t.serverKey, { force: true }) }
+    catch { failed++ }
+  }
   threads.value = []
+  if (failed) toast.error("Some side questions couldn't be deleted", `${failed} server cop${failed === 1 ? 'y' : 'ies'} may still exist.`)
   selectedId.value = ''
 }
 const threadMenu = computed(() => [

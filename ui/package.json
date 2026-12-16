@@ -18,6 +18,7 @@
     "test:unite": "node --test app/utils/unitedChats.test.ts",
     "test:overview": "node --test app/utils/overview.test.ts",
     "test:routines": "node --test app/utils/routineDelivery.test.ts",
+    "test:tombstones": "node --test app/utils/sessionTombstones.test.ts",
     "postinstall": "nuxt prepare"
   },
   "dependencies": {

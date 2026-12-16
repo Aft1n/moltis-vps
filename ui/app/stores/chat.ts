@@ -25,6 +25,7 @@ import { useOutbox } from '~/stores/outbox'
 import { shouldQueueSend, type OutboxFile, type OutboxItem, type OutboxOutcome } from '~/utils/outbox'
 import { dedupeAgainstServer, findOutboxBubble, markOutboxSent, outboxBubble } from '~/utils/outboxMessages'
 import { rewindPoint } from '~/utils/rewind'
+import { tombstoneKeys } from '~/utils/sessionTombstones'
 
 const MODEL_KEY = 'molt-ui:model'
 const OFFICIAL_RICH_REPLIES_KEY = 'moltis-official-rich-replies'
@@ -838,7 +839,11 @@ export const useChatStore = defineStore('chat', () => {
       await rpc('chat.send_sync', { _session_key: key, text: ENTRY_DIGEST_PROMPT }, 300_000)
     } catch { /* a failed digest must never surface as a chat error */ }
     finally {
-      await rpc('sessions.delete', { key, force: true }).catch(() => {})
+      try {
+        await rpc('sessions.delete', { key, force: true })
+        tombstoneKeys([key])
+      } catch { /* best effort: the throwaway session may not exist */ }
+      dropCache(key)
       entryDigestInFlight = false
     }
   }

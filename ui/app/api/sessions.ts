@@ -8,6 +8,7 @@ import { useMoltis } from '~/composables/useMoltis'
 import { useChatStore } from '~/stores/chat'
 import { useOutbox } from '~/stores/outbox'
 import { evictMediaCache, isSessionMediaUrl } from '~/utils/sessionMedia'
+import { mergeSessionEntries, readTombstones, tombstoneKeys } from '~/utils/sessionTombstones'
 import { applyLocalPins, callOrganize, readLocalPins, sortSessions, writeLocalPins, type OrganizeCache, type OrganizeFields } from '~/utils/sessionOrganize'
 
 export interface SessionEntry {
@@ -131,13 +132,6 @@ export function sessionTitle(entry: SessionEntry): string {
   const ch = channelOfKey(entry.key)
   if (ch) return `${ch[0]?.toUpperCase() ?? ''}${ch.slice(1)} chat`
   return 'Chat'
-}
-
-/** Server entries refresh cached ones; cached rows stay until an explicit delete event. */
-function mergeSessionEntries(cached: SessionEntry[], server: SessionEntry[]): SessionEntry[] {
-  const byKey = new Map(cached.map((e) => [e.key, e]))
-  for (const entry of server) byKey.set(entry.key, { ...byKey.get(entry.key), ...entry })
-  return [...byKey.values()].sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt))
 }
 
 export function groupByDate(items: SessionItem[], now = Date.now()): { label: string; items: SessionItem[] }[] {
@@ -274,7 +268,31 @@ export const useSessions = createSharedComposable((): SessionsState => {
     try {
       // Always include archived: the cached merge needs the server's archived flags to hide rows correctly.
       const page = await api<SessionsPage>('/api/sessions?limit=200&includeArchived=true')
-      entries.value = mergeSessionEntries(entries.value, asArray<SessionEntry>(page, 'sessions'))
+      const tombstones = readTombstones()
+      const keep = new Set<string>([
+        chat.activeKey,
+        ...outbox.items.map((i) => i.sessionKey),
+      ])
+      const authoritative = page.hasMore !== true
+      const prev = entries.value
+      const merged = mergeSessionEntries({
+        cached: prev,
+        server: asArray<SessionEntry>(page, 'sessions'),
+        tombstones,
+        keep,
+        authoritative,
+      })
+      if (authoritative) {
+        const present = new Set(merged.map((e) => e.key))
+        const dropped = prev
+          .filter((e) => e.key !== 'main' && !tombstones[e.key] && !keep.has(e.key) && !present.has(e.key))
+          .map((e) => e.key)
+        if (dropped.length) {
+          tombstoneKeys(dropped)
+          for (const key of dropped) void purgeSessionLocals(key)
+        }
+      }
+      entries.value = merged
       hasMore.value = page.hasMore ?? false
       cursor.value = page.nextCursor ?? null
       total.value = entries.value.length
@@ -300,7 +318,12 @@ export const useSessions = createSharedComposable((): SessionsState => {
     if (!hasMore.value || !cursor.value) return
     try {
       const page = await api<SessionsPage>(`/api/sessions?limit=200&cursor=${encodeURIComponent(cursor.value)}`)
-      entries.value = [...entries.value, ...asArray<SessionEntry>(page, 'sessions')]
+      entries.value = mergeSessionEntries({
+        cached: entries.value,
+        server: asArray<SessionEntry>(page, 'sessions'),
+        tombstones: readTombstones(),
+        authoritative: false,
+      })
       hasMore.value = page.hasMore ?? false
       cursor.value = page.nextCursor ?? null
       saveSync(SESSIONS_CACHE, entries.value)
@@ -344,6 +367,7 @@ export const useSessions = createSharedComposable((): SessionsState => {
       }
     } finally { purging = false }
     if (!removed.length) return
+    tombstoneKeys(removed)
     entries.value = entries.value.filter((e) => !removed.includes(e.key))
     saveSync(SESSIONS_CACHE, entries.value)
     for (const key of removed) await purgeSessionLocals(key)
@@ -403,6 +427,7 @@ export const useSessions = createSharedComposable((): SessionsState => {
 
   async function remove(key: string, opts: { force?: boolean } = {}) {
     await rpc('sessions.delete', { key, force: opts.force ?? false })
+    tombstoneKeys([key])
     entries.value = entries.value.filter((e) => e.key !== key)
     saveSync(SESSIONS_CACHE, entries.value)
     await purgeSessionLocals(key)
@@ -445,6 +470,10 @@ export const useSessions = createSharedComposable((): SessionsState => {
 
   async function clearAll(): Promise<number> {
     const res = await rpc<{ deleted?: number } | number>('sessions.clear_all')
+    const cleared = entries.value
+      .filter((e) => e.key !== 'main' && !e.channelBinding && !e.key.startsWith('cron:'))
+      .map((e) => e.key)
+    if (cleared.length) tombstoneKeys(cleared)
     for (const key of chat.chatCacheKeys()) chat.dropCache(key)
     await outbox.purgeAll().catch(() => {})
     await evictMediaCache().catch(() => {})
@@ -490,9 +519,10 @@ export const useSessions = createSharedComposable((): SessionsState => {
   }
   on<{ kind?: string; sessionKey?: string }>('session', (p) => {
     if (p.kind === 'deleted' && p.sessionKey) {
+      tombstoneKeys([p.sessionKey])
       entries.value = entries.value.filter((e) => e.key !== p.sessionKey)
       saveSync(SESSIONS_CACHE, entries.value)
-      chat.dropCache(p.sessionKey)
+      void purgeSessionLocals(p.sessionKey)
     }
     schedule()
   })
