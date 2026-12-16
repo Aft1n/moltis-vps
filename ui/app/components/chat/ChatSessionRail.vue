@@ -4,7 +4,7 @@
 import { useSessions } from '~/api/sessions'
 import { useBotFilter, botScope } from '~/composables/useBotFilter'
 const emit = defineEmits<{ navigate: [] }>()
-const { sessions, loading, rename, archive, remove } = useSessions()
+const { sessions, loading, rename, archive, remove, organizeSession } = useSessions()
 const { confirm } = useConfirm()
 const toast = useToast()
 const route = useRoute()
@@ -16,9 +16,13 @@ function openMenu(e: MouseEvent, s2: (typeof sessions.value)[number]) {
   e.preventDefault()
   menu.value = { x: e.clientX, y: e.clientY, session: s2 }
 }
+async function togglePin(s2: (typeof sessions.value)[number]) {
+  try { await organizeSession(s2.key, { pinned: !s2.pinned }) } catch (e) { toast.error(s2.pinned ? "Couldn't unpin" : "Couldn't pin", String(e)) }
+}
 function actionsFor(s2: (typeof sessions.value)[number]) {
   return [
     { label: 'Open chat', icon: 'lucide:message-circle', onSelect: () => navigateTo(s2.key === 'main' ? '/' : `/c/${encodeURIComponent(s2.key)}`) },
+    { label: s2.pinned ? 'Unpin' : 'Pin to top', icon: s2.pinned ? 'lucide:pin-off' : 'lucide:pin', onSelect: () => { void togglePin(s2) } },
     { label: 'Rename', icon: 'lucide:pencil', onSelect: () => { newLabel.value = s2.title; renaming.value = s2 } },
     { label: 'Archive', icon: 'lucide:archive', onSelect: () => { void archive(s2.key, true).catch((e) => toast.error("Couldn't archive", String(e))) } },
     { label: 'Delete', icon: 'lucide:trash-2', danger: true, onSelect: () => { void (async () => { if (!await confirm({ title: `Delete “${s2.title}”?`, text: "This can't be undone.", confirmLabel: 'Delete', danger: true })) return; await remove(s2.key).catch((e) => toast.error("Couldn't delete", String(e))) })() } },
@@ -61,20 +65,24 @@ const symbol = (s: { title: string }) => (s.title.trim()[0] ?? '•').toUpperCas
         <UiOrb :size="26" state="idle" />
       </NuxtLink>
     </UiTooltip>
-    <UiTooltip v-for="s in recent" :key="s.key" :text="agentOf(s) ? `${s.title} · ${agentOf(s)!.name}` : s.title" side="right">
+    <UiTooltip v-for="s in recent" :key="s.key" :text="`${agentOf(s) ? `${s.title} · ${agentOf(s)!.name}` : s.title}${s.unread ? (s.routine ? ' · Routine update' : ' · Unread') : ''}`" side="right">
       <NuxtLink
         :to="s.key === 'main' ? '/' : `/c/${encodeURIComponent(s.key)}`"
-        :aria-label="s.title"
+        :aria-label="`${s.title}${s.unread ? (s.routine ? ', routine update unread' : ', unread') : ''}`"
         :aria-current="activeKey === s.key ? 'page' : undefined"
         @contextmenu="(e) => openMenu(e, s)"
         :class="[
-          'press grid size-9 place-items-center rounded-full border text-[13px] font-semibold transition-colors',
+          'press relative grid size-9 place-items-center rounded-full border text-[13px] font-semibold transition-colors',
           activeKey === s.key ? 'border-accent bg-accent-soft text-accent' : 'border-line bg-surface-2/70 text-muted hover:border-accent/50 hover:text-fg',
         ]"
         @click="emit('navigate')"
       >
         <UiAgentAvatar v-if="agentOf(s)" :id="agentOf(s)!.id" :name="agentOf(s)!.name" :size="24" />
         <template v-else>{{ symbol(s) }}</template>
+        <template v-if="s.unread">
+          <span class="pointer-events-none absolute -top-0.5 -right-0.5 size-2 rounded-full bg-accent ring-2 ring-surface" aria-hidden="true" />
+          <Icon v-if="s.routine" name="lucide:repeat" class="pointer-events-none absolute -right-1 -bottom-1 size-3.5 rounded-full bg-surface p-0.5 text-accent ring-1 ring-line" aria-hidden="true" />
+        </template>
       </NuxtLink>
     </UiTooltip>
     <UiSpinner v-if="loading && !recent.length" class="mt-2 text-faint" />

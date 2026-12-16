@@ -16,6 +16,7 @@
 | `OPENDESIGN_BASE_URL` | no | Default `https://amr-link.open-design.ai/v1`. |
 | `SERVICE_PASSWORD_MOLTIS` | auto | Coolify generates it; this is the web UI login. |
 | `SERVICE_FQDN_UI_8080` | auto | Coolify writes the `ui` service's domain here (port 8080). |
+| `MOLTIS_TRUSTED_PROXIES` | no | Defaults to the private Docker ranges (`172.16.0.0/12,10.0.0.0/8,192.168.0.0/16`) so Caddy's forwarding headers are trusted. v1 ignores it; v2 requires the Caddy/compose subnet here or via `server.trusted_proxies` behind the `ui` proxy. |
 | `BRAVE_API_KEY` | no | Brave Search API key — the only search provider Moltis has. Brave gives $5 free credits (~1,000 queries at $5/1k). **Without it `web_search` is unavailable** (the tool does not register); `web_fetch` is disabled either way. Paste it in Coolify and redeploy. |
 | `MEDIA_RETENTION_HOURS` | no | Default `24`. `media-prune` deletes generated TTS audio older than this (see *Media retention*). |
 | `MEDIA_PRUNE_INTERVAL_SECONDS` | no | Default `3600` (hourly). How often `media-prune` scans. |
@@ -141,6 +142,17 @@ docker compose exec moltis rm -rf /data/browser/profile
 The next Chromium launch recreates an empty profile. Instances are still capped at 30 minutes
 (`MAX_BROWSER_INSTANCE_LIFETIME`), but the profile outlives the process, so recycling a browser no
 longer logs the agent out.
+
+## Moltis v2 readiness
+
+Current stack is pinned in effect to upstream stable **`20261023.01`** (`ghcr.io/moltis-org/moltis:latest`, `pull_policy: always`; verified 2026-12-16). Upstream v2 work is on `main` but unreleased — no v2 tag or GHCR image exists yet.
+
+- **Pinning on v2 release day:** replace `image: ghcr.io/moltis-org/moltis:latest` with `image: ghcr.io/moltis-org/moltis:<version-tag>` and drop `pull_policy: always` (or keep a dated tag + explicit pull). Revert the same way to roll back.
+- **Trusted proxies:** `MOLTIS_TRUSTED_PROXIES` is already in the compose (defaults to the Docker private ranges). v1 ignores it; v2 uses it to trust Caddy's `X-Forwarded-*` headers. Override it with the actual compose subnet if it is not in those ranges.
+- **Feature-detected in the UI:** nullable project directories ("Chats only"), session pins/Pinned group + `sessions.organize` with `sessions.patch` fallback (local `moltis:pins` on v1), `projects.changed` refresh, `config.set` failover sync under `[failover]` (read via `config.get`/REST TOML), opt-in `richReplies: true`, and v2 channel word-mention fields (shown only when present in the channel config). v1 ignores or hides everything new.
+- **Still ours (not replaced by v2):** shared browser profile wrapper + Lightpanda, media retention sidecar, approval push alerts, IPv6 `extra_hosts` pins, Deepgram TTS adapter, sidechat sync, exec-approval off, client-side chain failover default, and the workarounds in §6 of `ui/docs/MOLTIS-V2-OVERLAP.md`.
+- **Provider failover:** Moltis v1+ has native `[failover]` (`enabled`, `exact_model`, `fallback_models`); Settings → Models → Routing keeps the client-side chain as the default and can sync its ordered fallback model ids to the server config.
+- **Upgrade day:** follow `ui/docs/V2-READINESS.md` (test checklist and remaining follow-ups such as rich-reply directive rendering and heartbeat `tool_controls` UI).
 
 ## Notes
 

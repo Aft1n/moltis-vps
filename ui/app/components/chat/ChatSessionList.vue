@@ -12,7 +12,7 @@ const emit = defineEmits<{ navigate: [] }>()
 const route = useRoute()
 const toast = useToast()
 const { confirm } = useConfirm()
-const { sessions, loading, error, stale, hasMore, refresh, loadMore, search, rename, archive, remove, share, generateTitle, patch, exportMarkdown } = useSessions()
+const { sessions, loading, error, stale, hasMore, refresh, loadMore, search, rename, archive, remove, share, generateTitle, organizeSession, exportMarkdown } = useSessions()
 
 const online = useOnline()
 const activeKey = computed(() => (route.path.startsWith('/c/') ? decodeURIComponent(String(route.params.key ?? '')) : ''))
@@ -61,7 +61,11 @@ const scope = computed(() => (bot.value ? botScope(bot.value) : null))
 const inScope = (s: SessionItem) => !scope.value || scope.value.includes(agentIdOf(s))
 const visible = computed(() => sessions.value.filter((s) => s.archived === showArchived.value && s.kind !== 'main' && !isBtwSession(s) && inScope(s)))
 const archivedCount = computed(() => sessions.value.filter((s) => s.archived && s.kind !== 'main' && !isBtwSession(s) && inScope(s)).length)
-const groups = computed(() => groupByDate(visible.value))
+const groups = computed(() => {
+  const pinned = visible.value.filter((s) => s.pinned)
+  const dated = groupByDate(visible.value.filter((s) => !s.pinned))
+  return pinned.length ? [{ label: 'Pinned', items: pinned }, ...dated] : dated
+})
 
 function go(key: string) {
   emit('navigate')
@@ -110,6 +114,14 @@ async function toggleArchive(s: SessionItem) {
     toast.error("Couldn't archive", errMsg(e))
   }
 }
+async function togglePin(s: SessionItem) {
+  try {
+    await organizeSession(s.key, { pinned: !s.pinned })
+    toast.push({ title: s.pinned ? 'Unpinned' : 'Pinned to top', tone: 'neutral', duration: 2000 })
+  } catch (e) {
+    toast.error(s.pinned ? "Couldn't unpin" : "Couldn't pin", errMsg(e))
+  }
+}
 async function del(s: SessionItem) {
   if (!await confirm({ title: `Delete “${s.title}”?`, text: 'The whole conversation goes away. This can’t be undone.', confirmLabel: 'Delete', danger: true })) return
   try {
@@ -135,6 +147,7 @@ async function shareLink(s: SessionItem) {
 
 function menuFor(s: SessionItem) {
   return [
+    { label: s.pinned ? 'Unpin' : 'Pin to top', icon: s.pinned ? 'lucide:pin-off' : 'lucide:pin', onSelect: () => togglePin(s) },
     ...(canRename(s.key) ? [{ label: 'Rename', icon: 'lucide:pencil', onSelect: () => startRename(s) }] : []),
     { label: 'Copy share link', icon: 'lucide:link', onSelect: () => shareLink(s) },
     ...(canArchive(s) ? [{ label: s.archived ? 'Unarchive' : 'Archive', icon: s.archived ? 'lucide:archive-restore' : 'lucide:archive', onSelect: () => toggleArchive(s) }] : []),
@@ -324,6 +337,23 @@ async function bulkArchive() {
   reportBulk('Archived', ok, failed)
 }
 
+async function bulkSetPinned(pinned: boolean) {
+  if (!selectedItems.value.length || bulkBusy.value) return
+  bulkBusy.value = true
+  const failed: string[] = []
+  let ok = 0
+  try {
+    for (const s of selectedItems.value) {
+      try { await organizeSession(s.key, { pinned }); ok++ } catch (e) { failed.push(`${s.title}: ${errMsg(e)}`) }
+    }
+  } finally {
+    bulkBusy.value = false
+    exitSelection()
+    await refresh({ silent: true }).catch(() => {})
+  }
+  reportBulk(pinned ? 'Pinned' : 'Unpinned', ok, failed)
+}
+
 async function moveTo(projectId: string | null) {
   if (!selected.value.length || bulkBusy.value) return
   bulkBusy.value = true
@@ -331,7 +361,7 @@ async function moveTo(projectId: string | null) {
   let ok = 0
   try {
     for (const s of selectedItems.value) {
-      try { await patch(s.key, { projectId }); ok++ } catch (e) { failed.push(`${s.title}: ${errMsg(e)}`) }
+      try { await organizeSession(s.key, { projectId }); ok++ } catch (e) { failed.push(`${s.title}: ${errMsg(e)}`) }
     }
   } finally {
     bulkBusy.value = false
@@ -382,6 +412,16 @@ async function uniteChats() {
 type BulkMenuItem = { label: string; icon: string; hint?: string; description?: string; disabled?: boolean; danger?: boolean; onSelect: () => void }
 
 const moveMenuItem: BulkMenuItem = { label: 'Move to project', icon: 'lucide:folder-input', hint: 'Project', onSelect: openMove }
+const bulkPinItem = computed<BulkMenuItem>(() => {
+  const allPinned = selectedItems.value.length > 0 && selectedItems.value.every((s) => s.pinned)
+  return {
+    label: allPinned ? 'Unpin' : 'Pin to top',
+    icon: allPinned ? 'lucide:pin-off' : 'lucide:pin',
+    hint: allPinned ? undefined : 'Pinned',
+    disabled: bulkBusy.value,
+    onSelect: () => bulkSetPinned(!allPinned),
+  }
+})
 const archiveMenuItem: BulkMenuItem = { label: 'Archive', icon: 'lucide:archive', hint: 'Hide', disabled: bulkBusy.value, onSelect: bulkArchive }
 const uniteMenuItem: BulkMenuItem = {
   label: 'Unite chats',
@@ -394,7 +434,7 @@ const uniteMenuItem: BulkMenuItem = {
 
 // Overflow menu: only real actions, never empty rows for protected selections.
 const bulkMenuItems = computed<(BulkMenuItem | 'divider')[]>(() => {
-  const items: (BulkMenuItem | 'divider')[] = [moveMenuItem]
+  const items: (BulkMenuItem | 'divider')[] = [bulkPinItem.value, moveMenuItem]
   if (archivable.value.length) items.push(archiveMenuItem)
   if (selected.value.length >= 2) {
     if (items.length > 1) items.push('divider')
@@ -412,7 +452,7 @@ const mobilePrimaryActions = computed(() => {
   return actions
 })
 
-const mobileOverflow = computed<BulkMenuItem[]>(() => (selected.value.length >= 2 ? [uniteMenuItem] : []))
+const mobileOverflow = computed<BulkMenuItem[]>(() => (selected.value.length >= 2 ? [bulkPinItem.value, uniteMenuItem] : [bulkPinItem.value]))
 
 function rel(ts: number) {
   const d = Date.now() - ts
@@ -475,6 +515,7 @@ function rel(ts: number) {
         >
           <span class="flex items-center gap-1.5 truncate text-sm font-medium text-fg">
             {{ h.label || h.sessionKey }}
+            <UiBadge v-if="h.pinned" class="!h-5" tone="accent">Pinned</UiBadge>
             <UiBadge v-if="h.archived" class="!h-5">Archived</UiBadge>
           </span>
           <span class="line-clamp-2 text-[13px] text-muted">{{ h.snippet }}</span>
@@ -527,7 +568,11 @@ function rel(ts: number) {
                 </button>
                 <span class="flex min-w-0 flex-1 flex-col justify-center">
                   <span class="flex min-w-0 items-center gap-1.5">
-                    <span v-if="s.unread && !s.replying" class="size-1.5 shrink-0 rounded-full bg-accent" aria-label="Unread" />
+                    <Icon v-if="s.pinned" name="lucide:pin" class="size-3 shrink-0 text-accent" aria-hidden="true" />
+                    <span v-if="s.unread && !s.replying" class="flex shrink-0 items-center gap-1" :aria-label="s.routine ? 'Routine update' : 'Unread'" role="img" :title="s.routine ? 'Routine update' : 'Unread'">
+                      <span class="size-1.5 rounded-full bg-accent" aria-hidden="true" />
+                      <Icon v-if="s.routine" name="lucide:repeat" class="size-3 text-accent" aria-hidden="true" />
+                    </span>
                     <UiAgentAvatar v-if="agentIdOf(s) !== crew.defaultId.value" :id="agentIdOf(s)" :name="agentName(agentIdOf(s))" :size="16" />
                     <span :class="['min-w-0 truncate text-[14px] leading-5 text-fg', (s.unread || (activeKey === s.key && !selecting)) ? 'font-semibold' : 'font-medium']">{{ s.title }}</span>
                   </span>
@@ -606,7 +651,7 @@ function rel(ts: number) {
     <UiSheet v-model:open="projectOpen" side="right" title="Move to project" description="Group the selected chats so their context carries over.">
       <div class="flex flex-col gap-2">
         <UiListItem title="No project" subtitle="Keep them standalone" icon="lucide:unlink" interactive @click="moveTo(null)" />
-        <UiListItem v-for="p in projects" :key="p.id" :title="p.label" :subtitle="p.directory || 'Notes only'" icon="lucide:folder-kanban" interactive @click="moveTo(p.id)" />
+        <UiListItem v-for="p in projects" :key="p.id" :title="p.label" :subtitle="p.directory || 'Chats only'" icon="lucide:folder-kanban" interactive @click="moveTo(p.id)" />
         <UiEmpty v-if="!projects.length && !projectNew" icon="lucide:folder-kanban" title="No projects yet" text="Create one to collect related chats and their context." />
         <UiButton v-if="!projectNew" variant="soft" icon="lucide:plus" block @click="projectNew = true">New project</UiButton>
         <div v-else class="flex flex-col gap-2 rounded-2xl border border-line bg-surface-2/60 p-3">

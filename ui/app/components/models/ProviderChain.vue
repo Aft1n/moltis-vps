@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { useModels, type ModelInfo } from '~/api/models'
 import { useMoltis } from '~/composables/useMoltis'
+import { api } from '~/core/api'
 import { errMsg } from '~/api/shared'
-import { orderChain, pickModel, readChain, writeChain, type ChainEntry, type ModelRef } from '~/utils/provider-chain'
+import { fallbackModelsForChain, orderChain, parseFailoverConfig, parseFailoverToml, pickModel, readChain, writeChain, type ChainEntry, type FailoverConfigView, type ModelRef } from '~/utils/provider-chain'
 
 const { rpc } = useMoltis()
 const toast = useToast()
@@ -10,6 +11,10 @@ const { configured, providers, groups, allModels, refreshAll } = useModels()
 
 const rows = ref<ChainEntry[]>([])
 const testing = ref<string | null>(null)
+const serverFailover = ref<FailoverConfigView | null>(null)
+const serverError = ref('')
+const failoverLoading = ref(false)
+const syncingFailover = ref(false)
 
 const models = computed<ModelRef[]>(() => {
   const all: ModelInfo[] = allModels.value.length ? allModels.value : groups.value.flatMap((g) => g.models)
@@ -39,6 +44,56 @@ function move(index: number, delta: number) {
   writeChain(next)
   toast.success('Fallback order saved')
 }
+
+async function refreshServerFailover() {
+  failoverLoading.value = true
+  try {
+    const res = await rpc('config.get', { key: 'failover' })
+    serverFailover.value = parseFailoverConfig(res)
+    if (!serverFailover.value) {
+      const cfg = await api<{ toml?: string }>('/api/config')
+      serverFailover.value = cfg?.toml ? parseFailoverToml(cfg.toml) : null
+    }
+    serverError.value = ''
+  } catch (e) {
+    // Some builds shape config.get differently; the REST TOML always has [failover].
+    try {
+      const cfg = await api<{ toml?: string }>('/api/config')
+      serverFailover.value = cfg?.toml ? parseFailoverToml(cfg.toml) : null
+      serverError.value = ''
+    } catch (e2) {
+      serverError.value = errMsg(e2 || e)
+    }
+  } finally {
+    failoverLoading.value = false
+  }
+}
+
+async function syncServerFailover() {
+  const ids = fallbackModelsForChain(view.value)
+  if (!ids.length) {
+    toast.error('No fallback models', 'Add another provider below the primary first.')
+    return
+  }
+  syncingFailover.value = true
+  try {
+    try {
+      await rpc('config.set', { key: 'failover.fallback_models', value: ids })
+    } catch (first) {
+      // GraphQL's config.set carries the dotted path as `path`.
+      try { await rpc('config.set', { path: 'failover.fallback_models', value: ids }) }
+      catch { throw first }
+    }
+    toast.success('Server failover updated', ids.join(', '))
+    await refreshServerFailover()
+  } catch (e) {
+    toast.error("Couldn't update server failover", errMsg(e))
+  } finally {
+    syncingFailover.value = false
+  }
+}
+
+onMounted(() => { void refreshServerFailover() })
 
 async function test(row: { provider: string; displayName: string; model: string | null }) {
   if (!row.model) {
@@ -84,8 +139,28 @@ async function test(row: { provider: string; displayName: string; model: string 
         </div>
       </div>
     </UiCard>
+    <UiCard class="mt-2">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="min-w-0 flex-1">
+          <p class="text-[14px] font-medium text-fg">Server failover <UiBadge tone="neutral">[failover]</UiBadge></p>
+          <p class="mt-0.5 text-[12px] leading-snug text-faint">
+            <template v-if="serverFailover">
+              {{ serverFailover.fallbackModels.length ? serverFailover.fallbackModels.join(', ') : 'automatic (all registered models)' }}
+              <template v-if="!serverFailover.enabled"> · disabled</template>
+            </template>
+            <template v-else-if="failoverLoading">Loading…</template>
+            <template v-else-if="serverError">Unavailable — {{ serverError }}</template>
+            <template v-else>Not configured</template>
+          </p>
+        </div>
+        <div class="flex shrink-0 items-center gap-1.5">
+          <UiIconButton icon="lucide:refresh-cw" label="Refresh server failover" size="sm" :loading="failoverLoading" @click="refreshServerFailover" />
+          <UiButton size="sm" variant="soft" icon="lucide:cloud-upload" :loading="syncingFailover" @click="syncServerFailover">Sync to server failover</UiButton>
+        </div>
+      </div>
+    </UiCard>
     <p class="px-1 text-[12px] leading-snug text-faint">
-      Saved in this browser (<code class="font-mono">moltis:provider-chain</code>), not on the server: Moltis has no provider-fallback config, so the switch happens in the UI. Providers pinned by server env can be reordered but not disabled here.
+      The chain is saved in this browser (<code class="font-mono">moltis:provider-chain</code>) and stays the default: client-side failover switches provider when a send fails. “Sync to server failover” writes the ordered fallback model ids to Moltis's <code class="font-mono">[failover] fallback_models</code> so the server can fail over on its own too. Providers pinned by server env can be reordered but not disabled here.
     </p>
   </UiSection>
 </template>

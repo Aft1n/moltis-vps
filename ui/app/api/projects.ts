@@ -8,7 +8,7 @@ import { asArray, errMsg } from './shared'
 export interface Project {
   id: string
   label: string
-  directory: string
+  directory: string | null
   system_prompt?: string | null
   auto_worktree?: boolean
   setup_command?: string | null
@@ -30,10 +30,10 @@ export interface ProjectContextFile {
 }
 export interface ProjectContext { project?: Project | null; context_files: ProjectContextFile[] }
 
-export type ProjectInput = Partial<Project> & { id: string; label: string; directory: string }
+export type ProjectInput = Partial<Project> & { id: string; label: string; directory?: string | null }
 
 export function useProjects() {
-  const { rpc, onReady } = useMoltis()
+  const { rpc, on, onReady } = useMoltis()
 
   const projects = shallowRef<Project[]>([])
   const loading = ref(false)
@@ -64,7 +64,7 @@ export function useProjects() {
     const full: Project = {
       id: input.id,
       label: input.label,
-      directory: input.directory,
+      directory: input.directory ?? prev?.directory ?? '',
       system_prompt: pick('system_prompt', prev?.system_prompt ?? null),
       auto_worktree: pick('auto_worktree', prev?.auto_worktree ?? false),
       setup_command: pick('setup_command', prev?.setup_command ?? null),
@@ -124,6 +124,8 @@ export function useProjects() {
   }
 
   onReady(() => { void refresh() })
+  // v2 broadcasts project changes; unknown events are ignored by the gateway client.
+  on('projects.changed', () => { void refresh() })
 
   return { projects, loading, error, refresh, save, remove, detect, clearAll, completePath, context, cachedImages }
 }

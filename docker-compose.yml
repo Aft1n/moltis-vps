@@ -88,6 +88,10 @@ services:
       # Tailscale Serve terminates TLS, so Moltis runs plain HTTP behind it.
       MOLTIS_NO_TLS: 'true'
       MOLTIS_BEHIND_PROXY: 'true'
+      # Reverse proxies whose X-Forwarded-* headers Moltis trusts. v1 ignores this variable; v2
+      # trusts only loopback unless it includes the Caddy ui service on the compose network, so
+      # set it before upgrading (override with the real compose subnet if needed).
+      MOLTIS_TRUSTED_PROXIES: '${MOLTIS_TRUSTED_PROXIES:-172.16.0.0/12,10.0.0.0/8,192.168.0.0/16}'
       MOLTIS_DEPLOY_PLATFORM: coolify
       MOLTIS_CONFIG_DIR: /data/config
       MOLTIS_DATA_DIR: /data

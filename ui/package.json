@@ -13,8 +13,13 @@
     "test:crew": "node --test app/utils/crew.test.ts",
     "test:purge": "node --test app/utils/sessionPurge.test.ts",
     "test:rewind": "node --test app/utils/rewind.test.ts",
+    "test:sessions": "node --test app/utils/sessionOrganize.test.ts",
+    "test:projects": "node --test app/utils/project.test.ts",
     "test:unite": "node --test app/utils/unitedChats.test.ts",
     "test:overview": "node --test app/utils/overview.test.ts",
+    "test:routines": "node --test app/utils/routineDelivery.test.ts",
+    "test:tombstones": "node --test app/utils/sessionTombstones.test.ts",
+    "test:launchpad": "node --test app/utils/launchpad.test.ts",
     "postinstall": "nuxt prepare"
   },
   "dependencies": {

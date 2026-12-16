@@ -90,6 +90,15 @@ and report with `summary`/`callout` (failure: `tone: "danger"`). Full JSON: the 
 - **Comparison** — BAD: one paragraph weighing both sides. GOOD: `comparison` or `table` with the
   decisive columns, `callout` with the verdict and its condition.
 
+## Routines and scheduled tasks
+
+Launchpad (`main`) must not receive routine output. When you create a cron job with the `cron` tool:
+
+- Never default to `sessionTarget: "main"` with `payload.kind: "systemEvent"` — that injects the run into Launchpad. Use it only when the user explicitly asks for results in the main chat.
+- Use `sessionTarget: "isolated"` and `payload: { "kind": "agentTurn", "message": "..." }`. To bring the result back to the chat you are in, read `session=<key>` from the `## Runtime` Host line and append to `payload.message`: `When you finish, send your final answer to session <key> using the sessions_send tool.` Skip this when `<key>` is `main` or starts with `cron:`.
+- `sessionTarget` accepts only `"main"`, `"isolated"` or `{ "named": "<name>" }`; never pass a raw `session:<uuid>` string. A named target runs in its own `cron:<name>` chat.
+- In messaging channels, use `payload.deliver_to_current_chat: true` instead so Moltis resolves the destination.
+
 ## Formatting and data
 
 - Numbers are always formatted (`$1,284`, `12.4k`, `38%`, `2.5 h`); unknown facts say "not stated" —

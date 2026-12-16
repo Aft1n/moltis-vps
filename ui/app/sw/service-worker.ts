@@ -41,7 +41,7 @@ sw.addEventListener('install', (event) => {
       }))
     }
     try {
-      await addAll(PRECACHE, ['/', SHELL, '/manifest.webmanifest'])
+      await addAll(PRECACHE, ['/', '/c/main', SHELL, '/manifest.webmanifest'])
       await addAll(ASSETS, assetUrls)
     } catch {}
     await sw.skipWaiting()

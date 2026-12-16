@@ -5,6 +5,7 @@ import { errMsg } from '~/api/shared'
 import { useSessions } from '~/api/sessions'
 import { useProjects } from '~/api/projects'
 import { useRoutines, cronExpr, type CronJob, type CronSchedule } from '~/api/routines'
+import { getRoutineOrigin, isMainRoutine, isUnsupportedTargetError, planRetarget, setRoutineOrigin, targetKind } from '~/utils/routineDelivery'
 
 const props = withDefaults(defineProps<{ sessionKey: string; lastPrompt?: string }>(), { lastPrompt: '' })
 // The panel's Overview shows the count / next run without loading routines a second time.
@@ -12,7 +13,6 @@ const emit = defineEmits<{ jobs: [jobs: CronJob[]] }>()
 
 const toast = useToast()
 const { confirm } = useConfirm()
-const { rpc } = useMoltis()
 const sessions = useSessions()
 const { projects, refresh: refreshProjects, save: saveProject } = useProjects()
 const routines = useRoutines()
@@ -32,7 +32,7 @@ onMounted(() => {
 // ── project ──
 const projectOptions = computed(() => [
   { value: '', label: 'No project', hint: 'Keep this chat standalone' },
-  ...projects.value.map((p) => ({ value: p.id, label: p.label, hint: p.directory || 'Notes only' })),
+  ...projects.value.map((p) => ({ value: p.id, label: p.label, hint: p.directory || 'Chats only' })),
 ])
 const moveTo = computed<string>({
   get: () => projectId.value ?? '',
@@ -43,7 +43,7 @@ async function assignProject(id: string | null) {
   if (moving.value) return
   moving.value = true
   try {
-    await sessions.patch(props.sessionKey, { projectId: id })
+    await sessions.organizeSession(props.sessionKey, { projectId: id })
     toast.success(id ? 'Chat moved' : 'Chat is standalone', id ? 'The sidebar and project badge update.' : 'This chat is no longer grouped.')
   } catch (e) {
     toast.error("Couldn't move this chat", errMsg(e))
@@ -152,9 +152,23 @@ function forgetJob(id: string) {
 }
 const chatJobs = computed(() => {
   const ids = taskIds.value[props.sessionKey] ?? []
-  return routines.jobs.value.filter((j) => j.sessionTarget === props.sessionKey || ids.includes(j.id))
+  return routines.jobs.value.filter((j) => !j.system && (
+    getRoutineOrigin(j.id)?.originSessionKey === props.sessionKey ||
+    j.sessionTarget === props.sessionKey ||
+    ids.includes(j.id)
+  ))
 })
-watch(chatJobs, (v) => emit('jobs', v), { immediate: true })
+// Routines still posting into Launchpad are listed here too, so any chat can claim them.
+const mainJobs = computed(() => routines.jobs.value.filter((j) => !j.system && isMainRoutine(j) && !getRoutineOrigin(j.id)?.originSessionKey))
+const listedJobs = computed(() => {
+  const seen = new Set<string>()
+  return [...chatJobs.value, ...mainJobs.value].filter((j) => {
+    if (seen.has(j.id)) return false
+    seen.add(j.id)
+    return true
+  })
+})
+watch(listedJobs, (v) => emit('jobs', v), { immediate: true })
 
 async function schedule() {
   const title = draft.title.trim()
@@ -169,42 +183,29 @@ async function schedule() {
     toast.error('Push needs a channel', 'Connect a channel and enter its destination, or turn push off.')
     return
   }
-  const payload = {
-    // `agentTurn` jobs carry `message`; a push also needs channel + destination.
-    kind: 'agentTurn',
-    message: (draft.prompt.trim() || title).slice(0, 2000),
-    deliver: push,
-    ...(push ? { channel: draft.channel, to: draft.to.trim() } : {}),
-  }
-  const base = {
-    name: title,
-    schedule: sched,
-    payload,
-    deleteAfterRun: draft.cadence === 'once',
-    enabled: draft.enabled,
-    sandbox: { enabled: false, image: null },
-  }
   saving.value = true
   try {
-    // Preferred: continue this exact chat. Servers that only know main/isolated reject it,
-    // so fall back to an isolated run and remember the job as belonging to this chat locally.
-    let isolated = chatTargetUnsupported.value
-    let job: { id?: string } | null = null
-    if (!isolated) {
-      try {
-        job = await rpc<{ id?: string }>('cron.add', { ...base, sessionTarget: props.sessionKey })
-      } catch (e) {
-        if (!/unknown variant|sessionTarget|expected one of/i.test(errMsg(e))) throw e
-        isolated = true
-        chatTargetUnsupported.value = true
-      }
-    }
-    if (isolated) job = await rpc<{ id?: string }>('cron.add', { ...base, sessionTarget: 'isolated' })
-    if (job?.id) rememberJob(job.id)
-    await routines.refresh()
+    const res = await routines.createForChat({
+      name: title,
+      schedule: sched,
+      prompt: (draft.prompt.trim() || title).slice(0, 2000),
+      deliver: push,
+      channel: push ? draft.channel : undefined,
+      to: push ? draft.to.trim() : undefined,
+      deleteAfterRun: draft.cadence === 'once',
+      enabled: draft.enabled,
+      sandbox: { enabled: false, image: null },
+      originSessionKey: props.sessionKey,
+    })
+    if (res.job?.id) rememberJob(res.job.id)
+    chatTargetUnsupported.value = res.isolated
     toast.success(
       draft.cadence === 'once' ? 'Reminder scheduled' : 'Recurring task scheduled',
-      isolated ? 'This server runs scheduled tasks on their own; it is listed here so you can pause or delete it.' : 'It will continue this chat on schedule.',
+      res.isolated
+        ? 'This server runs scheduled tasks on their own; it is listed here so you can pause or delete it.'
+        : props.sessionKey === 'main'
+          ? 'It runs in its own routine chat; a summary appears on Launchpad.'
+          : 'It reports back in this chat and keeps a copy in its routine chat.',
     )
     draft.enabled = true
   } catch (e) {
@@ -212,6 +213,36 @@ async function schedule() {
   } finally {
     saving.value = false
   }
+}
+
+const retargeting = ref<string | null>(null)
+function needsDeliverHere(j: CronJob): boolean {
+  const origin = getRoutineOrigin(j.id)
+  return !(origin?.originSessionKey === props.sessionKey && targetKind(j.sessionTarget) === 'named' && j.payload.kind !== 'systemEvent')
+}
+async function deliverHere(j: CronJob) {
+  if (retargeting.value) return
+  retargeting.value = j.id
+  try {
+    const plan = planRetarget(j, props.sessionKey, { deliverToOrigin: props.sessionKey !== 'main' })
+    let isolated = false
+    try {
+      await routines.update(j.id, { payload: plan.payload, sessionTarget: plan.sessionTarget })
+    } catch (e) {
+      if (!isUnsupportedTargetError(errMsg(e))) throw e
+      isolated = true
+      await routines.update(j.id, { payload: plan.payload, sessionTarget: 'isolated' })
+    }
+    setRoutineOrigin(j.id, { ...plan.origin, targetSessionKey: isolated ? null : plan.origin.targetSessionKey })
+    await routines.refresh()
+    rememberJob(j.id)
+    toast.success(
+      props.sessionKey === 'main' ? 'Moved out of Launchpad' : 'Future results will arrive here',
+      `“${j.name}” now runs in its own routine chat${props.sessionKey === 'main' ? '' : ' and reports back to this chat'}.`,
+    )
+  } catch (e) {
+    toast.error("Couldn't retarget the routine", errMsg(e))
+  } finally { retargeting.value = null }
 }
 
 function scheduleText(s: CronSchedule): string {
@@ -265,7 +296,7 @@ async function removeJob(j: CronJob) {
         <Icon name="lucide:folder-kanban" class="size-4 shrink-0" :class="project ? 'text-accent' : 'text-faint'" aria-hidden="true" />
         <div class="min-w-0 flex-1">
           <p class="truncate text-[13px] text-fg">{{ project?.label || 'No project' }}</p>
-          <p class="truncate text-[12px] text-faint">{{ project?.directory || 'This chat stands alone' }}</p>
+          <p class="truncate text-[12px] text-faint">{{ project?.directory || (project ? 'Chats only' : 'This chat stands alone') }}</p>
         </div>
       </div>
       <UiSelect v-model="moveTo" :options="projectOptions" :disabled="moving" aria-label="Move this chat to a project" />
@@ -284,22 +315,37 @@ async function removeJob(j: CronJob) {
     <section class="flex flex-col border-b border-line" aria-labelledby="plans-recurring">
       <div class="flex items-center gap-2 px-4 pt-3.5 pb-2">
         <h3 id="plans-recurring" class="min-w-0 flex-1 text-[13px] font-semibold text-fg">Recurring and reminders</h3>
-        <span v-if="chatJobs.length" class="text-[12px] tabular-nums text-faint">{{ chatJobs.length }}</span>
+        <span v-if="listedJobs.length" class="text-[12px] tabular-nums text-faint">{{ listedJobs.length }}</span>
       </div>
-      <ul v-if="chatJobs.length" class="divide-y divide-line border-t border-line">
-        <li v-for="j in chatJobs" :key="j.id" class="flex min-w-0 items-center gap-2 py-2 pr-2 pl-4">
-          <Icon :name="j.enabled ? 'lucide:alarm-clock' : 'lucide:alarm-clock-off'" class="size-4 shrink-0" :class="j.enabled ? 'text-accent' : 'text-faint'" aria-hidden="true" />
-          <div class="min-w-0 flex-1">
-            <p class="truncate text-[13px] text-fg">{{ j.name }}</p>
-            <p class="truncate text-[12px] text-faint">{{ scheduleText(j.schedule) }}{{ j.enabled ? '' : ' · paused' }}</p>
+      <ul v-if="listedJobs.length" class="divide-y divide-line border-t border-line">
+        <li v-for="j in listedJobs" :key="j.id" class="flex min-w-0 flex-col gap-1.5 py-2 pr-2 pl-4">
+          <div class="flex min-w-0 items-center gap-2">
+            <Icon :name="j.enabled ? 'lucide:alarm-clock' : 'lucide:alarm-clock-off'" class="size-4 shrink-0" :class="j.enabled ? 'text-accent' : 'text-faint'" aria-hidden="true" />
+            <div class="min-w-0 flex-1">
+              <p class="truncate text-[13px] text-fg">{{ j.name }}</p>
+              <p class="truncate text-[12px] text-faint">
+                {{ scheduleText(j.schedule) }}{{ isMainRoutine(j) ? ' · Launchpad' : '' }}{{ j.enabled ? '' : ' · paused' }}
+              </p>
+            </div>
+            <UiIconButton
+              :icon="j.enabled ? 'lucide:pause' : 'lucide:play'"
+              :label="j.enabled ? `Pause ${j.name}` : `Resume ${j.name}`"
+              size="sm"
+              @click="toggleJob(j, !j.enabled)"
+            />
+            <UiIconButton icon="lucide:trash-2" :label="`Delete ${j.name}`" size="sm" @click="removeJob(j)" />
           </div>
-          <UiIconButton
-            :icon="j.enabled ? 'lucide:pause' : 'lucide:play'"
-            :label="j.enabled ? `Pause ${j.name}` : `Resume ${j.name}`"
+          <UiButton
+            v-if="needsDeliverHere(j)"
             size="sm"
-            @click="toggleJob(j, !j.enabled)"
-          />
-          <UiIconButton icon="lucide:trash-2" :label="`Delete ${j.name}`" size="sm" @click="removeJob(j)" />
+            variant="soft"
+            icon="lucide:corner-down-right"
+            class="ml-6 self-start"
+            :loading="retargeting === j.id"
+            @click="deliverHere(j)"
+          >
+            {{ sessionKey === 'main' ? 'Move out of Launchpad' : 'Deliver results here' }}
+          </UiButton>
         </li>
       </ul>
       <p v-else class="px-4 pb-3 text-[12px] text-faint">Nothing scheduled for this chat. Set one up below.</p>

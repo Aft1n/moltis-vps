@@ -11,7 +11,7 @@ const saving = ref(false)
 const error = ref('')
 const advanced = ref('')
 const form = reactive({
-  dm: 'allowlist', mention: 'mention', allowlist: '', operators: '', roomAllowlist: '',
+  dm: 'allowlist', mention: 'mention', mentionWord: '', mentionMatch: 'start', allowlist: '', operators: '', roomAllowlist: '',
   credential: '', webhookSecret: '', streamMode: 'edit_in_place', replyStyle: 'top_level', welcomeCard: true, botName: '',
   patterns: '', categories: '', apiBaseUrl: 'https://slack.com/api', ackReactions: true, reactionTriggers: false, richBlocks: false,
   matrixAuth: 'access_token', homeserver: '', userId: '', deviceName: '', ownership: 'user_managed',
@@ -29,6 +29,18 @@ const isDiscord = computed(() => type.value === 'discord')
 const isSlack = computed(() => type.value === 'slack')
 const isNostr = computed(() => type.value === 'nostr')
 const isSignal = computed(() => type.value === 'signal')
+// v2 word-mention fields only appear when the server's channel config already knows them.
+const wordMentionSupported = computed(() => 'mention_word' in cfg.value || 'mention_match' in cfg.value || cfg.value.mention_mode === 'word')
+const mentionOptions = computed(() => [
+  { value: 'mention', label: 'Only when @mentioned' },
+  ...(wordMentionSupported.value ? [{ value: 'word', label: 'Only on a keyword' }] : []),
+  { value: 'always', label: 'Always respond' },
+  { value: 'none', label: 'No group replies' },
+])
+const mentionMatchOptions = [
+  { value: 'start', label: 'Word at the start' },
+  { value: 'contains', label: 'Word anywhere' },
+]
 const needsCredential = computed(() => !['telegram', 'whatsapp', 'slack'].includes(type.value))
 const credentialLabel = computed(() =>
   isTeams.value ? 'App password' : isDiscord.value ? 'Bot token' : isMatrix.value ? (form.matrixAuth === 'password' ? 'Password' : 'Access token') : isNostr.value ? 'Secret key' : 'Credential')
@@ -40,6 +52,8 @@ function init() {
   const conf = c.config ?? {}
   form.dm = String(conf.dm_policy ?? (c.type === 'whatsapp' ? 'open' : 'allowlist'))
   form.mention = String(conf.mention_mode ?? 'mention')
+  form.mentionWord = String(conf.mention_word ?? '')
+  form.mentionMatch = String(conf.mention_match ?? 'start')
   form.allowlist = (conf.allowlist ?? conf.user_allowlist ?? conf.allowed_pubkeys ?? []).join(', ')
   form.operators = (conf.operators ?? []).join(', ')
   form.roomAllowlist = (conf.room_allowlist ?? conf.group_allowlist ?? []).join(', ')
@@ -98,6 +112,10 @@ function buildConfig(): ChannelConfig {
     if (conf.account_uuid) next.account_uuid = conf.account_uuid as string
   }
   if (!['whatsapp', 'nostr'].includes(type.value)) next.mention_mode = form.mention
+  if (wordMentionSupported.value && form.mention === 'word') {
+    next.mention_word = form.mentionWord.trim()
+    next.mention_match = form.mentionMatch === 'contains' ? 'contains' : 'start'
+  }
   if (isDiscord.value) Object.assign(next, { channel_name_patterns: list(form.patterns), category_allowlist: list(form.categories) })
   if (isSlack.value) {
     Object.assign(next, {
@@ -270,8 +288,16 @@ const otpMode = computed({ get: () => (form.otpSelfApproval ? 'on' : 'off'), set
         <UiSelect v-model="form.dm" :options="[{ value: 'allowlist', label: 'Allowlist only' }, { value: 'open', label: 'Open — anyone' }, { value: 'disabled', label: 'Disabled' }]" />
       </UiField>
       <UiField v-if="!['whatsapp', 'nostr'].includes(type)" label="Group replies">
-        <UiSelect v-model="form.mention" :options="[{ value: 'mention', label: 'Only when @mentioned' }, { value: 'always', label: 'Always respond' }, { value: 'none', label: 'No group replies' }]" />
+        <UiSelect v-model="form.mention" :options="mentionOptions" />
       </UiField>
+      <template v-if="wordMentionSupported && !['whatsapp', 'nostr'].includes(type) && form.mention === 'word'">
+        <UiField label="Mention keyword" hint="Respond only when this word appears in the message.">
+          <UiInput v-model="form.mentionWord" placeholder="moltis" />
+        </UiField>
+        <UiField label="Keyword match">
+          <UiSelect v-model="form.mentionMatch" :options="mentionMatchOptions" />
+        </UiField>
+      </template>
       <UiField label="DM allowlist" hint="Comma-separated usernames or IDs.">
         <UiInput v-model="form.allowlist" />
       </UiField>

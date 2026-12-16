@@ -2,6 +2,7 @@
 import { ref, shallowRef } from 'vue'
 import { api } from '~/core/api'
 import { useMoltis } from '~/composables/useMoltis'
+import { isUnsupportedTargetError, planRoutineCreation, setRoutineOrigin, targetSessionKey, type RoutineSessionTarget } from '~/utils/routineDelivery'
 import { asArray, errMsg, useGon } from './shared'
 
 export interface CronSchedule {
@@ -29,9 +30,9 @@ export interface CronJob {
   system?: boolean
   schedule: CronSchedule
   payload: CronPayload
-  sessionTarget?: string
+  sessionTarget?: RoutineSessionTarget | string
   deleteAfterRun?: boolean
-  state?: { lastStatus?: string; nextRunAtMs?: number }
+  state?: { lastStatus?: string; nextRunAtMs?: number; lastRunAtMs?: number; lastError?: string }
   sandbox?: { enabled?: boolean; image?: string | null }
 }
 
@@ -43,10 +44,14 @@ export interface CronStatus {
 }
 
 export interface CronRun {
+  jobId?: string
   startedAtMs: number
+  finishedAtMs?: number
   status: string
   durationMs: number
   error?: string
+  output?: string
+  sessionKey?: string
   inputTokens?: number
   outputTokens?: number
 }
@@ -61,6 +66,10 @@ export interface HeartbeatConfig {
   channel?: string | null
   to?: string | null
   active_hours?: { start?: string; end?: string; timezone?: string }
+  /** v2 per-turn tool visibility/choice; preserved on save even without dedicated fields. */
+  tool_controls?: Record<string, unknown>
+  wake_cooldown?: string
+  agent_id?: string
   sandbox_enabled?: boolean
   sandbox_image?: string | null
 }
@@ -77,10 +86,26 @@ export interface CronJobInput {
   name: string
   schedule: CronSchedule
   payload: CronPayload
-  sessionTarget: string
+  sessionTarget: RoutineSessionTarget | string
   deleteAfterRun: boolean
   enabled: boolean
   sandbox: { enabled: boolean; image: string | null }
+}
+
+export interface CreateForChatInput {
+  name: string
+  schedule: CronSchedule
+  prompt: string
+  model?: string
+  deliver?: boolean
+  channel?: string
+  to?: string
+  deleteAfterRun?: boolean
+  enabled?: boolean
+  sandbox?: { enabled: boolean; image: string | null }
+  originSessionKey?: string | null
+  deliverToOrigin?: boolean
+  sessionName?: string
 }
 
 const UNIT_MS: Record<string, number> = { seconds: 1000, minutes: 60_000, hours: 3_600_000 }
@@ -262,14 +287,60 @@ export function useRoutines() {
     } catch { /* cached images are optional */ }
   }
 
-  async function create(input: CronJobInput) {
-    await rpc('cron.add', { ...input })
+  async function create(input: CronJobInput): Promise<CronJob | null> {
+    const job = await rpc<CronJob | null>('cron.add', { ...input })
     await refresh()
+    return job ?? null
   }
 
-  async function update(id: string, patch: Partial<CronJobInput>) {
-    await rpc('cron.update', { id, patch })
+  async function update(id: string, patch: Partial<CronJobInput>): Promise<CronJob | null> {
+    const job = await rpc<CronJob | null>('cron.update', { id, patch })
     await refresh()
+    return job ?? null
+  }
+
+  async function createForChat(input: CreateForChatInput): Promise<{ job: CronJob; isolated: boolean }> {
+    const plan = planRoutineCreation({
+      name: input.name,
+      prompt: input.prompt,
+      originSessionKey: input.originSessionKey,
+      sessionName: input.sessionName,
+      deliverToOrigin: input.deliverToOrigin,
+    })
+    const payload: CronPayload = {
+      kind: 'agentTurn',
+      message: plan.message,
+      ...(input.model ? { model: input.model } : {}),
+      deliver: input.deliver === true,
+      ...(input.deliver && input.channel ? { channel: input.channel } : {}),
+      ...(input.deliver && input.to ? { to: input.to } : {}),
+    }
+    const base = {
+      name: input.name,
+      schedule: input.schedule,
+      payload,
+      deleteAfterRun: input.deleteAfterRun ?? false,
+      enabled: input.enabled ?? true,
+      sandbox: input.sandbox ?? { enabled: false, image: null },
+    }
+    let isolated = false
+    let job: CronJob | null = null
+    try {
+      job = await rpc<CronJob>('cron.add', { ...base, sessionTarget: plan.sessionTarget })
+    } catch (e) {
+      // Older servers without named targets reject the object form; isolated still runs the turn.
+      if (!isUnsupportedTargetError(errMsg(e))) throw e
+      isolated = true
+      job = await rpc<CronJob>('cron.add', { ...base, sessionTarget: 'isolated' })
+    }
+    if (job?.id) {
+      setRoutineOrigin(job.id, {
+        ...plan.origin,
+        targetSessionKey: isolated ? targetSessionKey(job.sessionTarget) : plan.origin.targetSessionKey,
+      })
+    }
+    await refresh()
+    return { job: job ?? { id: '', name: input.name, enabled: base.enabled, schedule: input.schedule, payload }, isolated }
   }
 
   async function remove(id: string) {
@@ -287,8 +358,8 @@ export function useRoutines() {
     await refresh()
   }
 
-  async function runs(id: string): Promise<CronRun[]> {
-    const res = await rpc('cron.runs', { id })
+  async function runs(id: string, limit?: number): Promise<CronRun[]> {
+    const res = await rpc('cron.runs', { id, ...(limit ? { limit } : {}) })
     return asArray<CronRun>(res, 'runs')
   }
 
@@ -316,6 +387,6 @@ export function useRoutines() {
     heartbeat, heartbeatStatus, heartbeatRuns, heartbeatLoading,
     refreshHeartbeat, refreshHeartbeatRuns, loadHeartbeatConfig, saveHeartbeat, runHeartbeat,
     channelAccounts, sandboxImages, loadOptions,
-    create, update, remove, runNow, setEnabled, runs,
+    create, createForChat, update, remove, runNow, setEnabled, runs,
   }
 }

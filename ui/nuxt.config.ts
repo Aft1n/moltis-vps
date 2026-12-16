@@ -66,7 +66,7 @@ export default defineNuxtConfig({
       short_name: 'Moltis',
       description: 'Your personal AI assistant.',
       lang: 'en',
-      start_url: '/',
+      start_url: '/c/main',
       scope: '/',
       display: 'standalone',
       display_override: ['window-controls-overlay', 'standalone'],
@@ -82,7 +82,7 @@ export default defineNuxtConfig({
         { src: '/favicon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
       ],
       shortcuts: [
-        { name: 'New chat', url: '/', icons: [{ src: '/icons/icon-192.png', sizes: '192x192' }] },
+        { name: 'New chat', url: '/?new=1', icons: [{ src: '/icons/icon-192.png', sizes: '192x192' }] },
         { name: 'Routines', url: '/routines', icons: [{ src: '/icons/icon-192.png', sizes: '192x192' }] },
       ],
     },

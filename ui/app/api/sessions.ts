@@ -8,6 +8,8 @@ import { useMoltis } from '~/composables/useMoltis'
 import { useChatStore } from '~/stores/chat'
 import { useOutbox } from '~/stores/outbox'
 import { evictMediaCache, isSessionMediaUrl } from '~/utils/sessionMedia'
+import { mergeSessionEntries, readTombstones, tombstoneKeys } from '~/utils/sessionTombstones'
+import { applyLocalPins, bumpSessionActivity, callOrganize, readLocalPins, sortSessions, writeLocalPins, type OrganizeCache, type OrganizeFields } from '~/utils/sessionOrganize'
 
 export interface SessionEntry {
   key: string
@@ -24,6 +26,8 @@ export interface SessionEntry {
   agentId: string | null
   agent_id: string | null
   projectId: string | null
+  /** v2 pin flag; v1 entries omit it. */
+  pinned?: boolean
   modeId: string | null
   mode_id: string | null
   node_id: string | null
@@ -46,6 +50,7 @@ export type SessionKind = 'main' | 'chat' | 'channel' | 'cron'
 export interface SessionItem extends SessionEntry {
   replying: boolean
   unread: boolean
+  routine: boolean
   title: string
   kind: SessionKind
 }
@@ -57,6 +62,10 @@ export interface SearchHit {
   messageIndex?: number
   label?: string | null
   archived?: boolean
+  key?: string
+  preview?: string | null
+  pinned?: boolean
+  projectId?: string | null
 }
 
 export interface SessionShare {
@@ -126,13 +135,6 @@ export function sessionTitle(entry: SessionEntry): string {
   return 'Chat'
 }
 
-/** Server entries refresh cached ones; cached rows stay until an explicit delete event. */
-function mergeSessionEntries(cached: SessionEntry[], server: SessionEntry[]): SessionEntry[] {
-  const byKey = new Map(cached.map((e) => [e.key, e]))
-  for (const entry of server) byKey.set(entry.key, { ...byKey.get(entry.key), ...entry })
-  return [...byKey.values()].sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt))
-}
-
 export function groupByDate(items: SessionItem[], now = Date.now()): { label: string; items: SessionItem[] }[] {
   const day = 86_400_000
   const buckets: { label: string; test: (t: number) => boolean }[] = [
@@ -192,6 +194,7 @@ interface SessionsState {
   get: (key: string) => SessionEntry | undefined
   search: (query: string, opts?: { includeArchived?: boolean; limit?: number }) => Promise<SearchHit[]>
   rename: (key: string, label: string) => Promise<void>
+  organizeSession: (key: string, fields: OrganizeFields) => Promise<void>
   archive: (key: string, archived?: boolean) => Promise<void>
   patch: (key: string, fields: Record<string, unknown>) => Promise<void>
   generateTitle: (key: string) => Promise<string>
@@ -226,6 +229,17 @@ export const useSessions = createSharedComposable((): SessionsState => {
     await evictMediaCache((url) => isSessionMediaUrl(url, key)).catch(() => {})
   }
   const { rpc, on, onReady } = useMoltis()
+  const localPins = ref<string[]>(readLocalPins())
+  const organizeCache: OrganizeCache = { unsupported: false }
+  function setLocalPin(key: string, pinned: boolean) {
+    const next = new Set(localPins.value)
+    if (pinned) next.add(key)
+    else next.delete(key)
+    localPins.value = [...next]
+    writeLocalPins(localPins.value)
+    entries.value = entries.value.map((e) => (e.key === key ? { ...e, pinned } : e))
+    saveSync(SESSIONS_CACHE, entries.value)
+  }
   const cachedEntries = loadSync<SessionEntry[]>(SESSIONS_CACHE)
   const entries = shallowRef<SessionEntry[]>(cachedEntries ?? [])
   const loading = ref(false)
@@ -239,26 +253,55 @@ export const useSessions = createSharedComposable((): SessionsState => {
   let purging = false
 
   const sessions = computed<SessionItem[]>(() => {
-    const items = entries.value.map((e): SessionItem => ({
+    const items = applyLocalPins(entries.value, localPins.value).map((e): SessionItem => ({
       ...e,
       replying: chat.statusOf(e.key)?.replying ?? e.replying ?? false,
       unread: (chat.statusOf(e.key)?.unread === true) || e.unread === true,
+      routine: chat.statusOf(e.key)?.routine === true || (e.unread === true && sessionKind(e.key) === 'cron'),
       title: sessionTitle(e),
       kind: sessionKind(e.key),
     }))
-    return items.sort((a, b) => {
-      if (a.kind === 'main' && b.kind !== 'main') return -1
-      if (b.kind === 'main' && a.kind !== 'main') return 1
-      return (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt)
-    })
+    // v1 server order is overridden here; v2 already sends pinned first, then main, then recent.
+    return sortSessions(items)
   })
+
+  function bumpLocal(key: string) {
+    const next = bumpSessionActivity(entries.value, key, Date.now())
+    if (next === entries.value) return
+    entries.value = next
+    saveSync(SESSIONS_CACHE, entries.value)
+  }
 
   async function refresh(opts: { includeArchived?: boolean; silent?: boolean; purge?: boolean } = {}) {
     if (!opts.silent) loading.value = true
     try {
       // Always include archived: the cached merge needs the server's archived flags to hide rows correctly.
       const page = await api<SessionsPage>('/api/sessions?limit=200&includeArchived=true')
-      entries.value = mergeSessionEntries(entries.value, asArray<SessionEntry>(page, 'sessions'))
+      const tombstones = readTombstones()
+      const keep = new Set<string>([
+        chat.activeKey,
+        ...outbox.items.map((i) => i.sessionKey),
+      ])
+      const authoritative = page.hasMore !== true
+      const prev = entries.value
+      const merged = mergeSessionEntries({
+        cached: prev,
+        server: asArray<SessionEntry>(page, 'sessions'),
+        tombstones,
+        keep,
+        authoritative,
+      })
+      if (authoritative) {
+        const present = new Set(merged.map((e) => e.key))
+        const dropped = prev
+          .filter((e) => e.key !== 'main' && !tombstones[e.key] && !keep.has(e.key) && !present.has(e.key))
+          .map((e) => e.key)
+        if (dropped.length) {
+          tombstoneKeys(dropped)
+          for (const key of dropped) void purgeSessionLocals(key)
+        }
+      }
+      entries.value = merged
       hasMore.value = page.hasMore ?? false
       cursor.value = page.nextCursor ?? null
       total.value = entries.value.length
@@ -284,7 +327,12 @@ export const useSessions = createSharedComposable((): SessionsState => {
     if (!hasMore.value || !cursor.value) return
     try {
       const page = await api<SessionsPage>(`/api/sessions?limit=200&cursor=${encodeURIComponent(cursor.value)}`)
-      entries.value = [...entries.value, ...asArray<SessionEntry>(page, 'sessions')]
+      entries.value = mergeSessionEntries({
+        cached: entries.value,
+        server: asArray<SessionEntry>(page, 'sessions'),
+        tombstones: readTombstones(),
+        authoritative: false,
+      })
       hasMore.value = page.hasMore ?? false
       cursor.value = page.nextCursor ?? null
       saveSync(SESSIONS_CACHE, entries.value)
@@ -328,6 +376,7 @@ export const useSessions = createSharedComposable((): SessionsState => {
       }
     } finally { purging = false }
     if (!removed.length) return
+    tombstoneKeys(removed)
     entries.value = entries.value.filter((e) => !removed.includes(e.key))
     saveSync(SESSIONS_CACHE, entries.value)
     for (const key of removed) await purgeSessionLocals(key)
@@ -336,6 +385,28 @@ export const useSessions = createSharedComposable((): SessionsState => {
 
   async function patch(key: string, fields: Record<string, unknown>) {
     await rpc('sessions.patch', { key, ...fields })
+    await refresh({ silent: true })
+  }
+
+  /**
+   * Pin/unpin or move a chat. Uses v2 `sessions.organize`, falls back to `sessions.patch`
+   * once when the server lacks it, and keeps pins locally when the v1 server rejects them.
+   */
+  async function organizeSession(key: string, fields: OrganizeFields) {
+    let via: 'organize' | 'patch'
+    try {
+      via = await callOrganize(rpc, key, fields, organizeCache)
+    } catch (e) {
+      if (fields.pinned !== undefined && fields.projectId === undefined) {
+        setLocalPin(key, fields.pinned)
+        return
+      }
+      throw e
+    }
+    if (fields.pinned !== undefined) {
+      // v2 owns the pin after organize; after the v1 patch fallback mirror it locally.
+      setLocalPin(key, via === 'patch' ? fields.pinned : false)
+    }
     await refresh({ silent: true })
   }
 
@@ -365,6 +436,7 @@ export const useSessions = createSharedComposable((): SessionsState => {
 
   async function remove(key: string, opts: { force?: boolean } = {}) {
     await rpc('sessions.delete', { key, force: opts.force ?? false })
+    tombstoneKeys([key])
     entries.value = entries.value.filter((e) => e.key !== key)
     saveSync(SESSIONS_CACHE, entries.value)
     await purgeSessionLocals(key)
@@ -407,6 +479,10 @@ export const useSessions = createSharedComposable((): SessionsState => {
 
   async function clearAll(): Promise<number> {
     const res = await rpc<{ deleted?: number } | number>('sessions.clear_all')
+    const cleared = entries.value
+      .filter((e) => e.key !== 'main' && !e.channelBinding && !e.key.startsWith('cron:'))
+      .map((e) => e.key)
+    if (cleared.length) tombstoneKeys(cleared)
     for (const key of chat.chatCacheKeys()) chat.dropCache(key)
     await outbox.purgeAll().catch(() => {})
     await evictMediaCache().catch(() => {})
@@ -450,22 +526,32 @@ export const useSessions = createSharedComposable((): SessionsState => {
     if (timer) clearTimeout(timer)
     timer = setTimeout(() => { refresh({ silent: true }) }, 600)
   }
-  on<{ kind?: string; sessionKey?: string }>('session', (p) => {
+  on<{ kind?: string; sessionKey?: string; entry?: SessionEntry }>('session', (p) => {
     if (p.kind === 'deleted' && p.sessionKey) {
+      tombstoneKeys([p.sessionKey])
       entries.value = entries.value.filter((e) => e.key !== p.sessionKey)
       saveSync(SESSIONS_CACHE, entries.value)
-      chat.dropCache(p.sessionKey)
+      void purgeSessionLocals(p.sessionKey)
+    } else if (p.sessionKey && p.entry) {
+      entries.value = mergeSessionEntries({
+        cached: entries.value,
+        server: [{ ...p.entry, key: p.entry.key || p.sessionKey }],
+        authoritative: false,
+      })
+      saveSync(SESSIONS_CACHE, entries.value)
     }
     schedule()
   })
-  on('chat', (p: { state?: string }) => {
+  on<{ state?: string; sessionKey?: string }>('chat', (p) => {
+    if (p.sessionKey && (p.state === 'final' || p.state === 'user_message' || p.state === 'error' || p.state === 'channel_user')) bumpLocal(p.sessionKey)
     if (p.state === 'final' || p.state === 'error' || p.state === 'aborted' || p.state === 'session_cleared' || p.state === 'channel_user') schedule()
   })
+  on('projects.changed', () => schedule())
   onReady(() => { refresh({ silent: !!entries.value.length }) })
 
   return {
     entries, sessions, loading, error, stale, hasMore, total,
-    refresh, loadMore, get, search, rename, archive, patch, generateTitle, remove, reset, fork, branches,
+    refresh, loadMore, get, search, rename, archive, patch, organizeSession, generateTitle, remove, reset, fork, branches,
     share, listShares, revokeShare, clearAll, unbindChannel, purgeEmpty, exportMarkdown,
   }
 })

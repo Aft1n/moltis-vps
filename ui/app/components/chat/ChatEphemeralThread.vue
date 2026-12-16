@@ -120,7 +120,7 @@ watch(open, (v) => {
     if (record.value) removeEphemeralThread(record.value.id)
     if (backingKey.value) {
       const key = backingKey.value
-      void removeSession(key, { force: true }).catch(() => {})
+      void removeSession(key, { force: true }).catch((e) => toast.error("Couldn't delete temporary chat", errMsg(e)))
       backingKey.value = ''
     }
     record.value = null
@@ -171,7 +171,7 @@ function moveToSidechat() {
     void patchSession(key, { label: `${SIDECHAT_PREFIX}${record.value.title.slice(0, 36)}`, archived: true }).catch(() => {})
     backingKey.value = ''
   } else if (key) {
-    void removeSession(key, { force: true }).catch(() => {})
+    void removeSession(key, { force: true }).catch((e) => toast.error("Couldn't delete temporary chat", errMsg(e)))
     backingKey.value = ''
   }
   promoteEphemeralToSidechat(

@@ -7,6 +7,13 @@ import {
   useRoutines,
   type CronJob, type CronJobInput, type CronRun, type CronSchedule, type HeartbeatConfig,
 } from '~/api/routines'
+import {
+  getRoutineOrigin, isUnsupportedTargetError, namedTarget, namedTargetName, newRoutineSessionName,
+  setRoutineOrigin, stripOriginDelivery, targetKind, targetLabel, targetSessionKey, withOriginDelivery,
+} from '~/utils/routineDelivery'
+
+const route = useRoute()
+const originSessionKey = computed(() => (typeof route.query.session === 'string' ? route.query.session : ''))
 
 const toast = useToast()
 const { confirm } = useConfirm()
@@ -43,6 +50,7 @@ interface JobForm {
   message: string
   model: string
   sessionTarget: string
+  sessionName: string
   execution: string
   sandboxImage: string
   deleteAfterRun: boolean
@@ -54,8 +62,8 @@ interface JobForm {
 function emptyForm(): JobForm {
   return {
     name: '', enabled: true, schedKind: 'cron', preset: 'daily', time: '09:00', expr: '', tz: '',
-    interval: '30', unit: 'minutes', at: '', payloadKind: 'systemEvent', message: '', model: '',
-    sessionTarget: 'main', execution: 'sandbox', sandboxImage: '', deleteAfterRun: false,
+    interval: '30', unit: 'minutes', at: '', payloadKind: 'agentTurn', message: '', model: '',
+    sessionTarget: 'routine', sessionName: '', execution: 'sandbox', sandboxImage: '', deleteAfterRun: false,
     deliver: false, channel: '', to: '',
   }
 }
@@ -84,9 +92,11 @@ function formFromJob(job: CronJob): JobForm {
   else { f.unit = 'seconds'; f.interval = String(Math.max(1, Math.round(ms / 1000))) }
   f.at = toLocalInput(job.schedule.at_ms)
   f.payloadKind = job.payload.kind === 'agentTurn' ? 'agentTurn' : 'systemEvent'
-  f.message = job.payload.text || job.payload.message || ''
+  f.message = stripOriginDelivery(job.payload.text || job.payload.message || '')
   f.model = job.payload.model || ''
-  f.sessionTarget = job.sessionTarget || 'main'
+  const kind = targetKind(job.sessionTarget)
+  f.sessionTarget = kind === 'main' ? 'main' : kind === 'named' ? 'routine' : 'isolated'
+  f.sessionName = namedTargetName(job.sessionTarget) || ''
   f.execution = job.sandbox?.enabled === false ? 'host' : 'sandbox'
   f.sandboxImage = job.sandbox?.image || ''
   f.deleteAfterRun = !!job.deleteAfterRun
@@ -143,13 +153,14 @@ function setPayloadKind(value: string | number | null | undefined) {
   if (!form.value) return
   const kind = String(value ?? 'systemEvent')
   form.value.payloadKind = kind
-  form.value.sessionTarget = kind === 'systemEvent' ? 'main' : 'isolated'
+  form.value.sessionTarget = kind === 'systemEvent' ? 'main' : (form.value.sessionTarget === 'main' ? 'routine' : form.value.sessionTarget)
 }
 function setSessionTarget(value: string | number | null | undefined) {
   if (!form.value) return
-  const target = String(value ?? 'main')
+  const target = String(value ?? 'routine')
   form.value.sessionTarget = target
-  form.value.payloadKind = target === 'main' ? 'systemEvent' : 'agentTurn'
+  if (target === 'main') form.value.payloadKind = 'systemEvent'
+  else if (form.value.payloadKind === 'systemEvent') form.value.payloadKind = 'agentTurn'
 }
 
 async function saveJob() {
@@ -159,28 +170,51 @@ async function saveJob() {
   if (!f.message.trim()) { formError.value = 'Add the message or prompt it should run.'; return }
   if (f.schedKind === 'cron' && f.preset === 'custom' && !f.expr.trim()) { formError.value = 'Enter a cron expression.'; return }
   if (f.schedKind === 'at' && !f.at) { formError.value = 'Pick when it should run.'; return }
+  const existingOrigin = f.id ? getRoutineOrigin(f.id) : null
+  const originKey = originSessionKey.value || existingOrigin?.originSessionKey || ''
+  const sessionName = f.sessionTarget === 'routine' ? (f.sessionName.trim() || newRoutineSessionName(f.name.trim())) : ''
+  const baseMessage = f.message.trim()
   const payload = f.payloadKind === 'agentTurn'
     ? {
-        kind: 'agentTurn', message: f.message.trim(),
+        kind: 'agentTurn',
+        message: f.sessionTarget === 'main' ? baseMessage : withOriginDelivery(baseMessage, originKey),
         ...(f.model ? { model: f.model } : {}),
         deliver: f.deliver,
         ...(f.deliver && f.channel ? { channel: f.channel } : {}),
         ...(f.deliver && f.to.trim() ? { to: f.to.trim() } : {}),
       }
-    : { kind: 'systemEvent', text: f.message.trim() }
+    : { kind: 'systemEvent', text: stripOriginDelivery(baseMessage) }
   const input: CronJobInput = {
     name: f.name.trim(),
     schedule: formSchedule.value,
     payload,
-    sessionTarget: f.sessionTarget,
+    sessionTarget: f.sessionTarget === 'routine' ? namedTarget(sessionName) : f.sessionTarget,
     deleteAfterRun: f.deleteAfterRun,
     enabled: f.enabled,
     sandbox: { enabled: f.execution === 'sandbox', image: f.execution === 'sandbox' ? f.sandboxImage || null : null },
   }
   saving.value = true
   try {
-    if (f.id) await update(f.id, input)
-    else await create(input)
+    let saved: CronJob | null = null
+    try {
+      saved = f.id ? await update(f.id, input) : await create(input)
+    } catch (e) {
+      // Feature-detect named targets: older servers fall back to an isolated routine.
+      if (typeof input.sessionTarget === 'object' && isUnsupportedTargetError(errMsg(e))) {
+        input.sessionTarget = 'isolated'
+        saved = f.id ? await update(f.id, input) : await create(input)
+      } else throw e
+    }
+    const id = f.id || saved?.id
+    if (id) {
+      setRoutineOrigin(id, {
+        originSessionKey: originKey,
+        routineName: input.name,
+        targetSessionKey: targetSessionKey(input.sessionTarget),
+        updatedAt: Date.now(),
+      })
+    }
+    if (sessionName) f.sessionName = sessionName
     toast.success(f.id ? 'Routine updated' : 'Routine created')
     form.value = null
   } catch (e) {
@@ -254,6 +288,7 @@ async function saveHb() {
   hbSaving.value = true
   try {
     await saveHeartbeat({
+      ...heartbeat.value,
       enabled: hb.value.enabled,
       every: hb.value.every.trim() || '30m',
       model: hb.value.model || null,
@@ -359,7 +394,7 @@ watch(tab, (v) => {
             v-for="job in visibleJobs"
             :key="job.id"
             :title="job.name"
-            :subtitle="`${describeSchedule(job.schedule)} · ${job.state?.nextRunAtMs ? `next ${formatWhen(job.state?.nextRunAtMs)}` : 'not scheduled'}`"
+            :subtitle="`${describeSchedule(job.schedule)} · ${targetLabel(job.sessionTarget)} · ${job.state?.nextRunAtMs ? `next ${formatWhen(job.state?.nextRunAtMs)}` : 'not scheduled'}`"
             icon="lucide:alarm-clock"
             interactive
             @click="editJob(job)"
@@ -525,11 +560,14 @@ watch(tab, (v) => {
         </UiField>
         <UiField
           :label="form.payloadKind === 'agentTurn' ? 'Prompt' : 'Message'"
-          :hint="form.payloadKind === 'agentTurn' ? 'Your assistant runs this in its own session.' : 'Appears in your main chat when the routine fires.'"
+          :hint="form.payloadKind === 'agentTurn' ? 'Runs as an agent turn. Results go to the routine’s own chat and, when created from a chat, back to that chat.' : 'Appears in your main chat when the routine fires.'"
           required
         >
           <UiTextarea v-model="form.message" :rows="4" autoresize :placeholder="form.payloadKind === 'agentTurn' ? 'Summarise my day…' : 'A reminder appears here…'" />
         </UiField>
+        <p v-if="originSessionKey && form.sessionTarget === 'routine'" class="rounded-xl bg-surface-2 px-3 py-2 text-[12px] text-muted">
+          Created from this chat: results report back here and are kept in the routine’s own chat.
+        </p>
 
         <div v-if="form.payloadKind === 'agentTurn'" class="flex flex-col gap-4 rounded-2xl border border-line bg-surface-2/50 p-3.5">
           <UiField label="Model" hint="Leave empty for the server default">
@@ -546,7 +584,15 @@ watch(tab, (v) => {
 
         <div class="grid gap-4 sm:grid-cols-2">
           <UiField label="Session">
-            <UiSelect v-model="form.sessionTarget" :options="[{ value: 'main', label: 'Main chat' }, { value: 'isolated', label: 'On its own' }]" @update:model-value="setSessionTarget" />
+            <UiSelect
+              v-model="form.sessionTarget"
+              :options="[
+                { value: 'routine', label: 'Routine’s own chat' },
+                { value: 'main', label: 'Launchpad (main chat)' },
+                { value: 'isolated', label: 'On its own (throwaway)' },
+              ]"
+              @update:model-value="setSessionTarget"
+            />
           </UiField>
           <UiField label="Run in">
             <UiSelect v-model="form.execution" :options="[{ value: 'sandbox', label: 'Sandbox' }, { value: 'host', label: 'Host' }]" />

@@ -1,5 +1,6 @@
 // Provider chain: order (primary → fallbacks), model mapping and failover decisions.
-// Persisted in localStorage only: Moltis has no provider routing/fallback config, so failover runs in the UI.
+// The chain lives in localStorage and drives client-side failover; Moltis also has server-side
+// [failover] config (enabled/exact_model/fallback_models) that can be synced from it.
 
 export const CHAIN_KEY = 'moltis:provider-chain'
 export const MAX_FALLBACKS = 2
@@ -183,4 +184,70 @@ export async function retryThroughChain(opts: {
   const label = opts.label ?? ((p: string) => p)
   opts.note(`${label(from ?? '')} unavailable — switched to ${label(target.entry.provider)}`)
   return opts.resend(target).catch(() => false)
+}
+
+
+export interface FailoverConfigView {
+  enabled: boolean
+  exactModel: boolean
+  fallbackModels: string[]
+}
+
+/** Ordered fallback model ids for the server `[failover] fallback_models` (primary excluded). */
+export function fallbackModelsForChain(rows: readonly { model?: string | null }[]): string[] {
+  const ids: string[] = []
+  for (let i = 1; i < rows.length; i++) {
+    const id = rows[i]?.model
+    if (typeof id === 'string' && id && !ids.includes(id)) ids.push(id)
+  }
+  return ids
+}
+
+/** Normalize `config.get` payloads (whole config, section, or wrapped value) to the failover view. */
+export function parseFailoverConfig(payload: unknown): FailoverConfigView | null {
+  const seen = new Set<unknown>()
+  const find = (value: unknown, depth: number): Record<string, unknown> | null => {
+    if (!value || typeof value !== 'object' || depth > 4 || seen.has(value)) return null
+    seen.add(value)
+    const obj = value as Record<string, unknown>
+    if ('fallback_models' in obj || 'fallbackModels' in obj) return obj
+    for (const key of ['failover', 'config', 'system', 'value', 'data', 'result']) {
+      if (key in obj) {
+        const hit = find(obj[key], depth + 1)
+        if (hit) return hit
+      }
+    }
+    return null
+  }
+  const obj = find(payload, 0)
+  if (!obj) return null
+  const raw = obj.fallback_models ?? obj.fallbackModels
+  return {
+    enabled: obj.enabled !== false,
+    exactModel: obj.exact_model === true || obj.exactModel === true,
+    fallbackModels: Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string' && !!x) : [],
+  }
+}
+
+/** Read `[failover]` from the raw TOML `/api/config` returns (fallback when config.get differs). */
+export function parseFailoverToml(toml: string): FailoverConfigView | null {
+  const lines = toml.split('\n')
+  const start = lines.findIndex((l) => l.trim() === '[failover]')
+  if (start < 0) return null
+  let end = lines.length
+  for (let i = start + 1; i < lines.length; i++) {
+    if (/^\s*\[/.test(lines[i] ?? '')) { end = i; break }
+  }
+  const section = lines.slice(start + 1, end).join('\n')
+  const bool = (key: string, fallback: boolean) => {
+    const m = new RegExp(`^\\s*${key}\\s*=\\s*(true|false)`, 'm').exec(section)
+    return m ? m[1] === 'true' : fallback
+  }
+  const arr = /fallback_models\s*=\s*\[([\s\S]*?)\]/.exec(section)
+  const fallbackModels = arr ? [...(arr[1] ?? '').matchAll(/"([^"]+)"|'([^']+)'/g)].map((m) => m[1] ?? m[2] ?? '').filter(Boolean) : []
+  return {
+    enabled: bool('enabled', true),
+    exactModel: bool('exact_model', false),
+    fallbackModels,
+  }
 }

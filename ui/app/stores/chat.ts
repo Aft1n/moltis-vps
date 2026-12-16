@@ -25,8 +25,11 @@ import { useOutbox } from '~/stores/outbox'
 import { shouldQueueSend, type OutboxFile, type OutboxItem, type OutboxOutcome } from '~/utils/outbox'
 import { dedupeAgainstServer, findOutboxBubble, markOutboxSent, outboxBubble } from '~/utils/outboxMessages'
 import { rewindPoint } from '~/utils/rewind'
+import { tombstoneKeys } from '~/utils/sessionTombstones'
+import { isRoutineActivity, isRoutineOriginSessionKey, isRoutineSessionKey } from '~/utils/routineDelivery'
 
 const MODEL_KEY = 'molt-ui:model'
+const OFFICIAL_RICH_REPLIES_KEY = 'moltis-official-rich-replies'
 const MAX_UPLOAD = 25 * 1024 * 1024
 const COMPACT_DEBOUNCE_MS = 500
 // Offline cache: 400 messages per session, newest 40 sessions overall.
@@ -54,7 +57,7 @@ const emptyView = (key: string): SessionView => ({
   hasMore: false, nextCursor: null, total: null, lastHistoryIndex: -1, lastSeq: 0, commandMode: false,
   historyLoaded: false,
 })
-const idleStatus = (): SessionStatus => ({ replying: false, runId: null, thinking: false, thinkingText: '', voicePending: false, retry: null, unread: false })
+const idleStatus = (): SessionStatus => ({ replying: false, runId: null, thinking: false, thinkingText: '', voicePending: false, retry: null, unread: false, routine: false })
 const IDLE: Readonly<SessionStatus> = Object.freeze(idleStatus())
 const EMPTY_VIEW: Readonly<SessionView> = Object.freeze(emptyView(''))
 
@@ -71,6 +74,11 @@ interface SendResponse { ok?: boolean; runId?: string; queued?: boolean; rejecte
 type SendOutcome = 'sent' | 'queued' | 'retry' | 'failed'
 
 interface FailoverRun { key: string; params: Record<string, unknown>; chain: ChainFailover; models: ModelRef[] }
+
+/** Opt-in official v2 rich-reply directives; off by default so v1 receives identical params. */
+function officialRichRepliesEnabled(): boolean {
+  try { return localStorage.getItem(OFFICIAL_RICH_REPLIES_KEY) === '1' } catch { return false }
+}
 
 function errorInfo(error: ChatPayload['error'], fallback?: string): ChatErrorInfo {
   if (typeof error === 'string') return { detail: error }
@@ -458,6 +466,7 @@ export const useChatStore = defineStore('chat', () => {
     const v = viewOf(key)
     const st = statusFor(key)
     st.unread = false
+    st.routine = false
     const cached = await hydrateCache(key)
     restoreOutbox(key)
     if (opts.isNew) {
@@ -605,6 +614,7 @@ export const useChatStore = defineStore('chat', () => {
       // A remembered model that was since removed would fail the turn; let the server pick instead.
       if (chosenModel && known.length && !known.some((m: { id?: string }) => m.id === chosenModel)) chosenModel = ''
       if (chosenModel) params.model = chosenModel
+      if (officialRichRepliesEnabled()) params.richReplies = true
       if (docs.length) params._document_files = docs
       if (input.voice) {
         params._input_medium = 'voice'
@@ -831,7 +841,11 @@ export const useChatStore = defineStore('chat', () => {
       await rpc('chat.send_sync', { _session_key: key, text: ENTRY_DIGEST_PROMPT }, 300_000)
     } catch { /* a failed digest must never surface as a chat error */ }
     finally {
-      await rpc('sessions.delete', { key, force: true }).catch(() => {})
+      try {
+        await rpc('sessions.delete', { key, force: true })
+        tombstoneKeys([key])
+      } catch { /* best effort: the throwaway session may not exist */ }
+      dropCache(key)
       entryDigestInFlight = false
     }
   }
@@ -1210,6 +1224,7 @@ export const useChatStore = defineStore('chat', () => {
         if (v) resetView(key)
         return
       case 'channel_user': {
+        st.routine = false
         if (key !== activeKey.value) st.unread = true
         if (!v) return
         const audio = p.channel?.audio_filename
@@ -1244,6 +1259,7 @@ export const useChatStore = defineStore('chat', () => {
       void compactEntryIfHeavy()
       void digestEntryIfDue()
     }
+    st.routine = isRoutineSessionKey(key) || (st.routine && isRoutineOriginSessionKey(key))
     if (key !== activeKey.value) st.unread = true
     else scheduleContext()
     if (!v) return
@@ -1344,11 +1360,15 @@ export const useChatStore = defineStore('chat', () => {
       entryDigestCount = entryDigestTally() + 1
       try { localStorage.setItem(ENTRY_DIGEST_COUNT_KEY, String(entryDigestCount)) } catch { /* private mode */ }
     }
+    const seq = p.seq
+    // Routine deliveries from sessions_send arrive without a client seq; cron sessions are always routine.
+    const incomingRoutine = isRoutineActivity(key, seq === undefined || seq === null)
+    if (seq !== undefined && seq !== null) st.routine = false
     if (!v) {
       if (key !== activeKey.value) st.unread = true
+      st.routine = incomingRoutine
       return
     }
-    const seq = p.seq
     if (seq !== undefined && seq !== null) {
       // A queued message (or, in "collect" mode, all queued up to it) is now being answered.
       const qi = v.queue.findIndex((m) => m.seq === seq)
@@ -1368,6 +1388,7 @@ export const useChatStore = defineStore('chat', () => {
     if (p.runId && v.messages.some((m) => m.role === 'user' && m.runId === p.runId)) return
     v.messages.push({ id: localId(), role: 'user', text: p.text || '', createdAt: Date.now(), seq, runId: p.runId })
     if (seq !== undefined && seq > v.lastSeq) v.lastSeq = seq
+    st.routine = incomingRoutine
     if (key !== activeKey.value) st.unread = true
   }
 
