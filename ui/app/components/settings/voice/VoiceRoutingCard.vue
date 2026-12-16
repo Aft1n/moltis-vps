@@ -165,7 +165,7 @@ const footer = 'Order and failover run in the UI; Moltis has no server voice rou
       </div>
 
       <div v-if="overflow.length" class="border-t border-line px-4 py-3">
-        <p class="text-[11px] font-semibold tracking-wide text-faint uppercase">Available, not in chain</p>
+        <p class="text-[12px] font-medium text-faint">Available, not in chain</p>
         <div class="mt-2 flex flex-wrap items-center gap-2">
           <span v-for="p in overflow" :key="p.id" class="inline-flex items-center gap-1.5 rounded-pill border border-line bg-surface-2 px-2.5 py-1 text-[12px] text-fg">
             {{ p.label }}

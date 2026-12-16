@@ -109,7 +109,7 @@ function formatSize(size: number | null) {
 </script>
 
 <template>
-  <div class="flex animate-fade-up flex-col gap-6">
+  <div class="flex animate-fade-up flex-col gap-8">
     <UiSection title="Managed files" description="Files the agent can read and write, at /home/sandbox/files in supported sandboxes.">
       <template #actions>
         <input ref="fileInput" type="file" multiple class="hidden" @change="onFileInput" />

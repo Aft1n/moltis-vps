@@ -36,7 +36,7 @@ const motionOptions = [
 </script>
 
 <template>
-  <div class="flex animate-fade-up flex-col gap-6">
+  <div class="flex animate-fade-up flex-col gap-8">
     <UiSection title="Theme" description="Dark is the default; light flips every surface.">
       <UiCard>
         <div class="flex flex-col gap-4">

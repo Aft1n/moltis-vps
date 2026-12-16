@@ -109,7 +109,7 @@ async function clearPin(id: number) {
 </script>
 
 <template>
-  <div class="flex animate-fade-up flex-col gap-6">
+  <div class="flex animate-fade-up flex-col gap-8">
     <UiSection title="SSH" description="Outbound deploy keys and named remote exec targets.">
       <template #actions>
         <UiButton v-if="tab === 'keys'" size="sm" icon="lucide:plus" @click="genOpen = true">Generate key</UiButton>

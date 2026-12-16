@@ -31,7 +31,7 @@ const skipped = (name: string) => instrumentation.value?.skipped.find((s) => s.n
 </script>
 
 <template>
-  <div class="flex animate-fade-up flex-col gap-6">
+  <div class="flex animate-fade-up flex-col gap-8">
     <div v-if="instrumentationLoading && !instrumentation" class="flex flex-col gap-3"><UiSkeleton class="h-28" /><UiSkeleton class="h-40" /></div>
     <UiEmpty v-else-if="instrumentationError" icon="lucide:cloud-off" title="Couldn't load instrumentation" :text="instrumentationError">
       <template #action><UiButton icon="lucide:rotate-ccw" @click="refreshInstrumentation()">Try again</UiButton></template>

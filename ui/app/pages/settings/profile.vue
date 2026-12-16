@@ -32,7 +32,7 @@ async function save() {
 </script>
 
 <template>
-  <div class="flex animate-fade-up flex-col gap-6">
+  <div class="flex animate-fade-up flex-col gap-8">
     <UiSection title="You" description="How your assistant addresses you across web, mobile and channels.">
       <UiCard>
         <div v-if="identityLoading && !identity" class="flex flex-col gap-3">

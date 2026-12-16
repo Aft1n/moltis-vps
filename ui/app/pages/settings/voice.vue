@@ -286,7 +286,7 @@ function captureKey() {
 </script>
 
 <template>
-  <div class="flex animate-fade-up flex-col gap-6">
+  <div class="flex animate-fade-up flex-col gap-8">
     <UiSection title="Voice engines" description="What speaks for you, and what turns your speech into text.">
       <div class="grid gap-3 sm:grid-cols-2">
         <UiCard>

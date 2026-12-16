@@ -102,7 +102,7 @@ const inventoryRows = computed(() => {
 </script>
 
 <template>
-  <div class="flex animate-fade-up flex-col gap-6">
+  <div class="flex animate-fade-up flex-col gap-8">
     <UiSection title="Export" description="Download a backup of your config, databases, sessions and workspace as a .tar.gz archive.">
       <UiCard>
         <div class="flex flex-col gap-3">

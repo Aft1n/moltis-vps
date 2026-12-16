@@ -126,7 +126,7 @@ const automation: Card[] = [
 </script>
 
 <template>
-  <div class="flex animate-fade-up flex-col gap-6">
+  <div class="flex animate-fade-up flex-col gap-8">
     <UiCard>
       <p class="text-[13px] leading-relaxed text-muted">
         One place to see what is installed and whether it is working. Each add-on keeps its own management page;

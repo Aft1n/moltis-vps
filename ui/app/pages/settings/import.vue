@@ -105,7 +105,7 @@ const selectedAny = (source: SourceDef) => source.categories.some((c) => states[
 </script>
 
 <template>
-  <div class="flex animate-fade-up flex-col gap-6">
+  <div class="flex animate-fade-up flex-col gap-8">
     <p class="text-[13px] leading-relaxed text-faint">Read-only copies from other agents. Your original files are never modified; you can keep using both side by side and re-import whenever you like.</p>
 
     <UiSection v-for="source in sources" :key="source.id" :title="source.label" :description="source.description">

@@ -66,7 +66,7 @@ async function toggleCloudflare() {
 </script>
 
 <template>
-  <div class="flex animate-fade-up flex-col gap-6">
+  <div class="flex animate-fade-up flex-col gap-8">
     <p class="text-[13px] leading-relaxed text-faint">Expose this gateway beyond localhost. Modes that bind to the public internet need password authentication configured.</p>
 
     <UiCard v-if="!authReady" class="border-warning/40 bg-warning-soft/20">

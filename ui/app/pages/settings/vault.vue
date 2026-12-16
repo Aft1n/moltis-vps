@@ -49,7 +49,7 @@ async function disable() {
 </script>
 
 <template>
-  <div class="flex animate-fade-up flex-col gap-6">
+  <div class="flex animate-fade-up flex-col gap-8">
     <UiSection title="Encryption at rest" description="API keys, connector and channel secrets are sealed with XChaCha20-Poly1305; the key is derived from your password with Argon2id.">
       <UiCard>
         <div class="flex flex-wrap items-center gap-2">

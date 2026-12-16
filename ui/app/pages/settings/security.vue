@@ -127,7 +127,7 @@ async function resetAllAuth() {
 </script>
 
 <template>
-  <div class="flex animate-fade-up flex-col gap-6">
+  <div class="flex animate-fade-up flex-col gap-8">
     <div v-if="authLoading && !auth" class="flex flex-col gap-3">
       <UiSkeleton class="h-24" /><UiSkeleton class="h-24" />
     </div>

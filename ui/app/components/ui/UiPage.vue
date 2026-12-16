@@ -25,7 +25,7 @@ defineExpose({ scroller })
       <div v-if="$slots.tabs" :class="['sticky top-0 z-20 -mx-4 mb-5 px-4 transition-[background-color,box-shadow] sm:-mx-6 sm:px-6', scrolled && 'glass border-x-0 border-t-0']">
         <slot name="tabs" />
       </div>
-      <div :class="['flex flex-1 flex-col', !flush && 'gap-6']">
+      <div :class="['flex flex-1 flex-col', !flush && 'gap-8']">
         <slot />
       </div>
     </div>

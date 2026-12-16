@@ -94,7 +94,7 @@ async function remove(endpoint: string) {
 </script>
 
 <template>
-  <div class="flex animate-fade-up flex-col gap-6">
+  <div class="flex animate-fade-up flex-col gap-8">
     <UiSection title="This device" description="Get a notification when a reply finishes, a run needs approval, or something breaks.">
       <UiCard>
         <div v-if="!supported" class="flex items-start gap-3">

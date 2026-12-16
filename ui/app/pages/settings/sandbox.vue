@@ -53,7 +53,7 @@ async function removeEnv(id: string, key: string) {
 </script>
 
 <template>
-  <div class="flex animate-fade-up flex-col gap-6">
+  <div class="flex animate-fade-up flex-col gap-8">
     <UiSection title="Execution" description="Where and how the agent runs commands.">
       <template #actions><UiIconButton icon="lucide:refresh-cw" label="Refresh" size="sm" @click="refreshTools()" /></template>
       <div v-if="toolsLoading && !toolsContext" class="flex flex-col gap-3"><UiSkeleton class="h-24" /><UiSkeleton class="h-24" /></div>
@@ -62,17 +62,17 @@ async function removeEnv(id: string, key: string) {
       </UiEmpty>
       <div v-else-if="toolsContext" class="grid gap-3 sm:grid-cols-3">
         <UiCard>
-          <p class="text-[11px] font-semibold tracking-wide text-faint uppercase">Tool calling</p>
+          <p class="text-[12px] font-medium text-faint">Tool calling</p>
           <p class="mt-1.5 text-lg font-semibold text-fg">{{ toolsContext.supportsTools === false ? 'Disabled' : `${tools.length} tools` }}</p>
           <p class="mt-1 text-[13px] text-muted">{{ toolsContext.supportsTools === false ? 'The current model is chat-only.' : 'Available to the active model.' }}</p>
         </UiCard>
         <UiCard>
-          <p class="text-[11px] font-semibold tracking-wide text-faint uppercase">Route</p>
+          <p class="text-[12px] font-medium text-faint">Route</p>
           <p class="mt-1.5 text-lg font-semibold text-fg">{{ execution.mode === 'sandbox' ? 'Sandboxed' : 'Host' }}</p>
           <p class="mt-1 text-[13px] text-muted">{{ execution.promptSymbol || 'Direct command execution' }}</p>
         </UiCard>
         <UiCard>
-          <p class="text-[11px] font-semibold tracking-wide text-faint uppercase">Sandbox</p>
+          <p class="text-[12px] font-medium text-faint">Sandbox</p>
           <p class="mt-1.5 text-lg font-semibold text-fg">{{ sandbox.enabled ? (sandbox.backend || 'configured') : 'Off' }}</p>
           <p class="mt-1 text-[13px] text-muted">{{ gon?.sandbox ? `Detected ${String(gon.sandbox.backend || 'backend')}` : 'No container backend detected' }}</p>
         </UiCard>

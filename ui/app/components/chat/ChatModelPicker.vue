@@ -53,7 +53,7 @@ const friendlyProvider = (p: string) => p.replace(/^custom-/, '').replace(/[-_]/
         <template v-if="!models.length" #action><UiButton to="/models" variant="solid" size="sm">Connect a provider</UiButton></template>
       </UiEmpty>
       <section v-for="[provider, list] in groups" :key="provider" class="flex flex-col gap-1">
-        <h3 class="px-1 pb-1 text-xs font-semibold tracking-[0.06em] text-faint uppercase">{{ friendlyProvider(provider) }}</h3>
+        <h3 class="px-1 pb-1 text-meta font-medium text-faint">{{ friendlyProvider(provider) }}</h3>
         <button
           v-for="m in list"
           :key="m.id"

@@ -86,7 +86,7 @@ const engine = computed(() => browser.value.chromePath || 'Auto-detect (first in
 </script>
 
 <template>
-  <div class="flex animate-fade-up flex-col gap-6">
+  <div class="flex animate-fade-up flex-col gap-8">
     <div v-if="configLoading && !configToml" class="flex flex-col gap-3"><UiSkeleton class="h-32" /><UiSkeleton class="h-40" /></div>
     <UiEmpty v-else-if="configError && !configToml" icon="lucide:cloud-off" title="Couldn't load the config" :text="configError">
       <template #action><UiButton icon="lucide:rotate-ccw" @click="refreshConfig()">Try again</UiButton></template>
@@ -97,7 +97,7 @@ const engine = computed(() => browser.value.chromePath || 'Auto-detect (first in
         <template #actions><UiIconButton icon="lucide:refresh-cw" label="Refresh" size="sm" @click="refreshConfig(); refreshTools()" /></template>
         <div class="grid gap-3 sm:grid-cols-2">
           <UiCard>
-            <p class="text-[11px] font-semibold tracking-wide text-faint uppercase">Tool</p>
+            <p class="text-[12px] font-medium text-faint">Tool</p>
             <p class="mt-1.5 flex items-center gap-2 text-lg font-semibold text-fg">
               {{ browser.enabled ? 'Enabled' : 'Disabled' }}
               <UiBadge :tone="browser.enabled ? 'success' : 'neutral'" dot>{{ browser.enabled ? 'on' : 'off' }}</UiBadge>
@@ -111,21 +111,21 @@ const engine = computed(() => browser.value.chromePath || 'Auto-detect (first in
           </UiCard>
 
           <UiCard>
-            <p class="text-[11px] font-semibold tracking-wide text-faint uppercase">Engine</p>
+            <p class="text-[12px] font-medium text-faint">Engine</p>
             <p class="mt-1.5 truncate text-lg font-semibold text-fg" :title="engine">Chromium via CDP</p>
             <p class="mt-1 text-[13px] break-all text-muted">{{ engine }}</p>
             <p class="mt-1 text-[12px] text-faint">{{ browser.headless ? 'Headless' : 'Visible window' }} · host execution by default</p>
           </UiCard>
 
           <UiCard>
-            <p class="text-[11px] font-semibold tracking-wide text-faint uppercase">Sandbox</p>
+            <p class="text-[12px] font-medium text-faint">Sandbox</p>
             <p class="mt-1.5 text-lg font-semibold text-fg">{{ browser.sandboxImage.includes('browserless') ? 'Chromium (in container)' : 'Custom image' }}</p>
             <p class="mt-1 text-[12px] break-all text-muted">{{ browser.sandboxImage }}</p>
             <p class="mt-1 text-[12px] text-faint">Sandboxed chats use this image; host chats run Chrome directly. Follows the session sandbox mode.</p>
           </UiCard>
 
           <UiCard>
-            <p class="text-[11px] font-semibold tracking-wide text-faint uppercase">Limits</p>
+            <p class="text-[12px] font-medium text-faint">Limits</p>
             <p class="mt-1.5 text-lg font-semibold text-fg">
               {{ browser.maxInstances === 0 ? 'Memory-based' : `${browser.maxInstances} session${browser.maxInstances === 1 ? '' : 's'}` }}
             </p>

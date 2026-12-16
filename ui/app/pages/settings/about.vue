@@ -27,7 +27,7 @@ async function check() {
 </script>
 
 <template>
-  <div class="flex animate-fade-up flex-col gap-6">
+  <div class="flex animate-fade-up flex-col gap-8">
     <UiCard>
       <div class="flex flex-wrap items-center gap-4">
         <ShellOrb :size="64" />

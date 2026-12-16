@@ -60,7 +60,7 @@ useHead({
       <nav class="lg:sticky lg:top-8 lg:w-56 lg:shrink-0 lg:self-start" aria-label="Settings sections">
         <div class="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4 pb-1 lg:mx-0 lg:flex-col lg:gap-5 lg:overflow-visible lg:px-0">
           <div v-for="group in sections" :key="group.group" class="contents lg:block">
-            <p class="hidden px-3 pb-1.5 text-[11px] font-semibold tracking-[0.08em] text-faint uppercase lg:block">{{ group.group }}</p>
+            <p class="hidden px-3 pb-1.5 text-[12px] font-medium text-faint lg:block">{{ group.group }}</p>
             <div class="contents lg:flex lg:flex-col lg:gap-0.5">
               <NuxtLink
                 v-for="s in group.items"
@@ -68,11 +68,12 @@ useHead({
                 :to="s.to"
                 :aria-current="active(s.to) ? 'page' : undefined"
                 :class="[
-                  'press flex shrink-0 items-center gap-2.5 rounded-pill px-3.5 py-2 text-sm font-medium whitespace-nowrap transition-colors lg:rounded-xl lg:py-2.5',
-                  active(s.to) ? 'bg-accent-soft text-accent' : 'text-muted hover:bg-surface-2 hover:text-fg',
+                  'press relative flex shrink-0 items-center gap-2.5 rounded-pill px-3.5 py-2 text-sm font-medium whitespace-nowrap transition-colors lg:rounded-xl lg:py-2.5 lg:pl-4',
+                  active(s.to) ? 'bg-surface-2 text-fg' : 'text-muted hover:bg-surface-2 hover:text-fg',
                 ]"
               >
-                <Icon :name="s.icon" class="size-4 shrink-0" aria-hidden="true" />
+                <span v-if="active(s.to)" class="absolute top-1/2 left-0 hidden h-5 w-0.5 -translate-y-1/2 rounded-pill bg-accent lg:block" aria-hidden="true" />
+                <Icon :name="s.icon" class="size-4 shrink-0" :class="active(s.to) ? 'text-fg' : ''" aria-hidden="true" />
                 {{ s.label }}
               </NuxtLink>
             </div>

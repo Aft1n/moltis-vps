@@ -123,7 +123,7 @@ async function clearSessions() {
 </script>
 
 <template>
-  <div class="flex animate-fade-up flex-col gap-6">
+  <div class="flex animate-fade-up flex-col gap-8">
     <div v-if="configLoading && !configToml" class="flex flex-col gap-3"><UiSkeleton class="h-64" /></div>
     <UiEmpty v-else-if="configError" icon="lucide:cloud-off" title="Couldn't load configuration" :text="configError">
       <template #action><UiButton icon="lucide:rotate-ccw" @click="refreshConfig()">Try again</UiButton></template>
