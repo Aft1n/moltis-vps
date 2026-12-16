@@ -8,6 +8,7 @@ import { describeSchedule, useRoutines } from '~/api/routines'
 import { sessionTitle, useSessions } from '~/api/sessions'
 import { errMsg } from '~/api/shared'
 import { useChatStore } from '~/stores/chat'
+import ReminderSheet from '~/components/reminders/ReminderSheet.vue'
 import { useCommands } from '~/composables/useCommands'
 import { useCommandPalette } from '~/composables/useCommandPalette'
 import { SHORTCUTS, shortcutLabel } from '~/composables/useShortcuts'
@@ -27,6 +28,7 @@ const { choices } = useModels()
 const routines = useRoutines()
 const { cycle } = useTheme()
 const { canInstall, install } = useInstall()
+const reminderOpen = ref(false)
 
 const chatKey = computed(() => (route.path.startsWith('/c/') ? decodeURIComponent(String(route.params.key ?? 'main')) : ''))
 const onChat = computed(() => route.path.startsWith('/c/'))
@@ -192,6 +194,24 @@ const builtins: PaletteCommand[] = [
       await router.push('/')
       nextTick(() => window.dispatchEvent(new CustomEvent('moltis:focus-composer')))
     },
+  },
+  {
+    id: 'action:create-reminder',
+    title: 'Create reminder',
+    subtitle: 'Get a one-time nudge in this chat',
+    group: 'Actions',
+    icon: 'lucide:bell-ring',
+    keywords: ['remind', 'reminder', 'nudge', 'alarm', 'later'],
+    run: () => { reminderOpen.value = true },
+  },
+  {
+    id: 'action:setup',
+    title: 'Run setup again',
+    subtitle: 'Reopen the welcome questions and briefing setup',
+    group: 'Actions',
+    icon: 'lucide:sparkles',
+    keywords: ['onboarding', 'welcome', 'setup', 'briefing', 'get started'],
+    run: () => { void router.push('/welcome') },
   },
   {
     id: 'action:toggle-theme',
@@ -587,6 +607,7 @@ async function run(cmd: PaletteCommand) {
       </Transition>
     </div>
   </UiOverlay>
+  <ReminderSheet v-model:open="reminderOpen" :origin-session-key="chatKey || 'main'" />
 </template>
 
 <style scoped>
