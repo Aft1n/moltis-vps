@@ -55,6 +55,14 @@ export async function del(key: string): Promise<void> {
   await run('readwrite', (s) => s.delete(key))
 }
 
+/** Delete every IndexedDB entry whose key matches `predicate` (schema migration). */
+export async function delWhere(predicate: (key: string) => boolean): Promise<void> {
+  const keys = await run<IDBValidKey[]>('readonly', (s) => s.getAllKeys())
+  for (const key of keys ?? []) {
+    if (typeof key === 'string' && predicate(key)) await run('readwrite', (s) => s.delete(key))
+  }
+}
+
 export const persist = { get, set, del }
 
 /** Synchronous hydrate path: boot state must be on screen before the first network call. */

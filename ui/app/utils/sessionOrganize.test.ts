@@ -50,6 +50,14 @@ test('local activity bump moves a routine chat to the top under main and never m
   assert.equal(bumpSessionActivity(items, 'missing', 99), items)
 })
 
+test('activity bump ignores a tombstoned session', () => {
+  const items = [{ key: 'dead', updatedAt: 10 }, { key: 'live', updatedAt: 10 }]
+  const now = Date.now()
+  const tombstones = { dead: now }
+  assert.equal(bumpSessionActivity(items, 'dead', now + 1000, tombstones), items)
+  assert.equal(bumpSessionActivity(items, 'live', now + 1000, tombstones)[1]!.updatedAt, now + 1000)
+})
+
 test('local pin merge: server pins win, local pins fill unsupported servers', () => {
   const entries = [
     { key: 'a', updatedAt: 1 },

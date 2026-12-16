@@ -25,7 +25,7 @@ import { useOutbox } from '~/stores/outbox'
 import { shouldQueueSend, type OutboxFile, type OutboxItem, type OutboxOutcome } from '~/utils/outbox'
 import { dedupeAgainstServer, findOutboxBubble, markOutboxSent, outboxBubble } from '~/utils/outboxMessages'
 import { rewindPoint } from '~/utils/rewind'
-import { tombstoneKeys } from '~/utils/sessionTombstones'
+import { isTombstoned, readTombstones, tombstoneKeys } from '~/utils/sessionTombstones'
 import {
   canDeliverToOrigin, detectRoutinePrompt, getRoutineOrigin, isRoutineActivity, isRoutineOriginSessionKey,
   isRoutineSessionKey, ROUTINE_REPORT_PREFIX, syncRoutineOriginsFromJobs,
@@ -267,6 +267,7 @@ export const useChatStore = defineStore('chat', () => {
 
   /** Remember the newest N session keys and evict the rest, so the cache cannot grow forever. */
   function touchChatCacheKey(key: string) {
+    if (isTombstoned(key, readTombstones())) { void cacheDel(chatCacheKey(key)); return }
     const keys = chatCacheKeys().filter((k) => k !== key)
     keys.push(key)
     for (const k of keys.slice(0, Math.max(0, keys.length - CHAT_CACHE_KEYS))) void cacheDel(chatCacheKey(k))
@@ -291,7 +292,7 @@ export const useChatStore = defineStore('chat', () => {
     clearTimeout(cacheTimers.get(key))
     cacheTimers.set(key, setTimeout(() => {
       cacheTimers.delete(key)
-      void persistChat(key)
+      if (!isTombstoned(key, readTombstones())) void persistChat(key)
     }, 300))
   }
 
@@ -299,6 +300,7 @@ export const useChatStore = defineStore('chat', () => {
   async function hydrateCache(key: string): Promise<boolean> {
     const v = viewOf(key)
     if (v.loaded) return v.cached === true
+    if (isTombstoned(key, readTombstones())) return false
     const env = await cacheGet<{ messages: ChatMessage[] }>(chatCacheKey(key))
     const cached = env?.data.messages
     if (!cached?.length) return false
@@ -349,7 +351,7 @@ export const useChatStore = defineStore('chat', () => {
       const key = queue.shift()
       if (!key) return
       // Skip only the conversation already open and reconciled; Launchpad itself is a prefetch target.
-      if (key === activeKey.value && views[key]?.historyLoaded) {
+      if ((key === activeKey.value && views[key]?.historyLoaded) || isTombstoned(key, readTombstones())) {
         prefetchHandle = idle(step)
         return
       }
