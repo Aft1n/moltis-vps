@@ -1,5 +1,5 @@
 <script setup lang="ts">
-withDefaults(defineProps<{ count?: number; label?: string }>(), { count: 3, label: 'Typing' })
+withDefaults(defineProps<{ count?: number; label?: string }>(), { count: 3, label: 'Working' })
 </script>
 
 <template>

@@ -46,7 +46,7 @@ export const PHASE_COPY: Record<VoicePhase, string> = {
   listening: 'Listening…',
   transcribing: 'Transcribing…',
   sending: 'Sending to the agent…',
-  thinking: 'Thinking…',
+  thinking: 'Working…',
   speaking: 'Speaking…',
   error: 'Something went wrong',
 }

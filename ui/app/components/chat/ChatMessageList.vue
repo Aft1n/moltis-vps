@@ -240,8 +240,8 @@ defineExpose({ toBottom })
               <p class="flex items-center gap-2 text-[14px] font-medium text-muted">
                 <template v-if="retryIn">{{ status.retry?.rateLimited ? 'The provider asked me to slow down' : 'Hit a hiccup' }}. Trying again in {{ retryIn }}s</template>
                 <template v-else-if="status.voicePending">Warming up my voice</template>
-                <template v-else-if="toolRunning">Thinking</template>
-                <template v-else>{{ nameOf(currentId) }} is thinking</template>
+                <template v-else-if="toolRunning || visibleMessages.some((m) => m.streaming)">Working…</template>
+                <template v-else>Processing…</template>
                 <UiDots v-if="!retryIn" class="text-accent" />
               </p>
               <p v-if="status.thinkingText && !retryIn" class="mt-1 line-clamp-3 text-[13px] leading-relaxed text-faint">{{ status.thinkingText.slice(-400) }}</p>

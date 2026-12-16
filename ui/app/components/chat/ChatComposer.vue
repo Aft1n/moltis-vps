@@ -336,7 +336,7 @@ defineExpose({ focus: () => area.value?.focus(), addFiles, dictate: () => voice.
           @dictation="onDictation"
         />
         <Transition name="pop" mode="out-in">
-          <UiIconButton v-if="busy && !canSend" key="stop" icon="lucide:square" label="Stop replying" variant="soft" class="!bg-fg !text-bg" @click="emit('abort')" />
+          <UiIconButton v-if="busy && !canSend" key="stop" icon="lucide:square" label="Stop working" variant="soft" class="!bg-fg !text-bg" @click="emit('abort')" />
           <UiIconButton v-else key="send" icon="lucide:arrow-up" :label="busy ? 'Queue message' : 'Send'" variant="solid" :disabled="!canSend" @click="submit" />
         </Transition>
       </div>

@@ -121,7 +121,7 @@ async function switchTo(id: string) {
           <div class="min-w-0 flex-1">
             <div class="flex items-baseline gap-2">
               <span class="truncate text-[15px] font-semibold" :style="{ color: current.color }">{{ current.name }}</span>
-              <span v-if="busy" class="text-[12px] text-faint">replying…</span>
+              <span v-if="busy" class="text-[12px] text-faint">Working…</span>
               <NuxtLink to="/agents" class="ml-auto shrink-0 rounded-md text-[13px] text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent">Edit</NuxtLink>
             </div>
             <p v-if="current.role" class="truncate text-[13px] text-muted">{{ current.role }}</p>

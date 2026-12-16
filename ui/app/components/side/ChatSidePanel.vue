@@ -915,7 +915,7 @@ watch(() => selected.value?.messages.length, () => {
             <ChatSideThreadBubble v-for="(m, i) in selected.messages" :key="i" :role="m.role" :text="m.text" @image="onBubbleImage" />
             <div v-if="asking" class="flex items-center gap-2 self-start rounded-2xl border border-line bg-surface-2/60 px-3 py-2 text-[13px] text-muted">
               <UiSpinner :size="14" />
-              Thinking about it…
+              Processing…
             </div>
           </template>
           <UiEmpty

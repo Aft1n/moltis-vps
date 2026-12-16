@@ -576,7 +576,7 @@ function rel(ts: number) {
                     <UiAgentAvatar v-if="agentIdOf(s) !== crew.defaultId.value" :id="agentIdOf(s)" :name="agentName(agentIdOf(s))" :size="16" />
                     <span class="min-w-0 truncate text-sm font-semibold text-fg">{{ s.title }}</span>
                   </span>
-                  <span v-if="s.replying" class="mt-0.5 flex items-center gap-1.5 text-[12px] text-accent"><UiDots :count="3" label="Replying" />replying</span>
+                  <span v-if="s.replying" class="mt-0.5 flex items-center gap-1.5 text-[12px] text-accent"><UiDots :count="3" label="Working" />Working…</span>
                   <span v-else-if="s.preview || s.projectId" class="mt-0.5 block truncate text-[12px] text-faint"><span v-if="s.projectId" class="text-accent">{{ projectName(s.projectId) }}<template v-if="s.preview"> · </template></span>{{ s.preview }}</span>
                 </span>
                 <span class="chat-row-time ml-auto w-11 shrink-0 text-right text-[11px] leading-none whitespace-nowrap text-faint">{{ rel(s.updatedAt) }}</span>

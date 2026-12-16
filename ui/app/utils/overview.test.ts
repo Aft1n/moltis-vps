@@ -133,7 +133,7 @@ test('now state follows working > thinking > waiting > idle', () => {
     approvals: [{ requestId: 'r1', command: 'rm -rf /' }],
   })
   assert.equal(thinking.now.state, 'thinking')
-  assert.equal(thinking.now.label, 'Thinking')
+  assert.equal(thinking.now.label, 'Processing…')
 
   const waiting = call([msg('u', 'user', 1), msg('a', 'assistant', 2, { text: 'ok' })], {
     approvals: [{ requestId: 'r1', command: 'rm -rf /' }],
