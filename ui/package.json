@@ -8,6 +8,7 @@
     "preview": "nuxt preview",
     "typecheck": "nuxt typecheck",
     "test:genui": "node --test app/utils/genui.test.ts && node scripts/genui-check.ts",
+    "test:detail": "node --test app/utils/genui-detail.test.ts",
     "test:connection": "node --test scripts/connection-outbox.test.ts",
     "test:tools": "node --test app/utils/tool-filter.test.ts",
     "test:crew": "node --test app/utils/crew.test.ts",

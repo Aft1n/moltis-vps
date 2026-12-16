@@ -2,6 +2,7 @@
 import type { GenBlock, GenOffer } from '~/utils/genui'
 
 const props = defineProps<{ block: GenBlock; blockId: string }>()
+const emit = defineEmits<{ detail: [index: number] }>()
 const title = computed(() => (typeof props.block.title === 'string' ? props.block.title.trim() : ''))
 const hint = computed(() => (typeof props.block.hint === 'string' ? props.block.hint.trim() : ''))
 
@@ -30,6 +31,10 @@ const offers = computed(() => (Array.isArray(props.block.offers) ? props.block.o
     }
   })
   .filter((o) => o.merchant && o.price))
+function onOfferClick(e: MouseEvent, index: number) {
+  if ((e.target as HTMLElement | null)?.closest('a,button,input,select,textarea,[role="button"]')) return
+  emit('detail', index)
+}
 </script>
 
 <template>
@@ -39,7 +44,7 @@ const offers = computed(() => (Array.isArray(props.block.offers) ? props.block.o
       <p v-if="hint" class="text-[11.5px] text-faint">{{ hint }}</p>
     </div>
     <ul class="mt-3 flex flex-col divide-y divide-line">
-      <li v-for="(o, i) in offers" :key="i" class="flex min-w-0 flex-col gap-2 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-start sm:gap-3">
+      <li v-for="(o, i) in offers" :key="i" class="flex min-w-0 cursor-pointer flex-col gap-2 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-start sm:gap-3" @click="onOfferClick($event, i)">
         <div class="min-w-0 flex-1">
           <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span class="text-[13.5px] font-medium break-words text-fg">{{ o.merchant }}</span>
@@ -57,7 +62,10 @@ const offers = computed(() => (Array.isArray(props.block.offers) ? props.block.o
         </div>
         <div class="flex shrink-0 items-center justify-between gap-3 sm:flex-col sm:items-end sm:gap-1.5">
           <span class="text-lg font-semibold tabular-nums text-fg">{{ o.price }}</span>
-          <UiButton v-if="o.url" size="sm" variant="soft" :to="o.url" target="_blank" rel="noopener noreferrer" icon-right="lucide:external-link">Visit</UiButton>
+          <div class="flex items-center gap-1.5">
+            <UiIconButton icon="lucide:info" :label="`Details for ${o.merchant}`" size="sm" @click.stop="emit('detail', i)" />
+            <UiButton v-if="o.url" size="sm" variant="soft" :to="o.url" target="_blank" rel="noopener noreferrer" icon-right="lucide:external-link">Visit</UiButton>
+          </div>
         </div>
       </li>
     </ul>

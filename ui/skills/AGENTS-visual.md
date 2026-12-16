@@ -88,6 +88,9 @@ The app renders them as chips under the latest reply (hidden from prose); do not
   · `poll` {title, options: [{label, hint?}]} · `event` {title, at, end?, place?} · `product`
   {title, text?, image?, price?, rating?, url?, send?} · `weather` {title, value, unit?, days?} ·
   `contact` {title, text?, email?, phone?, url?}.
+- Card detail: clicking a card opens a detail sheet showing ONLY optional fields the card itself does not
+  draw. Put extra depth in `points`, `pairs`/`facts`, `pros`, `cons`, `hours`, `address`, `links` or `images`
+  (on `cards[]`, `place`, `product`, `offers[]`, `links[]`, `event`) instead of repeating `title`/`text`.
 - Rich blocks: `place` {title, category?, rating?, image?, address?, hours?, phone?, url?, lat?, lon?} ·
   `offers` {offers: [{merchant, price, badge?, total?, shipping?, rating?, note?, url?}]} ·
   `recipe` {title, ingredients?, instructions, servings?, time?} · `itinerary` {days: [{label, date?,

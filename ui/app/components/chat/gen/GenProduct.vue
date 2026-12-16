@@ -2,7 +2,7 @@
 import type { GenBlock } from '~/utils/genui'
 
 const props = defineProps<{ block: GenBlock; blockId: string }>()
-const emit = defineEmits<{ action: [text: string] }>()
+const emit = defineEmits<{ action: [text: string]; detail: [] }>()
 
 function safeUrl(v: unknown, httpsOnly = false): string | null {
   if (typeof v !== 'string') return null
@@ -25,10 +25,14 @@ const rating = computed(() => {
   return props.block.rating == null || !Number.isFinite(n) ? null : Math.min(5, Math.max(0, n))
 })
 const send = computed(() => (typeof props.block.send === 'string' ? props.block.send.trim() : ''))
+function onCardClick(e: MouseEvent) {
+  if ((e.target as HTMLElement | null)?.closest('a,button,input,select,textarea,[role="button"]')) return
+  emit('detail')
+}
 </script>
 
 <template>
-  <div class="flex flex-col gap-3.5 rounded-2xl border border-line bg-surface-2/50 p-4 sm:flex-row">
+  <div class="flex cursor-pointer flex-col gap-3.5 rounded-2xl border border-line bg-surface-2/50 p-4 transition-colors hover:border-accent/30 sm:flex-row" @click="onCardClick">
     <div class="relative aspect-[4/3] w-full shrink-0 overflow-hidden rounded-xl bg-surface-3 sm:w-[120px] sm:self-start">
       <img
         v-if="image && !failed"
@@ -65,9 +69,10 @@ const send = computed(() => (typeof props.block.send === 'string' ? props.block.
 
       <p v-if="block.text" class="mt-2 line-clamp-3 text-[13px] leading-relaxed text-muted">{{ block.text }}</p>
 
-      <div v-if="link || send" class="mt-3 flex flex-wrap gap-2">
+      <div class="mt-3 flex flex-wrap gap-2">
         <UiButton v-if="link" size="sm" :to="link" target="_blank" rel="noopener noreferrer" icon-right="lucide:external-link">View</UiButton>
-        <UiButton v-if="send" size="sm" variant="ghost" class="max-w-full" icon="lucide:message-circle" @click="emit('action', send)">{{ send }}</UiButton>
+        <UiButton v-if="send" size="sm" variant="ghost" class="max-w-full" icon="lucide:message-circle" @click.stop="emit('action', send)">{{ send }}</UiButton>
+        <UiButton size="sm" variant="ghost" icon="lucide:info" @click.stop="emit('detail')">Details</UiButton>
       </div>
     </div>
   </div>

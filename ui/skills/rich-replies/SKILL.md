@@ -111,6 +111,9 @@ Rules:
 - Choose the smallest widget that fits.
 - For long step-by-step work prefer `checklist` or `timeline`; for numbers over time `chart`; for comparisons `table`.
 - Links must be absolute https URLs. Images must be absolute https URLs or `/api/sessions/<key>/media/<file>`.
+- Card details: a card's detail sheet shows only extra fields the card doesn't already draw, so put depth in
+  `points`, `pairs`/`facts`, `pros`, `cons`, `hours`, `address`, `links` or `images` on cards, place, product,
+  offers, links and event blocks — never pad by repeating `title`/`text`.
 - New cards are validated: `title` ≤120 chars, bodies ≤4000, labels ≤60, arrays ≤12, and any URL
   that is not http(s) is dropped — so keep card copy short and paste no novel into JSON.
 

@@ -2,6 +2,8 @@
 // Renders agent-authored UI blocks (see app/utils/genui.ts) with the app's design tokens.
 // Data-only: JSON in, curated components out. Raw HTML artifacts are opt-in (Settings → Appearance).
 import type { GenBlock, GenItem, GenTreeNode } from '~/utils/genui'
+import type { CardDetailKind } from '~/utils/genui-detail'
+import CardDetailSheet from '~/components/chat/CardDetailSheet.vue'
 import { useSessions } from '~/api/sessions'
 import { normalizeBrowserUrl } from '~/utils/browser'
 import { genBlockId, useGenResolved } from '~/composables/useGenResolved'
@@ -207,35 +209,20 @@ const toneChips: Record<string, string> = {
 function toneIcon(tone: string | undefined) { return toneIcons[tone || 'neutral'] || toneIcons.neutral! }
 function toneChip(tone: string | undefined) { return toneChips[tone || 'neutral'] || toneChips.neutral! }
 
-// Cards open a detail sheet (side on desktop, bottom on phones) built only from the payload.
-interface CardDetail {
-  title: string
-  text?: string
-  icon?: string
-  to?: string
-  hint?: string
-  points?: string[]
-  links?: { label?: string; href: string; hint?: string }[]
-  images?: { url: string; name?: string }[]
-}
-const cardSheet = reactive<{ open: boolean; key: string; item: CardDetail | null }>({ open: false, key: '', item: null })
-function openCard(card: CardDetail, key: string) {
-  cardSheet.key = key
-  cardSheet.item = card
-  cardSheet.open = true
-}
-const cardImages = computed(() => {
-  const list = cardSheet.item?.images || []
-  return list.filter((i) => /^https?:\/\//.test(i.url))
+// Cards open a detail sheet (side on desktop, bottom on phones). It shows only fields the card
+// does not already draw, plus an explicit on-demand lookup; see CardDetailSheet.vue.
+const detail = reactive<{ open: boolean; kind: CardDetailKind; blockIndex: number; itemIndex: number }>({
+  open: false, kind: 'card', blockIndex: -1, itemIndex: 0,
 })
-function openCardImage(url: string) {
-  emit('image', url, cardImages.value.map((i) => ({ url: i.url, name: i.name })))
+function openDetail(kind: CardDetailKind, itemIndex: number, blockIndex: number) {
+  detail.kind = kind
+  detail.itemIndex = itemIndex
+  detail.blockIndex = blockIndex
+  detail.open = true
 }
-function askMore() {
-  const title = (cardSheet.item?.title || '').trim()
-  if (!title) return
-  emit('action', `Tell me more about ${title}. Include details, practical tips and any trade-offs.`)
-  cardSheet.open = false
+const detailBlock = computed(() => (detail.blockIndex >= 0 ? blocks.value[detail.blockIndex] ?? null : null))
+function isDetailOpen(kind: CardDetailKind, itemIndex: number, blockIndex: number) {
+  return detail.open && detail.kind === kind && detail.blockIndex === blockIndex && detail.itemIndex === itemIndex
 }
 
 // One chart component draws line/bar/spark with inline SVG; no chart library, tokens only.
@@ -783,9 +770,9 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
                 v-else
                 type="button"
                 class="press block w-full min-w-0 rounded-lg text-left"
-                :aria-expanded="cardSheet.open && cardSheet.key === `${i}:${ci}`"
+                :aria-expanded="isDetailOpen('card', ci, i)"
                 :aria-label="`Details for ${c.title}`"
-                @click="openCard(c as CardDetail, `${i}:${ci}`)"
+                @click="openDetail('card', ci, i)"
               >
                 <span class="block text-[14px] font-medium text-fg">{{ c.title }}</span>
                 <span v-if="c.text" class="mt-0.5 block text-[12.5px] leading-relaxed text-muted">{{ c.text }}</span>
@@ -795,9 +782,9 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
               v-if="c.to"
               type="button"
               class="press grid size-7 shrink-0 place-items-center rounded-pill text-faint hover:bg-surface-3 hover:text-fg"
-              :aria-expanded="cardSheet.open && cardSheet.key === `${i}:${ci}`"
+              :aria-expanded="isDetailOpen('card', ci, i)"
               :aria-label="`Details for ${c.title}`"
-              @click="openCard(c as CardDetail, `${i}:${ci}`)"
+              @click="openDetail('card', ci, i)"
             >
               <Icon name="lucide:info" class="size-3.5" aria-hidden="true" />
             </button>
@@ -836,23 +823,38 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
             <span class="line-clamp-2 break-all">{{ img.name || 'Image unavailable' }}</span>
             <Icon name="lucide:external-link" class="size-3.5" aria-hidden="true" />
           </a>
-          <button v-else type="button" class="press block min-w-0 overflow-hidden rounded-xl border border-line bg-surface-2"
-            :aria-label="`Open ${img.name || 'image'}`" @click="emit('image', img.url, (b.images || []).slice(0, 9))">
-            <img :src="img.url" :alt="img.name || 'Image'" class="block h-auto max-h-60 w-full object-contain" loading="lazy" decoding="async" @error="broken[img.url] = true; markBroken(img.url)">
-          </button>
+          <div v-else class="relative min-w-0">
+            <button type="button" class="press block w-full min-w-0 overflow-hidden rounded-xl border border-line bg-surface-2"
+              :aria-label="`Open ${img.name || 'image'}`" @click="emit('image', img.url, (b.images || []).slice(0, 9))">
+              <img :src="img.url" :alt="img.name || 'Image'" class="block h-auto max-h-60 w-full object-contain" loading="lazy" decoding="async" @error="broken[img.url] = true; markBroken(img.url)">
+            </button>
+            <button type="button" class="press absolute top-1.5 right-1.5 grid size-7 place-items-center rounded-pill bg-bg/80 text-fg shadow-sm hover:bg-surface-3"
+              :aria-expanded="isDetailOpen('gallery', gi, i)" :aria-label="`Details for ${img.name || 'image'}`" @click.stop="openDetail('gallery', gi, i)">
+              <Icon name="lucide:info" class="size-3.5" aria-hidden="true" />
+            </button>
+          </div>
         </template>
       </div>
 
-      <!-- links -->
+      <!-- links: clicking a row opens its detail; the external icon opens the page -->
       <div v-else-if="b.type === 'links'" class="flex flex-col gap-1.5">
-        <a v-for="(l, li) in b.links || []" :key="li" :href="l.href" target="_blank" rel="noopener noreferrer"
-          class="press flex items-center gap-2 rounded-xl border border-line bg-surface/60 px-3 py-2 text-[13px] hover:border-accent/50"
-          :title="l.hint ? `${l.label} — ${l.hint}` : l.label"
-          :aria-label="l.hint ? `${l.label} (${l.hint})` : l.label">
-          <Icon name="lucide:arrow-up-right" class="size-3.5 shrink-0 text-accent" aria-hidden="true" />
-          <span class="truncate text-fg">{{ l.label }}</span>
-          <span v-if="l.hint" class="ml-auto shrink-0 text-[11px] text-faint">{{ l.hint }}</span>
-        </a>
+        <div v-for="(l, li) in b.links || []" :key="li"
+          class="flex min-w-0 items-center gap-1 rounded-xl border border-line bg-surface/60 text-[13px] hover:border-accent/50">
+          <button type="button" class="press flex min-w-0 flex-1 items-center gap-2 rounded-xl px-3 py-2 text-left"
+            :title="l.hint ? `${l.label} — ${l.hint}` : l.label"
+            :aria-expanded="isDetailOpen('link', li, i)"
+            :aria-label="`Details for ${l.label}${l.hint ? ` (${l.hint})` : ''}`"
+            @click="openDetail('link', li, i)">
+            <Icon name="lucide:link" class="size-3.5 shrink-0 text-accent" aria-hidden="true" />
+            <span class="min-w-0 flex-1 truncate text-fg">{{ l.label }}</span>
+            <span v-if="l.hint" class="hidden shrink-0 text-[11px] text-faint sm:inline">{{ l.hint }}</span>
+          </button>
+          <a :href="l.href" target="_blank" rel="noopener noreferrer"
+            class="press grid size-9 shrink-0 place-items-center rounded-xl text-faint hover:bg-surface-3 hover:text-fg"
+            :aria-label="`Open ${l.label}`" @click.stop>
+            <Icon name="lucide:arrow-up-right" class="size-3.5" aria-hidden="true" />
+          </a>
+        </div>
       </div>
 
       <!-- quick actions: chips that send a message once; the picked chip stays marked -->
@@ -1198,8 +1200,11 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
           </div>
         </div>
         <div class="flex items-center justify-between gap-2 bg-surface-2 px-3 py-2 text-[12px] text-faint">
-          <span class="truncate">{{ b.title || 'Map' }}</span>
-          <a :href="mapLink(b)" target="_blank" rel="noopener noreferrer" class="shrink-0 text-accent underline-offset-2 hover:underline">Open</a>
+          <button type="button" class="press min-w-0 truncate text-left hover:text-fg" :aria-label="`Details for ${b.title || 'map'}`" @click="openDetail('map', 0, i)">{{ b.title || 'Map' }}</button>
+          <div class="flex shrink-0 items-center gap-3">
+            <button type="button" class="press text-muted hover:text-fg" :aria-expanded="isDetailOpen('map', 0, i)" @click="openDetail('map', 0, i)">Details</button>
+            <a :href="mapLink(b)" target="_blank" rel="noopener noreferrer" class="text-accent underline-offset-2 hover:underline">Open</a>
+          </div>
         </div>
       </div>
 
@@ -1286,16 +1291,16 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
       <GenDraft v-else-if="(b.type as string) === 'draft'" :block="b" :block-id="blockIds[i]!" @action="(t: string) => emit('action', t)" />
       <GenForm v-else-if="(b.type as string) === 'form'" :block="b" :block-id="blockIds[i]!" @action="(t: string) => emit('action', t)" />
       <GenPoll v-else-if="(b.type as string) === 'poll'" :block="b" :block-id="blockIds[i]!" @action="(t: string) => emit('action', t)" />
-      <GenEvent v-else-if="(b.type as string) === 'event'" :block="b" :block-id="blockIds[i]!" @action="(t: string) => emit('action', t)" />
-      <GenProduct v-else-if="(b.type as string) === 'product'" :block="b" :block-id="blockIds[i]!" @action="(t: string) => emit('action', t)" />
+      <GenEvent v-else-if="(b.type as string) === 'event'" :block="b" :block-id="blockIds[i]!" @action="(t: string) => emit('action', t)" @detail="openDetail('event', 0, i)" />
+      <GenProduct v-else-if="(b.type as string) === 'product'" :block="b" :block-id="blockIds[i]!" @action="(t: string) => emit('action', t)" @detail="openDetail('product', 0, i)" />
       <GenWeather v-else-if="(b.type as string) === 'weather'" :block="b" :block-id="blockIds[i]!" @action="(t: string) => emit('action', t)" />
       <GenContact v-else-if="(b.type as string) === 'contact'" :block="b" :block-id="blockIds[i]!" @action="(t: string) => emit('action', t)" />
       <GenCode v-else-if="(b.type as string) === 'code'" :block="b" :block-id="blockIds[i]!" />
       <GenTerminal v-else-if="(b.type as string) === 'terminal'" :block="b" :block-id="blockIds[i]!" />
       <GenTestResults v-else-if="(b.type as string) === 'test-results'" :block="b" :block-id="blockIds[i]!" />
-      <GenSources v-else-if="(b.type as string) === 'sources'" :block="b" :block-id="blockIds[i]!" />
-      <GenPlace v-else-if="(b.type as string) === 'place'" :block="b" :block-id="blockIds[i]!" @action="(t: string) => emit('action', t)" @image="forwardImage" />
-      <GenOffers v-else-if="(b.type as string) === 'offers'" :block="b" :block-id="blockIds[i]!" />
+      <GenSources v-else-if="(b.type as string) === 'sources'" :block="b" :block-id="blockIds[i]!" @detail="(si: number) => openDetail('source', si, i)" />
+      <GenPlace v-else-if="(b.type as string) === 'place'" :block="b" :block-id="blockIds[i]!" @action="(t: string) => emit('action', t)" @image="forwardImage" @detail="openDetail('place', 0, i)" />
+      <GenOffers v-else-if="(b.type as string) === 'offers'" :block="b" :block-id="blockIds[i]!" @detail="(oi: number) => openDetail('offer', oi, i)" />
       <GenRecipe v-else-if="(b.type as string) === 'recipe'" :block="b" :block-id="blockIds[i]!" @image="forwardImage" />
       <GenItinerary v-else-if="(b.type as string) === 'itinerary'" :block="b" :block-id="blockIds[i]!" />
       <GenReceipt v-else-if="(b.type as string) === 'receipt'" :block="b" :block-id="blockIds[i]!" />
@@ -1330,42 +1335,18 @@ onMounted(() => { try { htmlOn.value = localStorage.getItem('moltis-genui') === 
       <iframe v-else-if="b.type === 'html' && b.html && htmlOn" :srcdoc="b.html" sandbox="allow-scripts" class="h-72 w-full rounded-2xl border border-line bg-white" />
     </template>
 
-    <!-- Card detail: only payload fields, plus an explicit ask-for-more -->
-    <UiSheet v-model:open="cardSheet.open" :title="cardSheet.item?.title || 'Details'" description="From this card" side="right">
-      <div v-if="cardSheet.item" class="flex flex-col gap-3">
-        <div class="flex items-start gap-2.5">
-          <Icon v-if="cardSheet.item.icon" :name="cardSheet.item.icon" class="mt-0.5 size-5 shrink-0 text-accent" aria-hidden="true" />
-          <div class="min-w-0">
-            <p class="text-[15px] font-semibold text-fg">{{ cardSheet.item.title }}</p>
-            <p v-if="cardSheet.item.text" class="mt-1 text-[13px] leading-relaxed whitespace-pre-wrap text-muted">{{ cardSheet.item.text }}</p>
-          </div>
-        </div>
-        <p v-if="cardSheet.item.hint" class="rounded-xl bg-surface-2/60 px-3 py-2 text-[12.5px] text-faint">{{ cardSheet.item.hint }}</p>
-        <ul v-if="cardSheet.item.points?.length" class="flex flex-col gap-1.5">
-          <li v-for="(p, pi) in cardSheet.item.points" :key="pi" class="flex gap-2 text-[13px] leading-relaxed text-muted">
-            <span class="shrink-0 text-faint" aria-hidden="true">·</span><span class="min-w-0">{{ p }}</span>
-          </li>
-        </ul>
-        <div v-if="cardSheet.item.links?.length" class="flex flex-col gap-1.5">
-          <a v-for="(l, li) in cardSheet.item.links" :key="li" :href="l.href" target="_blank" rel="noopener noreferrer"
-            class="press flex items-center gap-2 rounded-xl border border-line bg-surface/60 px-3 py-2 text-[13px]"
-            :aria-label="l.hint ? `${l.label || l.href} (${l.hint})` : (l.label || l.href)">
-            <Icon name="lucide:arrow-up-right" class="size-3.5 shrink-0 text-accent" aria-hidden="true" />
-            <span class="truncate text-fg">{{ l.label || l.href }}</span>
-            <span v-if="l.hint" class="ml-auto shrink-0 text-[11px] text-faint">{{ l.hint }}</span>
-          </a>
-        </div>
-        <div v-if="cardImages.length" class="grid grid-cols-2 gap-2">
-          <button v-for="(img, ii) in cardImages" :key="ii" type="button" class="press overflow-hidden rounded-xl border border-line bg-surface-3" :aria-label="`Open image ${img.name || ii + 1}`" @click="openCardImage(img.url)">
-            <img :src="img.url" :alt="img.name || 'Card image'" class="aspect-[16/10] w-full object-cover" loading="lazy" decoding="async">
-          </button>
-        </div>
-      </div>
-      <template #footer>
-        <NuxtLink v-if="cardSheet.item?.to" :to="cardSheet.item.to" class="press inline-flex h-9 items-center gap-1.5 rounded-pill border border-line bg-surface-2 px-3 text-[13px] text-fg hover:text-accent">Open</NuxtLink>
-        <UiButton variant="solid" size="sm" icon="lucide:sparkles" @click="askMore">Ask for more</UiButton>
-      </template>
-    </UiSheet>
+    <!-- Card detail: extra fields not on the card, plus an on-demand disposable lookup -->
+    <CardDetailSheet
+      v-if="detailBlock"
+      :key="`${detail.kind}:${detail.blockIndex}:${detail.itemIndex}`"
+      v-model:open="detail.open"
+      :block="detailBlock"
+      :kind="detail.kind"
+      :item-index="detail.itemIndex"
+      :session-key="chatKey"
+      @action="(t: string) => emit('action', t)"
+      @image="forwardImage"
+    />
 
     <Teleport to="body">
       <Transition name="fade">
