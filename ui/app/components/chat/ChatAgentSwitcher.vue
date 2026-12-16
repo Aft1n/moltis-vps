@@ -123,7 +123,7 @@ useEventListener('resize', () => { if (open.value && !mobile.value) close(false)
     <button
       ref="trigger"
       type="button"
-      class="press flex h-9 min-w-0 max-w-44 items-center gap-1.5 rounded-pill pr-2.5 pl-1.5 text-[13px] font-medium text-muted hover:bg-surface-2 hover:text-fg"
+      class="press flex h-11 min-w-0 max-w-44 items-center gap-1.5 rounded-pill pr-2.5 pl-1.5 text-[13px] font-medium text-muted hover:bg-surface-2 hover:text-fg"
       :aria-label="`Answering: ${activeName}. Change who answers`"
       aria-haspopup="menu"
       :aria-expanded="open"
@@ -131,7 +131,7 @@ useEventListener('resize', () => { if (open.value && !mobile.value) close(false)
       @click="show"
     >
       <UiAgentAvatar :id="activeId" :name="activeName" :size="22" accent :busy="switching" />
-      <span class="min-w-0 truncate max-sm:hidden" :style="{ color: active?.color }">{{ activeName }}</span>
+      <span class="min-w-0 truncate max-sm:hidden">{{ activeName }}</span>
       <Icon name="lucide:chevron-down" class="size-3.5 shrink-0 opacity-60" aria-hidden="true" />
     </button>
 

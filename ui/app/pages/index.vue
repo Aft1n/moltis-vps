@@ -220,7 +220,7 @@ function command(action: string) {
         </template>
       </ChatEmptyState>
     </div>
-    <div class="mx-auto w-full max-w-3xl shrink-0 px-3 pb-3 sm:px-6 sm:pb-6">
+    <div class="mx-auto w-full max-w-3xl shrink-0 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-6">
       <ChatComposer
         ref="composer"
         v-model="text"

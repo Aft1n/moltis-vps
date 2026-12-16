@@ -17,16 +17,16 @@ watch(() => route.fullPath, () => (more.value = false))
 </script>
 
 <template>
-  <nav class="glass relative z-30 shrink-0 border-x-0 border-b-0 pb-safe" aria-label="Primary">
-    <ul class="mx-auto flex h-16 max-w-lg items-stretch px-1">
+  <nav class="relative z-30 shrink-0 border-t border-line bg-bg pb-safe" aria-label="Primary">
+    <ul class="mx-auto flex h-14 max-w-lg items-stretch px-1">
       <li v-for="t in tabs" :key="t.to" class="flex-1">
         <NuxtLink
           :to="t.to"
           :aria-current="isActive(t.to) ? 'page' : undefined"
-          :class="['press group flex h-full flex-col items-center justify-center gap-1 text-[11px] font-medium', isActive(t.to) ? 'text-fg' : 'text-faint']"
+          :class="['press group flex h-full flex-col items-center justify-center gap-0.5 text-[11px] font-medium', isActive(t.to) ? 'text-fg' : 'text-faint']"
         >
-          <span :class="['grid h-8 place-items-center rounded-pill transition-[background-color,width] duration-500 ease-[var(--ease-spring)]', isActive(t.to) ? 'w-14 bg-accent-soft text-accent' : 'w-10']">
-            <Icon :name="t.icon" class="size-[21px]" aria-hidden="true" />
+          <span :class="['grid h-7 place-items-center rounded-pill transition-colors duration-[var(--dur-quick)] ease-[var(--ease-standard)]', isActive(t.to) ? 'w-12 bg-surface-2 text-accent' : 'w-10']">
+            <Icon :name="t.icon" class="size-5" aria-hidden="true" />
           </span>
           {{ t.label }}
         </NuxtLink>
@@ -35,11 +35,11 @@ watch(() => route.fullPath, () => (more.value = false))
         <button
           type="button"
           :aria-expanded="more"
-          :class="['press flex h-full w-full flex-col items-center justify-center gap-1 text-[11px] font-medium', moreActive ? 'text-fg' : 'text-faint']"
+          :class="['press flex h-full w-full flex-col items-center justify-center gap-0.5 text-[11px] font-medium', moreActive ? 'text-fg' : 'text-faint']"
           @click="more = true"
         >
-          <span :class="['grid h-8 place-items-center rounded-pill transition-[background-color,width] duration-500 ease-[var(--ease-spring)]', moreActive ? 'w-14 bg-accent-soft text-accent' : 'w-10']">
-            <Icon name="lucide:layout-grid" class="size-[21px]" aria-hidden="true" />
+          <span :class="['grid h-7 place-items-center rounded-pill transition-colors duration-[var(--dur-quick)] ease-[var(--ease-standard)]', moreActive ? 'w-12 bg-surface-2 text-accent' : 'w-10']">
+            <Icon name="lucide:layout-grid" class="size-5" aria-hidden="true" />
           </span>
           More
         </button>

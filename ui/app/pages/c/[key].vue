@@ -160,6 +160,8 @@ const canvasShared = useState('moltis-canvas-open', () => false)
 watch(canvasOpen, (v) => { canvasShared.value = v }, { immediate: true })
 useEventListener(window, 'moltis:toggle-canvas', () => { canvasOpen.value = !canvasOpen.value })
 onUnmounted(() => { canvasShared.value = false })
+// Below lg the shell's drawer lives in ShellTopBar; this header's menu button asks it to open.
+const openDrawer = () => window.dispatchEvent(new CustomEvent('moltis:open-drawer'))
 const projectOpen = ref(false)
 const pendingProject = ref(typeof route.query.project === 'string' ? route.query.project : '')
 const pendingProjectLabel = computed(() => projects.value.find((p) => p.id === pendingProject.value)?.label || pendingProject.value)
@@ -457,46 +459,54 @@ function openImage(url: string, all?: { url: string; name?: string }[]) {
 
 <template>
   <div class="relative flex h-full flex-col transition-[padding] duration-300 ease-out" :class="canvasOpen ? 'md:pr-[var(--canvas-w)]' : ''" :style="{ '--canvas-w': `${canvasWidth}px` }">
-    <header class="flex h-12 shrink-0 items-center gap-2 border-b border-line px-3 sm:px-5">
-      <div class="flex min-w-0 flex-1 items-center gap-2">
-        <h1 class="truncate text-[15px] font-semibold text-fg">{{ title }}</h1>
-        <ChatAgentSwitcher :session-key="key" class="max-sm:hidden" />
-        <div v-if="cacheStale" class="flex flex-col rounded-pill border border-line bg-surface-2/60 px-2.5 py-1 text-[10px] leading-tight text-faint" role="status" aria-live="polite">
-          <span class="font-semibold text-muted">Saved</span><span>updating…</span>
+    <header class="shrink-0 border-b border-line pt-safe">
+      <div class="flex h-12 items-center gap-1.5 px-2 sm:gap-2 sm:px-5">
+        <UiIconButton icon="lucide:menu" label="Your chats" class="lg:hidden" @click="openDrawer" />
+        <div class="flex min-w-0 flex-1 items-center gap-2">
+          <h1 class="min-w-0 truncate text-[15px] font-semibold text-fg">{{ title }}</h1>
+          <ChatAgentSwitcher :session-key="key" class="shrink-0" />
+          <div v-if="cacheStale" class="hidden flex-col rounded-pill bg-surface-2 px-2.5 py-1 text-[10px] leading-tight text-faint sm:flex" role="status" aria-live="polite">
+            <span class="font-semibold text-muted">Saved</span><span>updating…</span>
+          </div>
+          <div class="hidden items-center gap-2 lg:flex">
+            <UiBadge v-if="session?.kind === 'channel'" tone="info" icon="lucide:messages-square">Channel</UiBadge>
+            <UiBadge v-else-if="session?.kind === 'cron'" tone="warning" icon="lucide:alarm-clock">Routine</UiBadge>
+            <UiBadge v-if="pendingProject" tone="accent" icon="lucide:folder-plus">New in {{ pendingProjectLabel }}</UiBadge>
+            <UiBadge v-if="chatMode" tone="info" icon="lucide:layers">{{ chatMode.name }}</UiBadge>
+            <button v-if="projectOf" type="button" class="press" @click="projectOpen = true">
+              <UiBadge tone="accent" icon="lucide:folder-kanban">{{ projectOf.label }}</UiBadge>
+            </button>
+          </div>
         </div>
-        <UiBadge v-if="session?.kind === 'channel'" tone="info" icon="lucide:messages-square">Channel</UiBadge>
-        <UiBadge v-else-if="session?.kind === 'cron'" tone="warning" icon="lucide:alarm-clock">Routine</UiBadge>
-        <UiBadge v-if="pendingProject" tone="accent" icon="lucide:folder-plus">New in {{ pendingProjectLabel }}</UiBadge>
-        <UiBadge v-if="chatMode" tone="info" icon="lucide:layers">{{ chatMode.name }}</UiBadge>
-        <button v-if="projectOf" type="button" class="press" @click="projectOpen = true">
-          <UiBadge tone="accent" icon="lucide:folder-kanban">{{ projectOf.label }}</UiBadge>
+        <template v-if="chat.contextUsage && chat.contextUsage.percent > 60">
+          <UiTooltip :text="`Memory used: ${chat.contextUsage.percent}% of what I can hold`" side="bottom" class="max-lg:hidden">
+            <span class="flex h-8 items-center gap-1.5 rounded-pill px-2 text-[12px] text-faint tabular-nums" tabindex="0">
+              <svg viewBox="0 0 20 20" class="size-4 -rotate-90" aria-hidden="true">
+                <circle cx="10" cy="10" r="8" fill="none" stroke="currentColor" stroke-opacity="0.2" stroke-width="3" />
+                <circle
+                  cx="10" cy="10" r="8" fill="none" stroke-width="3" stroke-linecap="round"
+                  :stroke="chat.contextUsage.percent > 85 ? 'var(--c-danger)' : 'var(--c-warning)'"
+                  :stroke-dasharray="`${(chat.contextUsage.percent / 100) * 50.3} 50.3`"
+                />
+              </svg>
+              {{ chat.contextUsage.percent }}%
+            </span>
+          </UiTooltip>
+          <span class="flex h-11 items-center rounded-pill px-1.5 text-meta text-muted tabular-nums lg:hidden" :title="`Memory used: ${chat.contextUsage.percent}%`">{{ chat.contextUsage.percent }}%</span>
+        </template>
+        <button
+          type="button"
+          :class="['press relative flex h-11 shrink-0 items-center gap-1.5 rounded-pill px-2 text-[13px] font-medium text-muted transition-colors hover:bg-surface-2 hover:text-fg', canvasOpen && 'bg-surface-2 text-fg']"
+          aria-controls="canvas-dock"
+          :aria-expanded="canvasOpen"
+          :aria-label="sideCount ? `${canvasOpen ? 'Close' : 'Open'} side panel (${sideCount} artifacts)` : `${canvasOpen ? 'Close' : 'Open'} side panel`"
+          @click="canvasOpen = !canvasOpen"
+        >
+          <Icon name="lucide:panel-right" class="size-4" aria-hidden="true" />
+          <span class="tabular-nums max-sm:hidden">{{ sideCount }}</span>
         </button>
+        <UiMenu :items="menu" label="Chat options" />
       </div>
-      <UiTooltip v-if="chat.contextUsage" :text="`Memory used: ${chat.contextUsage.percent}% of what I can hold`" side="bottom">
-        <span class="flex h-8 items-center gap-1.5 rounded-pill px-2 text-[12px] text-faint tabular-nums" tabindex="0">
-          <svg viewBox="0 0 20 20" class="size-4 -rotate-90" aria-hidden="true">
-            <circle cx="10" cy="10" r="8" fill="none" stroke="currentColor" stroke-opacity="0.2" stroke-width="3" />
-            <circle
-              cx="10" cy="10" r="8" fill="none" stroke-width="3" stroke-linecap="round"
-              :stroke="chat.contextUsage.percent > 85 ? 'var(--c-danger)' : chat.contextUsage.percent > 60 ? 'var(--c-warning)' : 'var(--c-accent)'"
-              :stroke-dasharray="`${(chat.contextUsage.percent / 100) * 50.3} 50.3`"
-            />
-          </svg>
-          {{ chat.contextUsage.percent }}%
-        </span>
-      </UiTooltip>
-      <button
-        type="button"
-        class="press relative flex h-8 shrink-0 items-center gap-1.5 rounded-pill border border-line bg-surface-2/60 px-2.5 text-[12px] font-medium text-muted transition-colors hover:border-line-strong hover:text-fg max-lg:hidden"
-        aria-controls="canvas-dock"
-        :aria-expanded="canvasOpen"
-        :aria-label="sideCount ? `Open side panel (${sideCount} artifacts)` : 'Open side panel'"
-        @click="canvasOpen = !canvasOpen"
-      >
-        <Icon name="lucide:panel-right" class="size-4" aria-hidden="true" />
-        <span class="tabular-nums max-sm:hidden">{{ sideCount }}</span>
-      </button>
-      <UiMenu :items="menu" label="Chat options" />
     </header>
 
     <UiDialog v-model:open="renameOpen" title="Rename chat" description="This name shows in your chat list.">
