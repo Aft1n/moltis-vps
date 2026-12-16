@@ -8,6 +8,7 @@ import { useMoltis } from '~/composables/useMoltis'
 import { useChatStore } from '~/stores/chat'
 import { useOutbox } from '~/stores/outbox'
 import { evictMediaCache, isSessionMediaUrl } from '~/utils/sessionMedia'
+import { applyLocalPins, callOrganize, readLocalPins, sortSessions, writeLocalPins, type OrganizeCache, type OrganizeFields } from '~/utils/sessionOrganize'
 
 export interface SessionEntry {
   key: string
@@ -24,6 +25,8 @@ export interface SessionEntry {
   agentId: string | null
   agent_id: string | null
   projectId: string | null
+  /** v2 pin flag; v1 entries omit it. */
+  pinned?: boolean
   modeId: string | null
   mode_id: string | null
   node_id: string | null
@@ -57,6 +60,10 @@ export interface SearchHit {
   messageIndex?: number
   label?: string | null
   archived?: boolean
+  key?: string
+  preview?: string | null
+  pinned?: boolean
+  projectId?: string | null
 }
 
 export interface SessionShare {
@@ -192,6 +199,7 @@ interface SessionsState {
   get: (key: string) => SessionEntry | undefined
   search: (query: string, opts?: { includeArchived?: boolean; limit?: number }) => Promise<SearchHit[]>
   rename: (key: string, label: string) => Promise<void>
+  organizeSession: (key: string, fields: OrganizeFields) => Promise<void>
   archive: (key: string, archived?: boolean) => Promise<void>
   patch: (key: string, fields: Record<string, unknown>) => Promise<void>
   generateTitle: (key: string) => Promise<string>
@@ -226,6 +234,17 @@ export const useSessions = createSharedComposable((): SessionsState => {
     await evictMediaCache((url) => isSessionMediaUrl(url, key)).catch(() => {})
   }
   const { rpc, on, onReady } = useMoltis()
+  const localPins = ref<string[]>(readLocalPins())
+  const organizeCache: OrganizeCache = { unsupported: false }
+  function setLocalPin(key: string, pinned: boolean) {
+    const next = new Set(localPins.value)
+    if (pinned) next.add(key)
+    else next.delete(key)
+    localPins.value = [...next]
+    writeLocalPins(localPins.value)
+    entries.value = entries.value.map((e) => (e.key === key ? { ...e, pinned } : e))
+    saveSync(SESSIONS_CACHE, entries.value)
+  }
   const cachedEntries = loadSync<SessionEntry[]>(SESSIONS_CACHE)
   const entries = shallowRef<SessionEntry[]>(cachedEntries ?? [])
   const loading = ref(false)
@@ -239,18 +258,15 @@ export const useSessions = createSharedComposable((): SessionsState => {
   let purging = false
 
   const sessions = computed<SessionItem[]>(() => {
-    const items = entries.value.map((e): SessionItem => ({
+    const items = applyLocalPins(entries.value, localPins.value).map((e): SessionItem => ({
       ...e,
       replying: chat.statusOf(e.key)?.replying ?? e.replying ?? false,
       unread: (chat.statusOf(e.key)?.unread === true) || e.unread === true,
       title: sessionTitle(e),
       kind: sessionKind(e.key),
     }))
-    return items.sort((a, b) => {
-      if (a.kind === 'main' && b.kind !== 'main') return -1
-      if (b.kind === 'main' && a.kind !== 'main') return 1
-      return (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt)
-    })
+    // v1 server order is overridden here; v2 already sends pinned first, then main, then recent.
+    return sortSessions(items)
   })
 
   async function refresh(opts: { includeArchived?: boolean; silent?: boolean; purge?: boolean } = {}) {
@@ -336,6 +352,28 @@ export const useSessions = createSharedComposable((): SessionsState => {
 
   async function patch(key: string, fields: Record<string, unknown>) {
     await rpc('sessions.patch', { key, ...fields })
+    await refresh({ silent: true })
+  }
+
+  /**
+   * Pin/unpin or move a chat. Uses v2 `sessions.organize`, falls back to `sessions.patch`
+   * once when the server lacks it, and keeps pins locally when the v1 server rejects them.
+   */
+  async function organizeSession(key: string, fields: OrganizeFields) {
+    let via: 'organize' | 'patch'
+    try {
+      via = await callOrganize(rpc, key, fields, organizeCache)
+    } catch (e) {
+      if (fields.pinned !== undefined && fields.projectId === undefined) {
+        setLocalPin(key, fields.pinned)
+        return
+      }
+      throw e
+    }
+    if (fields.pinned !== undefined) {
+      // v2 owns the pin after organize; after the v1 patch fallback mirror it locally.
+      setLocalPin(key, via === 'patch' ? fields.pinned : false)
+    }
     await refresh({ silent: true })
   }
 
@@ -461,11 +499,12 @@ export const useSessions = createSharedComposable((): SessionsState => {
   on('chat', (p: { state?: string }) => {
     if (p.state === 'final' || p.state === 'error' || p.state === 'aborted' || p.state === 'session_cleared' || p.state === 'channel_user') schedule()
   })
+  on('projects.changed', () => schedule())
   onReady(() => { refresh({ silent: !!entries.value.length }) })
 
   return {
     entries, sessions, loading, error, stale, hasMore, total,
-    refresh, loadMore, get, search, rename, archive, patch, generateTitle, remove, reset, fork, branches,
+    refresh, loadMore, get, search, rename, archive, patch, organizeSession, generateTitle, remove, reset, fork, branches,
     share, listShares, revokeShare, clearAll, unbindChannel, purgeEmpty, exportMarkdown,
   }
 })

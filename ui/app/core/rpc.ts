@@ -23,7 +23,7 @@ export type EventHandler<T = any> = (payload: T, meta: EventMeta) => void
 
 // Everything the native UI subscribes to, plus the rest of the documented event names.
 export const SUBSCRIBED_EVENTS = [
-  'chat', 'error', 'tick', 'shutdown', 'session', 'channel', 'presence', 'cron',
+  'chat', 'error', 'tick', 'shutdown', 'session', 'projects.changed', 'channel', 'presence', 'cron',
   'auth.credentials_changed', 'exec.approval.requested', 'exec.approval.resolved',
   'device.pair.requested', 'device.pair.resolved', 'node.pair.requested', 'node.pair.resolved',
   'node.invoke.request', 'node.telemetry', 'update.available', 'hooks.status', 'push.subscriptions',

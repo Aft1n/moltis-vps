@@ -2,6 +2,7 @@
 import { useProjects, type Project, type ProjectContext } from '~/api/projects'
 import { useSessions } from '~/api/sessions'
 import { errMsg } from '~/api/shared'
+import { isChatsOnly, projectWorkspace, sameProjectFolder } from '~/utils/project'
 
 const toast = useToast()
 const { confirm } = useConfirm()
@@ -77,7 +78,7 @@ try {
 } catch { /* private mode */ }
 
 function projectEmoji(p: Project) {
-  return emojis.value[p.id] || (p.directory ? '📁' : '📝')
+  return emojis.value[p.id] || (isChatsOnly(p) ? '📝' : '📁')
 }
 
 function rememberEmoji(id: string, emoji: string) {
@@ -85,8 +86,7 @@ function rememberEmoji(id: string, emoji: string) {
   try { localStorage.setItem(EMOJI_KEY, JSON.stringify(emojis.value)) } catch { /* private mode */ }
 }
 
-const workspaceOf = (p: Project): Workspace =>
-  !p.directory ? 'notes' : p.directory.startsWith('/data/projects/') ? 'scratch' : 'folder'
+const workspaceOf = (p: Project): Workspace => projectWorkspace(p)
 
 const resolvedId = computed(() => {
   const d = editing.value
@@ -96,12 +96,12 @@ const scratchPath = computed(() => `/data/projects/${slugify(resolvedId.value)}`
 
 const workspaceOptions = [
   { value: 'scratch', label: 'Scratch', icon: 'lucide:server' },
-  { value: 'notes', label: 'Notes', icon: 'lucide:notebook-pen' },
+  { value: 'notes', label: 'Chats only', icon: 'lucide:notebook-pen' },
   { value: 'folder', label: 'Folder', icon: 'lucide:folder' },
 ]
 const workspaceHint = computed(() => {
   const w = editing.value?.workspace
-  if (w === 'notes') return 'Notes and chats only — no folder needed. You can attach one later.'
+  if (w === 'notes') return 'Chats only — no folder needed. You can attach one later.'
   if (w === 'folder') return 'Use an existing folder on this machine.'
   return 'A fresh folder on the server, created for this project.'
 })
@@ -167,7 +167,7 @@ function openNew() {
 function openEdit(p: Project) {
   editing.value = blankProject({
     id: p.id, isNew: false, label: p.label, emoji: projectEmoji(p),
-    workspace: workspaceOf(p), directory: p.directory,
+    workspace: workspaceOf(p), directory: p.directory ?? '',
     systemPrompt: p.system_prompt ?? '',
     setup: p.setup_command ?? '',
     teardown: p.teardown_command ?? '',
@@ -198,7 +198,7 @@ async function saveProject() {
   formError.value = ''
 
   const clash = projects.value.find((p) => (d.isNew || p.id !== d.id)
-    && (d.workspace === 'folder' ? p.directory.replace(/\/+$/, '') === directory : p.id === id))
+    && (d.workspace === 'folder' ? sameProjectFolder(p, directory) : p.id === id))
   if (clash) {
     editing.value = null
     toast.info('Already added', d.workspace === 'folder' ? 'That folder is already one of your projects.' : `A project with the id "${id}" already exists — pick another id under Details.`)
@@ -356,9 +356,9 @@ const warningCount = (p: ProjectContext) =>
                 />
               </div>
               <div class="flex flex-wrap items-center gap-1.5">
-                <UiBadge v-if="!p.directory" tone="neutral" icon="lucide:notebook-pen">Notes only</UiBadge>
-                <UiBadge v-else-if="p.directory.startsWith('/data/projects/')" tone="accent" icon="lucide:server">Scratch</UiBadge>
-                <span v-else class="min-w-0 max-w-full truncate font-mono text-[11px] text-faint" :title="p.directory">{{ p.directory }}</span>
+                <UiBadge v-if="isChatsOnly(p)" tone="neutral" icon="lucide:notebook-pen">Chats only</UiBadge>
+                <UiBadge v-else-if="projectWorkspace(p) === 'scratch'" tone="accent" icon="lucide:server">Scratch</UiBadge>
+                <span v-else class="min-w-0 max-w-full truncate font-mono text-[11px] text-faint" :title="p.directory ?? ''">{{ p.directory }}</span>
                 <UiBadge v-if="p.setup_command" tone="neutral" icon="lucide:play">Setup</UiBadge>
                 <UiBadge v-if="p.teardown_command" tone="neutral" icon="lucide:square">Teardown</UiBadge>
                 <UiBadge v-if="p.branch_prefix" tone="accent">{{ p.branch_prefix }}/*</UiBadge>

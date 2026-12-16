@@ -168,7 +168,7 @@ const projectDraft = reactive({ label: '', emoji: '✨', goal: '' })
 const savingProject = ref(false)
 async function assignProject(projectId: string | null) {
   run("Couldn't move this chat", async () => {
-    await sessions.patch(key.value, { projectId })
+    await sessions.organizeSession(key.value, { projectId })
     projectOpen.value = false
     toast.success(projectId ? 'Chat moved' : 'Chat is standalone')
   })
@@ -179,7 +179,7 @@ async function createProjectAndAssign() {
   try {
     const id = projectDraft.label.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `project-${Date.now()}`
     await saveProject({ id, label: `${projectDraft.emoji} ${projectDraft.label.trim()}`.trim(), directory: `/data/projects/${id}`, system_prompt: projectDraft.goal.trim() || null })
-    await sessions.patch(key.value, { projectId: id })
+    await sessions.organizeSession(key.value, { projectId: id })
     projectOpen.value = false
     projectNew.value = false
     projectDraft.label = ''
@@ -259,7 +259,7 @@ async function send() {
     if (!await bindAgent()) return
     await chat.send(payload)
     if (pendingProject.value) {
-      await sessions.patch(key.value, { projectId: pendingProject.value })
+      await sessions.organizeSession(key.value, { projectId: pendingProject.value })
       pendingProject.value = ''
       const rest = { ...route.query }; delete rest.project
       await navigateTo({ path: route.path, query: rest }, { replace: true })
@@ -518,7 +518,7 @@ function openImage(url: string, all?: { url: string; name?: string }[]) {
     <UiSheet v-model:open="projectOpen" side="right" title="Project" description="Group this chat with an ongoing effort so context carries over.">
       <div class="flex flex-col gap-2">
         <UiListItem v-if="session?.projectId" title="No project" subtitle="Keep this chat standalone" icon="lucide:unlink" interactive @click="assignProject(null)" />
-        <UiListItem v-for="p in projects" :key="p.id" :title="p.label" :subtitle="p.directory || 'Notes only'" icon="lucide:folder-kanban" :class="session?.projectId === p.id ? 'border-accent' : ''" interactive @click="assignProject(p.id)" />
+        <UiListItem v-for="p in projects" :key="p.id" :title="p.label" :subtitle="p.directory || 'Chats only'" icon="lucide:folder-kanban" :class="session?.projectId === p.id ? 'border-accent' : ''" interactive @click="assignProject(p.id)" />
         <UiEmpty v-if="!projects.length && !projectNew" icon="lucide:folder-kanban" title="No projects yet" text="Create one to collect related chats and their context." />
         <UiButton v-if="!projectNew" variant="soft" icon="lucide:plus" block @click="projectNew = true">New project</UiButton>
         <div v-else class="flex flex-col gap-2 rounded-2xl border border-line bg-surface-2/60 p-3">

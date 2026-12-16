@@ -32,7 +32,7 @@ onMounted(() => {
 // ── project ──
 const projectOptions = computed(() => [
   { value: '', label: 'No project', hint: 'Keep this chat standalone' },
-  ...projects.value.map((p) => ({ value: p.id, label: p.label, hint: p.directory || 'Notes only' })),
+  ...projects.value.map((p) => ({ value: p.id, label: p.label, hint: p.directory || 'Chats only' })),
 ])
 const moveTo = computed<string>({
   get: () => projectId.value ?? '',
@@ -43,7 +43,7 @@ async function assignProject(id: string | null) {
   if (moving.value) return
   moving.value = true
   try {
-    await sessions.patch(props.sessionKey, { projectId: id })
+    await sessions.organizeSession(props.sessionKey, { projectId: id })
     toast.success(id ? 'Chat moved' : 'Chat is standalone', id ? 'The sidebar and project badge update.' : 'This chat is no longer grouped.')
   } catch (e) {
     toast.error("Couldn't move this chat", errMsg(e))
@@ -265,7 +265,7 @@ async function removeJob(j: CronJob) {
         <Icon name="lucide:folder-kanban" class="size-4 shrink-0" :class="project ? 'text-accent' : 'text-faint'" aria-hidden="true" />
         <div class="min-w-0 flex-1">
           <p class="truncate text-[13px] text-fg">{{ project?.label || 'No project' }}</p>
-          <p class="truncate text-[12px] text-faint">{{ project?.directory || 'This chat stands alone' }}</p>
+          <p class="truncate text-[12px] text-faint">{{ project?.directory || (project ? 'Chats only' : 'This chat stands alone') }}</p>
         </div>
       </div>
       <UiSelect v-model="moveTo" :options="projectOptions" :disabled="moving" aria-label="Move this chat to a project" />

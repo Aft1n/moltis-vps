@@ -4,7 +4,7 @@
 import { useSessions } from '~/api/sessions'
 import { useBotFilter, botScope } from '~/composables/useBotFilter'
 const emit = defineEmits<{ navigate: [] }>()
-const { sessions, loading, rename, archive, remove } = useSessions()
+const { sessions, loading, rename, archive, remove, organizeSession } = useSessions()
 const { confirm } = useConfirm()
 const toast = useToast()
 const route = useRoute()
@@ -16,9 +16,13 @@ function openMenu(e: MouseEvent, s2: (typeof sessions.value)[number]) {
   e.preventDefault()
   menu.value = { x: e.clientX, y: e.clientY, session: s2 }
 }
+async function togglePin(s2: (typeof sessions.value)[number]) {
+  try { await organizeSession(s2.key, { pinned: !s2.pinned }) } catch (e) { toast.error(s2.pinned ? "Couldn't unpin" : "Couldn't pin", String(e)) }
+}
 function actionsFor(s2: (typeof sessions.value)[number]) {
   return [
     { label: 'Open chat', icon: 'lucide:message-circle', onSelect: () => navigateTo(s2.key === 'main' ? '/' : `/c/${encodeURIComponent(s2.key)}`) },
+    { label: s2.pinned ? 'Unpin' : 'Pin to top', icon: s2.pinned ? 'lucide:pin-off' : 'lucide:pin', onSelect: () => { void togglePin(s2) } },
     { label: 'Rename', icon: 'lucide:pencil', onSelect: () => { newLabel.value = s2.title; renaming.value = s2 } },
     { label: 'Archive', icon: 'lucide:archive', onSelect: () => { void archive(s2.key, true).catch((e) => toast.error("Couldn't archive", String(e))) } },
     { label: 'Delete', icon: 'lucide:trash-2', danger: true, onSelect: () => { void (async () => { if (!await confirm({ title: `Delete “${s2.title}”?`, text: "This can't be undone.", confirmLabel: 'Delete', danger: true })) return; await remove(s2.key).catch((e) => toast.error("Couldn't delete", String(e))) })() } },
