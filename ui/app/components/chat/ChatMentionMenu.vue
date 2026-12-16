@@ -30,7 +30,7 @@ defineExpose({ move, choose, count: computed(() => matches.value.length) })
 </script>
 
 <template>
-  <div class="absolute inset-x-0 bottom-full z-40 mb-2 max-h-72 overflow-y-auto rounded-xl bg-surface p-1.5 shadow-lift" role="listbox" aria-label="Ask a crew member">
+  <div class="glass absolute inset-x-0 bottom-full z-40 mb-2 max-h-72 overflow-y-auto rounded-2xl p-1.5 shadow-lift" role="listbox" aria-label="Ask a crew member">
     <NuxtLink v-if="!matches.length" to="/agents" class="flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-[13.5px] text-muted hover:bg-surface-2 hover:text-fg">
       <Icon name="lucide:users-round" class="size-4 text-accent" aria-hidden="true" />
       {{ query ? `No one called “${query}” — manage crew` : 'No crew yet — add starter personas' }}

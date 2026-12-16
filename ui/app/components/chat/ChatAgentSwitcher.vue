@@ -123,7 +123,7 @@ useEventListener('resize', () => { if (open.value && !mobile.value) close(false)
     <button
       ref="trigger"
       type="button"
-      class="press flex h-9 min-w-0 max-w-44 items-center gap-2 rounded-pill px-3 text-[13px] font-medium text-muted hover:bg-surface-2 hover:text-fg"
+      class="press flex h-9 min-w-0 max-w-44 items-center gap-1.5 rounded-pill pr-2.5 pl-1.5 text-[13px] font-medium text-muted hover:bg-surface-2 hover:text-fg"
       :aria-label="`Answering: ${activeName}. Change who answers`"
       aria-haspopup="menu"
       :aria-expanded="open"
@@ -131,7 +131,7 @@ useEventListener('resize', () => { if (open.value && !mobile.value) close(false)
       @click="show"
     >
       <UiAgentAvatar :id="activeId" :name="activeName" :size="22" accent :busy="switching" />
-      <span class="min-w-0 truncate max-sm:hidden">{{ activeName }}</span>
+      <span class="min-w-0 truncate max-sm:hidden" :style="{ color: active?.color }">{{ activeName }}</span>
       <Icon name="lucide:chevron-down" class="size-3.5 shrink-0 opacity-60" aria-hidden="true" />
     </button>
 
@@ -143,7 +143,7 @@ useEventListener('resize', () => { if (open.value && !mobile.value) close(false)
         <div
           v-if="open"
           ref="pop"
-          class="fixed z-[var(--z-menu)] scroll-y max-h-[min(28rem,70dvh)] rounded-xl bg-surface p-1.5 shadow-lift"
+          class="glass fixed z-[65] scroll-y max-h-[min(28rem,70dvh)] rounded-xl p-1.5 shadow-lift"
           :style="{ top: `${pos.top}px`, left: `${pos.left}px`, width: `min(${W}px, calc(100vw - 16px))`, translate: pos.up ? '0 -100%' : undefined, transformOrigin: pos.up ? 'bottom left' : 'top left' }"
         >
           <ReuseList />

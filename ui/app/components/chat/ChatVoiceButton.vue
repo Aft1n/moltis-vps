@@ -172,7 +172,7 @@ defineExpose({ start, stop, state, dictate })
   <div :class="['flex items-center justify-end gap-1.5', state === 'recording' ? 'min-w-0 flex-1' : 'shrink-0']">
     <Transition name="pop">
       <div v-if="state === 'recording'" class="flex h-11 min-w-0 flex-1 items-center gap-2 overflow-hidden rounded-pill bg-danger-soft pr-1 pl-3" role="status" aria-live="polite">
-        <span class="size-2 shrink-0 rounded-pill bg-danger" aria-hidden="true" />
+        <span class="size-2 shrink-0 animate-pulse rounded-pill bg-danger" aria-hidden="true" />
         <span class="shrink-0 font-mono text-xs text-danger tabular-nums">{{ Math.floor(seconds / 60) }}:{{ String(seconds % 60).padStart(2, '0') }}</span>
         <!-- waveform is decoration: it yields first, the timer and Cancel never do -->
         <span class="flex h-6 min-w-0 items-center gap-[2px] max-sm:hidden" aria-hidden="true">
