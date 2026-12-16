@@ -498,13 +498,13 @@ function rel(ts: number) {
         <UiEmpty v-else-if="!visible.length" compact :icon="showArchived ? 'lucide:archive' : 'lucide:message-circle-dashed'" :title="showArchived ? 'No archived chats' : 'No chats yet'" :text="showArchived ? undefined : 'Say hi and it will show up here.'" />
 
         <section v-for="g in groups" :key="g.label" class="mb-2">
-          <h3 class="sticky top-0 z-[1] bg-gradient-to-b from-[var(--c-surface)] to-transparent px-3 pt-2 pb-1 text-[11px] font-semibold tracking-[0.07em] text-faint uppercase">{{ g.label }}</h3>
+          <h3 class="px-3 pt-2 pb-1 text-[12px] font-medium text-faint">{{ g.label }}</h3>
           <TransitionGroup tag="ul" name="rise" class="flex flex-col gap-px">
-            <li v-for="s in g.items" :key="s.key" class="chat-row group relative" @contextmenu.prevent="openSelectMenu($event, s)">
+            <li v-for="s in g.items" :key="s.key" :class="['chat-row group relative', activeKey === s.key && !selecting && 'chat-row-active']" @contextmenu.prevent="openSelectMenu($event, s)">
               <NuxtLink
                 :to="`/c/${encodeURIComponent(s.key)}`"
                 :aria-current="!selecting && activeKey === s.key ? 'page' : undefined"
-                :class="['chat-row-link press flex min-h-11 items-center gap-1.5 rounded-xl py-2 pl-2 transition-colors', selecting && isSelected(s.key) ? 'bg-accent-soft' : activeKey === s.key && !selecting ? 'bg-surface-3' : 'hover:bg-surface-2']"
+                :class="['press flex h-11 items-center gap-1.5 overflow-hidden rounded-xl py-1 pr-11 pl-2 transition-colors', selecting && isSelected(s.key) ? 'bg-surface-2' : activeKey === s.key && !selecting ? 'bg-surface-2' : 'hover:bg-surface-2']"
                 @pointerdown="onPointerDown($event, s)"
                 @pointermove="onPointerMove"
                 @pointerup="cancelPress"
@@ -525,26 +525,20 @@ function rel(ts: number) {
                     <Icon v-if="isSelected(s.key)" name="lucide:check" class="size-3" aria-hidden="true" />
                   </span>
                 </button>
-                <span class="min-w-0 flex-1">
+                <span class="flex min-w-0 flex-1 flex-col justify-center">
                   <span class="flex min-w-0 items-center gap-1.5">
                     <span v-if="s.unread && !s.replying" class="size-1.5 shrink-0 rounded-full bg-accent" aria-label="Unread" />
                     <UiAgentAvatar v-if="agentIdOf(s) !== crew.defaultId.value" :id="agentIdOf(s)" :name="agentName(agentIdOf(s))" :size="16" />
-                    <span class="min-w-0 truncate text-sm font-semibold text-fg">{{ s.title }}</span>
+                    <span :class="['min-w-0 truncate text-[14px] leading-5 text-fg', (s.unread || (activeKey === s.key && !selecting)) ? 'font-semibold' : 'font-medium']">{{ s.title }}</span>
                   </span>
-                  <span v-if="s.replying" class="mt-0.5 flex items-center gap-1.5 text-[12px] text-accent"><UiDots :count="3" label="Replying" />replying</span>
-                  <span v-else-if="s.preview || s.projectId" class="mt-0.5 block truncate text-[12px] text-faint"><span v-if="s.projectId" class="text-accent">{{ projectName(s.projectId) }}<template v-if="s.preview"> · </template></span>{{ s.preview }}</span>
+                  <span v-if="s.replying" class="flex items-center gap-1.5 text-[12px] leading-4 text-accent"><UiDots :count="3" label="Replying" />replying</span>
+                  <span v-else-if="s.preview || s.projectId" class="chat-row-preview truncate text-[12px] leading-4 text-faint"><span v-if="s.projectId" class="text-accent">{{ projectName(s.projectId) }}<template v-if="s.preview"> · </template></span>{{ s.preview }}</span>
                 </span>
-                <span class="chat-row-time ml-auto w-11 shrink-0 text-right text-[11px] leading-none whitespace-nowrap text-faint">{{ rel(s.updatedAt) }}</span>
+                <span class="chat-row-time shrink-0 text-[12px] leading-none whitespace-nowrap text-faint tabular-nums">{{ rel(s.updatedAt) }}</span>
               </NuxtLink>
 
-              <div class="chat-row-actions absolute top-1/2 right-1 -translate-y-1/2">
-                <UiMenu :items="menuFor(s)" label="Chat actions">
-                  <template #trigger>
-                    <button type="button" class="press grid size-8 place-items-center rounded-pill bg-surface-3/90 text-muted shadow-soft hover:bg-surface-3 hover:text-fg" aria-label="Chat actions">
-                      <Icon name="lucide:ellipsis" class="size-4" aria-hidden="true" />
-                    </button>
-                  </template>
-                </UiMenu>
+              <div class="chat-row-actions absolute top-1/2 right-0.5 -translate-y-1/2">
+                <UiMenu :items="menuFor(s)" label="Chat actions" />
               </div>
             </li>
           </TransitionGroup>

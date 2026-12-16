@@ -116,7 +116,7 @@ function onKey(e: KeyboardEvent) {
     <div v-if="bot" class="flex items-center gap-2 pr-2 pb-1 pl-4">
       <UiAgentAvatar :id="bot.id" :name="bot.name" :size="20" />
       <p class="min-w-0 flex-1 truncate text-[13px]">
-        <span class="font-medium" :style="{ color: bot.color }">{{ bot.name }}</span><span v-if="roleOf(bot)" class="text-faint"> · {{ roleOf(bot) }}</span>
+        <span class="font-medium text-fg">{{ bot.name }}</span><span v-if="roleOf(bot)" class="text-faint"> · {{ roleOf(bot) }}</span>
       </p>
       <NuxtLink to="/agents" class="shrink-0 rounded-md px-1 text-[12px] text-muted underline-offset-2 hover:text-fg hover:underline">Edit</NuxtLink>
       <button type="button" class="press grid size-7 shrink-0 place-items-center rounded-pill text-faint hover:bg-surface-2 hover:text-fg" aria-label="Show all chats" @click="clear()">

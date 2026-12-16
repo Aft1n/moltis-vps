@@ -14,7 +14,7 @@ const showTabs = computed(() => !route.path.startsWith('/c/'))
 <template>
   <div class="flex h-dvh overflow-hidden bg-bg pl-safe pr-safe">
     <ShellSidebar class="hidden lg:flex" />
-    <div class="relative flex min-w-0 flex-1 flex-col">
+    <div class="relative flex min-w-0 flex-1 flex-col bg-surface">
       <ShellTopBar class="lg:hidden" />
       <ShellConnectionBanner />
       <ShellApprovalBanner />
