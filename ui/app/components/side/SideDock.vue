@@ -146,7 +146,7 @@ defineExpose({ show })
       role="dialog"
       aria-label="Side panel"
       tabindex="-1"
-      class="absolute inset-y-0 right-0 z-[var(--z-panel)] flex max-w-[92vw] flex-col overflow-hidden border-l border-line bg-surface outline-none"
+      class="absolute inset-y-0 right-0 z-[var(--z-panel)] flex max-w-[92vw] flex-col overflow-hidden bg-bg outline-none"
       :style="{ width: `${width}px` }"
     >
       <div
@@ -185,7 +185,7 @@ defineExpose({ show })
       aria-modal="true"
       aria-label="Side panel"
       tabindex="-1"
-      class="fixed top-0 right-0 bottom-0 z-[var(--z-sheet)] flex w-full max-w-md flex-col overflow-hidden border-l border-line bg-surface pt-[env(safe-area-inset-top)] outline-none"
+      class="fixed top-0 right-0 bottom-0 z-[var(--z-sheet)] flex w-full max-w-md flex-col overflow-hidden bg-bg pt-[env(safe-area-inset-top)] outline-none"
       :style="kbInset ? { bottom: `${kbInset}px` } : undefined"
     >
       <SideChatSidePanel

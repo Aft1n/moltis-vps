@@ -123,8 +123,8 @@ function onKey(e: KeyboardEvent) {
         <Icon name="lucide:x" class="size-3.5" aria-hidden="true" />
       </button>
     </div>
-    <ul v-if="tree && treeMembers.length" class="mb-1 ml-[25px] flex flex-col gap-px border-l border-line pr-3 pl-2" :aria-label="`${tree.name} members`">
-      <li v-for="m in treeMembers" :key="m.id" class="relative before:absolute before:top-1/2 before:-left-2 before:h-px before:w-1.5 before:bg-line">
+    <ul v-if="tree && treeMembers.length" class="mb-1 ml-2 flex flex-col gap-px pr-3 pl-1" :aria-label="`${tree.name} members`">
+      <li v-for="m in treeMembers" :key="m.id" class="relative">
         <button
           type="button"
           :aria-pressed="bot?.id === m.id"

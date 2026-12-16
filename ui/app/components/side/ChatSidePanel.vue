@@ -565,7 +565,7 @@ watch(() => selected.value?.messages.length, () => {
 </script>
 
 <template>
-  <div class="flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden bg-surface">
+  <div class="flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden bg-bg">
     <!-- Title + text-only tab strip -->
     <header v-if="!selected && !browserPane && !artifactDetail" class="shrink-0 border-b border-line">
       <div class="flex h-12 items-center gap-2 pr-2 pl-4">
