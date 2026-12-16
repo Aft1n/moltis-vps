@@ -43,7 +43,7 @@ onMounted(() => { if (!tourDone.value) navigateTo('/welcome') })
 // ── default-chat actions ──
 // These only exist on "/", the entry surface of the pinned Assistant chat.
 const sessions = useSessions()
-const { create: createRoutine } = useRoutines()
+const { createForChat: createRoutine } = useRoutines()
 const { save: saveProject } = useProjects()
 
 const themedOpen = ref(false)
@@ -81,14 +81,13 @@ async function createWeekly() {
     await createRoutine({
       name: routineDraft.name.trim() || 'Weekly check-in',
       schedule: { kind: 'cron', expr: cronExpr('weekly', routineDraft.time), tz: Intl.DateTimeFormat().resolvedOptions().timeZone },
-      payload: { kind: 'agentTurn', text: routineDraft.prompt.trim(), deliver: true },
-      sessionTarget: 'main',
-      deleteAfterRun: false,
-      enabled: true,
+      prompt: routineDraft.prompt.trim(),
+      originSessionKey: 'main',
+      deliverToOrigin: false,
       sandbox: { enabled: false, image: null },
     })
     routineOpen.value = false
-    toast.success('Weekly routine created', 'It will check in on the Assistant chat.')
+    toast.success('Weekly routine created', 'It runs in its own routine chat; a summary appears on Launchpad.')
   } catch (e) {
     toast.error("Couldn't create the routine", errMsg(e))
   } finally { savingRoutine.value = false }
@@ -253,7 +252,7 @@ function command(action: string) {
       </div>
     </UiSheet>
 
-    <UiSheet v-model:open="routineOpen" title="Weekly routine" description="A scheduled check-in that continues your Assistant chat.">
+    <UiSheet v-model:open="routineOpen" title="Weekly routine" description="A scheduled check-in that runs in its own routine chat and leaves a summary on Launchpad.">
       <div class="flex flex-col gap-3">
         <UiField label="Name"><UiInput v-model="routineDraft.name" placeholder="Weekly check-in" aria-label="Routine name" /></UiField>
         <UiField label="Every Monday at"><UiInput :model-value="routineDraft.time" type="time" aria-label="Time" @update:model-value="(v) => (routineDraft.time = String(v ?? '09:00'))" /></UiField>

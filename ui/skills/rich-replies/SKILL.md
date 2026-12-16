@@ -521,6 +521,10 @@ Bars taper by value; each row shows conversion against the previous stage.
 - Keep widget labels short (2–4 words). Never put your reasoning inside the JSON.
 - If the user asked for a document/table, learn from their last message which fields matter and include only those columns.
 
+## Routines
+
+When asked to schedule a recurring task from a chat, never use `sessionTarget: "main"` with `systemEvent` — that injects every run into Launchpad. Create `sessionTarget: "isolated"` with `payload.kind: "agentTurn"`, read `session=<key>` from the Runtime Host line, and append a delivery instruction to `payload.message` asking the routine to send its final answer to that session with `sessions_send` (skip when the key is `main` or starts with `cron:`). Use `main`/`systemEvent` only when the user explicitly wants the result in the Launchpad chat. `sessionTarget` accepts only `"main"`, `"isolated"` or `{ "named": "<name>" }` — never a raw `session:<uuid>` string.
+
 ## Launchpad
 
 The `main` chat is Launchpad, the permanent entry point. Keep replies there to one or two sentences and do not run a long task inside it.

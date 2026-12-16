@@ -17,6 +17,7 @@
     "test:projects": "node --test app/utils/project.test.ts",
     "test:unite": "node --test app/utils/unitedChats.test.ts",
     "test:overview": "node --test app/utils/overview.test.ts",
+    "test:routines": "node --test app/utils/routineDelivery.test.ts",
     "postinstall": "nuxt prepare"
   },
   "dependencies": {

@@ -200,22 +200,24 @@ function openRoutine() {
 async function createRoutine() {
   savingRoutine.value = true
   try {
-    const every = ['seconds','minutes','hours'].includes('minutes') ? routineDraft.every * 60_000 : 0
     const schedule = routineDraft.preset === 'interval'
       ? { kind: 'every', every_ms: routineDraft.every * 60_000 }
       : { kind: 'cron', expr: cronExpr(routineDraft.preset, routineDraft.time), tz: Intl.DateTimeFormat().resolvedOptions().timeZone }
     if (schedule.kind === 'every' && !schedule.every_ms) throw new Error('Pick an interval first')
-    await routines.create({
+    await routines.createForChat({
       name: routineDraft.name.trim() || `Routine for ${title.value}`,
       schedule,
-      payload: { kind: 'agentTurn', text: routineDraft.prompt.trim(), deliver: true },
-      sessionTarget: key.value,
-      deleteAfterRun: false,
-      enabled: true,
+      prompt: routineDraft.prompt.trim(),
+      originSessionKey: key.value,
       sandbox: { enabled: false, image: null },
     })
     routineOpen.value = false
-    toast.success('Routine created', 'It will check in on this chat on schedule.')
+    toast.success(
+      'Routine created',
+      key.value === 'main'
+        ? 'It runs in its own routine chat; a summary appears on Launchpad.'
+        : 'It reports back in this chat and keeps a copy in its routine chat.',
+    )
   } catch (e) { toast.error("Couldn't create the routine", errMsg(e)) }
   finally { savingRoutine.value = false }
 }
@@ -617,6 +619,7 @@ function openImage(url: string, all?: { url: string; name?: string }[]) {
     />
 
     <div class="mx-auto w-full max-w-3xl shrink-0 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-5">
+      <ChatRoutineStrip v-if="key === 'main'" />
       <ChatOutboxLine :session-key="key" />
       <Transition name="rise">
         <div v-if="chat.queue.length" class="mb-2 flex items-center justify-between gap-2 rounded-2xl bg-accent-soft px-3.5 py-2 text-[13px] text-accent">
