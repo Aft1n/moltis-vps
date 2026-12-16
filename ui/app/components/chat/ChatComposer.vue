@@ -296,7 +296,7 @@ defineExpose({ focus: () => area.value?.focus(), addFiles, dictate: () => voice.
         </UiMenu>
         <button
           type="button"
-          :class="['press flex h-9 min-w-0 max-w-[42vw] items-center gap-1.5 rounded-pill px-3 text-[13px] font-medium text-muted hover:bg-surface-2 hover:text-fg sm:max-w-56', recording && 'max-sm:hidden']"
+          :class="['press flex h-9 min-w-0 max-w-[42vw] items-center gap-2 rounded-pill px-3 text-[13px] font-medium text-muted hover:bg-surface-2 hover:text-fg sm:max-w-56', recording && 'max-sm:hidden']"
           :aria-label="`Model: ${modelLabel}. Change model`"
           @click="modelOpen = true"
         >

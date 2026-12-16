@@ -123,7 +123,7 @@ useEventListener('resize', () => { if (open.value && !mobile.value) close(false)
     <button
       ref="trigger"
       type="button"
-      class="press flex h-9 min-w-0 max-w-44 items-center gap-1.5 rounded-pill pr-2.5 pl-1.5 text-[13px] font-medium text-muted hover:bg-surface-2 hover:text-fg"
+      class="press flex h-9 min-w-0 max-w-44 items-center gap-2 rounded-pill px-3 text-[13px] font-medium text-muted hover:bg-surface-2 hover:text-fg"
       :aria-label="`Answering: ${activeName}. Change who answers`"
       aria-haspopup="menu"
       :aria-expanded="open"
