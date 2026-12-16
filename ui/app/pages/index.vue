@@ -204,7 +204,7 @@ function command(action: string) {
 <template>
   <div class="relative flex h-full flex-col">
     <div class="scroll-y flex min-h-0 flex-1 flex-col py-8">
-      <div class="my-auto">
+      <div class="chat-col chat-pad my-auto">
         <ChatEmptyState :orb-state="orbState" :level="voiceLevel" :agent-name="agentName" :agent-id="baseAgent" :user-name="userName" @pick="pick">
           <template #extras>
             <div class="mt-5 flex max-w-xl flex-wrap justify-center gap-2">
@@ -222,7 +222,7 @@ function command(action: string) {
         </ChatEmptyState>
       </div>
     </div>
-    <div class="mx-auto w-full max-w-3xl shrink-0 px-3 pb-3 sm:px-6 sm:pb-6">
+    <div class="chat-col chat-pad shrink-0 pb-3 sm:pb-6">
       <ChatComposer
         ref="composer"
         v-model="text"

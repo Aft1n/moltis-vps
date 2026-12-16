@@ -2,6 +2,17 @@
 const toast = useToast()
 const { mode, resolved, cycle } = useTheme()
 const motion = useLocalStorage<'full' | 'reduced'>('moltis-motion', 'full')
+const { mode: chatWidth } = useChatWidth()
+const chatWidthOptions = [
+  { value: 'comfortable', label: 'Comfortable' },
+  { value: 'wide', label: 'Wide' },
+  { value: 'full', label: 'Full' },
+]
+const chatWidthInfo = computed(() => ({
+  comfortable: { label: 'Comfortable', detail: '48rem (768px) column with roomy side padding', preview: '64%' },
+  wide: { label: 'Wide', detail: '68.75rem (1100px) column with the same side padding', preview: '90%' },
+  full: { label: 'Full', detail: 'no max width · 8px desktop / 6px mobile side padding', preview: '100%' },
+}[chatWidth.value] || { label: 'Comfortable', detail: '48rem (768px) column with roomy side padding', preview: '64%' }))
 const lean = useLocalStorage('moltis-entry-lean', true)
 const genUi = useLocalStorage<string>('moltis-genui', 'native')
 const genUiOn = ref(true)
@@ -48,6 +59,22 @@ const motionOptions = [
         </div>
       </UiCard>
     </UiSection>
+    <UiSection title="Chat width" description="How much of the window conversations use. Transcript, composer, tables and empty states follow it.">
+      <UiCard class="flex flex-col gap-4">
+        <UiSegmented v-model="chatWidth" :options="chatWidthOptions" block label="Chat width" />
+        <div class="rounded-xl bg-surface-2/60 p-3" aria-hidden="true">
+          <div class="mx-auto flex h-12 items-center justify-center rounded-lg bg-surface px-2 transition-[max-width] duration-200" :style="{ width: '100%', maxWidth: chatWidthInfo.preview }">
+            <div class="flex h-full w-full items-center justify-center rounded-md border border-dashed border-accent/40 bg-accent-soft px-3 text-[12px] font-medium text-accent">
+              <span class="truncate">Message column preview</span>
+            </div>
+          </div>
+        </div>
+        <p class="text-[13px] text-faint" data-chat-width-preview aria-live="polite">
+          Preview: <strong class="text-fg">{{ chatWidthInfo.label }}</strong> — {{ chatWidthInfo.detail }}.
+        </p>
+      </UiCard>
+    </UiSection>
+
     <UiSection title="Rich replies" description="Let replies include small charts, tables, checklists, timelines and cards instead of plain text.">
       <UiCard class="flex flex-col gap-4">
         <UiSwitch v-model="genUiOn" label="Generative UI blocks" description="The assistant can draw widgets by emitting a ```ui JSON block. Data only: no scripts, no HTML." @update:model-value="saveGenUi" />

@@ -38,6 +38,25 @@
 
   --c-scrim: oklch(0.12 0.01 60 / 0.55);
   --c-shadow: oklch(0.08 0.01 60 / 0.5);
+
+  /* Chat width (Settings → Appearance). Comfortable is the original 48rem column. */
+  --chat-w: 48rem;
+  --chat-px: 0.75rem;      /* composer / empty state, mobile */
+  --chat-px-sm: 1.5rem;    /* composer / empty state, ≥640px */
+  --chat-msg-px: 1rem;     /* message column, mobile */
+  --chat-msg-px-sm: 1.5rem;/* message column, ≥640px */
+}
+
+:root[data-chat-width="wide"] {
+  --chat-w: 68.75rem;
+}
+
+:root[data-chat-width="full"] {
+  --chat-w: none;
+  --chat-px: 0.375rem;
+  --chat-px-sm: 0.5rem;
+  --chat-msg-px: 0.375rem;
+  --chat-msg-px-sm: 0.5rem;
 }
 
 :root.light {
@@ -270,6 +289,16 @@
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* Chat column shared by the transcript, composer, loading skeletons and empty states.
+   Plain classes so Tailwind ordering never overrides them. */
+.chat-col { width: 100%; max-width: var(--chat-w, 48rem); margin-inline: auto; }
+.chat-pad { padding-inline: var(--chat-px, 0.75rem); }
+.chat-pad-msg { padding-inline: var(--chat-msg-px, 1rem); }
+@media (min-width: 640px) {
+  .chat-pad { padding-inline: var(--chat-px-sm, 1.5rem); }
+  .chat-pad-msg { padding-inline: var(--chat-msg-px-sm, 1.5rem); }
 }
 
 /* Chat rows (sidebar + drawer): preview, time and the ghost kebab appear only on hover/focus

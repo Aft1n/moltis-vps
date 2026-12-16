@@ -162,7 +162,7 @@ defineExpose({ toBottom })
 <template>
   <div class="relative min-h-0 flex-1">
     <div ref="scroller" class="scroll-y h-full" role="log" aria-live="polite" aria-relevant="additions" @scroll.passive="onScroll">
-      <div class="mx-auto flex max-w-3xl flex-col gap-4 px-4 pt-6 pb-8 sm:px-6">
+      <div class="chat-col chat-pad-msg flex flex-col gap-4 pt-6 pb-8">
         <div v-if="hasMore || loadingOlder" class="flex justify-center py-2">
           <UiSpinner v-if="loadingOlder" class="text-faint" label="Loading earlier messages" />
           <UiButton v-else size="sm" variant="ghost" icon="lucide:history" @click="emit('loadOlder')">Earlier messages</UiButton>

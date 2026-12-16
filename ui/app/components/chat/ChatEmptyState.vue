@@ -23,7 +23,7 @@ const suggestions = computed(() => agent.value?.starters.length
 </script>
 
 <template>
-  <div class="flex flex-col items-center px-4 text-center">
+  <div class="flex w-full flex-col items-center text-center">
     <template v-if="agentId">
       <UiAgentAvatar :id="agentId" :name="agent?.name || agentName" :size="80" accent :busy="orbState === 'thinking'" />
       <h1 class="mt-4 text-[1.75rem] leading-tight font-semibold tracking-[-0.025em] text-fg sm:text-[2rem]">

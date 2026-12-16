@@ -58,7 +58,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', measure))
             <tr v-for="(row, ri) in rows" :key="ri" class="border-t border-line/60 align-top">
               <td
                 v-for="(cell, ci) in row" :key="ci"
-                :class="['max-w-72 break-words px-3.5 py-2 align-top', ci === 0 ? ['text-fg', firstCellClass] : 'text-muted']"
+                :class="['break-words px-3.5 py-2 align-top', ci === 0 ? ['text-fg', firstCellClass] : 'text-muted']"
               >{{ cell }}</td>
             </tr>
           </tbody>

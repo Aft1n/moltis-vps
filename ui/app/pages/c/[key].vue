@@ -585,7 +585,7 @@ function openImage(url: string, all?: { url: string; name?: string }[]) {
       />
     </UiDialog>
 
-    <div v-if="view?.loading && !chat.messages.length" class="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-5 px-4 pt-8 sm:px-6">
+    <div v-if="view?.loading && !chat.messages.length" class="chat-col chat-pad-msg flex flex-1 flex-col gap-5 pt-8">
       <UiSkeleton class="ml-auto h-12 w-2/3 rounded-3xl" />
       <UiSkeleton class="h-24 w-full" />
       <UiSkeleton class="ml-auto h-10 w-1/2 rounded-3xl" />
@@ -597,7 +597,7 @@ function openImage(url: string, all?: { url: string; name?: string }[]) {
       </UiEmpty>
     </div>
     <div v-else-if="empty" class="scroll-y flex flex-1 flex-col py-8">
-      <div class="my-auto">
+      <div class="chat-col chat-pad my-auto">
         <ChatEmptyState :orb-state="voiceState === 'recording' ? 'listening' : 'idle'" :level="voiceLevel" :agent-name="agentName" :agent-id="crew.sessionAgentId(key)" :user-name="(conn.identity as { user_name?: string }).user_name" @pick="(s) => { text = s; composer?.focus() }" />
       </div>
     </div>
@@ -628,7 +628,7 @@ function openImage(url: string, all?: { url: string; name?: string }[]) {
           @quote="quoteInto"
     />
 
-    <div class="mx-auto w-full max-w-3xl shrink-0 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-5">
+    <div class="chat-col chat-pad shrink-0 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-5">
       <ChatOutboxLine :session-key="key" />
       <Transition name="rise">
         <div v-if="chat.queue.length" class="mb-2 flex items-center justify-between gap-2 rounded-2xl bg-accent-soft px-3.5 py-2 text-[13px] text-accent">
