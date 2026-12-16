@@ -2,6 +2,7 @@
 import { NAV } from '~/nav'
 import { useBotFilter } from '~/composables/useBotFilter'
 import { useCommandPalette } from '~/composables/useCommandPalette'
+import { useNeedsInbox } from '~/composables/useNeedsInbox'
 import { SHORTCUTS, shortcutLabel } from '~/composables/useShortcuts'
 import ShellBotPicker from '~/components/shell/ShellBotPicker.vue'
 
@@ -9,6 +10,7 @@ const route = useRoute()
 const conn = useConnection()
 const drawer = ref(false)
 const { openPalette } = useCommandPalette()
+const { count: needsCount, openInbox } = useNeedsInbox()
 const onChat = computed(() => route.path === '/' || route.path.startsWith('/c/'))
 const section = computed(() => NAV.find((n) => n.to !== '/' && (route.path === n.to || route.path.startsWith(`${n.to}/`)))?.label)
 // The side panel lives in the chat page; it mirrors its open state here and listens for the toggle.
@@ -38,6 +40,14 @@ function searchFromDrawer() {
         <ShellOrb v-if="onChat" :size="26" />
         <span class="truncate text-[17px] font-semibold tracking-tight text-fg">{{ onChat ? conn.identity.name || 'Moltis' : section || 'Moltis' }}</span>
       </div>
+      <span class="relative shrink-0">
+        <UiIconButton icon="lucide:inbox" :label="needsCount ? `Needs you, ${needsCount} waiting` : 'Needs you'" @click="openInbox" />
+        <span
+          v-if="needsCount"
+          class="pointer-events-none absolute -top-0.5 -right-0.5 grid h-4 min-w-4 place-items-center rounded-pill bg-accent px-1 text-[10px] leading-none font-bold text-accent-fg tabular-nums"
+          aria-hidden="true"
+        >{{ needsCount > 9 ? '9+' : needsCount }}</span>
+      </span>
       <UiIconButton icon="lucide:search" :label="`Search or run a command · ${shortcutLabel(SHORTCUTS.search)}`" @click="openPalette" />
       <UiIconButton v-if="onChatPage" icon="lucide:panel-right" label="Side panel" aria-controls="canvas-dock" :aria-expanded="canvasOpen" :active="canvasOpen" @click="toggleCanvas" />
       <ShellUserMenu v-else-if="!onChat" compact align="end" />

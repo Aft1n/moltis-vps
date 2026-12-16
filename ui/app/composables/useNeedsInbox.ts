@@ -28,6 +28,7 @@ export const useNeedsInbox = createSharedComposable(() => {
   const { rpc, on, onReady } = useMoltis()
 
   const failedRuns = ref<InboxFailedRun[]>([])
+  const open = ref(false)
   const dismissed = ref<Record<string, number>>(readInboxDismissed(import.meta.client ? localStorage : null))
 
   function persist(next: Record<string, number>) {
@@ -161,8 +162,12 @@ export const useNeedsInbox = createSharedComposable(() => {
     void sessions.refresh({ silent: true }).catch(() => {})
   }
 
+  function openInbox() {
+    open.value = true
+  }
+
   onReady(() => { void refreshRuns() })
   on('cron', () => { void refreshRuns() })
 
-  return { items, count, handoffs, cards, failedRuns, unreadRoutines, dismissed, dismiss, clear, refresh }
+  return { items, count, open, openInbox, handoffs, cards, failedRuns, unreadRoutines, dismissed, dismiss, clear, refresh }
 })

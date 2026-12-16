@@ -3,8 +3,7 @@ import type { InboxKind } from '~/utils/needsInbox'
 
 defineProps<{ collapsed?: boolean }>()
 
-const { items, count, refresh, dismiss, clear } = useNeedsInbox()
-const open = ref(false)
+const { items, count, open, refresh, dismiss, clear } = useNeedsInbox()
 watch(open, (v) => { if (v) refresh() })
 
 const icons: Record<InboxKind, string> = {

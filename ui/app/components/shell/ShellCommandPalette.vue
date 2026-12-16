@@ -3,6 +3,7 @@
 // models, routines). Static commands live in the registry; dynamic groups are sources so they are
 // only computed while the palette is open.
 import type { ChatMessage } from '~/api/chat'
+import { useMemory } from '~/api/memory'
 import { modelLabel, useModels } from '~/api/models'
 import { describeSchedule, useRoutines } from '~/api/routines'
 import { sessionTitle, useSessions } from '~/api/sessions'
@@ -11,18 +12,24 @@ import { useChatStore } from '~/stores/chat'
 import ReminderSheet from '~/components/reminders/ReminderSheet.vue'
 import { useCommands } from '~/composables/useCommands'
 import { useCommandPalette } from '~/composables/useCommandPalette'
+import { useNeedsInbox } from '~/composables/useNeedsInbox'
 import { SHORTCUTS, shortcutLabel } from '~/composables/useShortcuts'
 import { flatCommands, pushRecent, rankCommands, type CommandGroupResult, type PaletteCommand } from '~/utils/commands'
+import { messageProse } from '~/utils/genui'
 import { retainedHasMedia, rewindConfirmText, rewindPatch, rewindPlan, rewindPoint } from '~/utils/rewind'
+import { copyTextAsCard } from '~/utils/shareCard'
 
 const router = useRouter()
 const route = useRoute()
 const toast = useToast()
+const conn = useConnection()
 const { confirm } = useConfirm()
 const { open } = useCommandPalette()
 const { register, registerSource, collect, version } = useCommands()
+const { openInbox } = useNeedsInbox()
 const chat = useChatStore()
 const sessions = useSessions()
+const memory = useMemory()
 const crew = useCrew()
 const { choices } = useModels()
 const routines = useRoutines()
@@ -111,6 +118,58 @@ async function shareCurrent() {
     await navigator.clipboard?.writeText(res.url)
     toast.success('Link copied', 'Anyone with the link can read this chat.')
   }
+}
+
+function lastReplyText() {
+  for (let i = chat.messages.length - 1; i >= 0; i--) {
+    const m = chat.messages[i]!
+    if (m.role !== 'assistant' || m.streaming) continue
+    const text = messageProse(m.text || '').trim()
+    if (text) return text
+  }
+  return ''
+}
+
+async function saveLastReplyToMemory() {
+  const fact = lastReplyText()
+  if (!fact) return
+  try {
+    const entry = await memory.addTimelineEntry({ text: fact, chat: { key: chatKey.value, title: currentChatTitle() }, at: Date.now() })
+    toast.push({
+      title: 'Saved to memory',
+      text: fact.length > 90 ? `${fact.slice(0, 89)}…` : fact,
+      tone: 'success',
+      duration: 8000,
+      action: {
+        label: 'Undo',
+        onSelect: () => {
+          void memory.removeTimelineEntry(entry.id)
+            .then(() => toast.success('Removed from memory'))
+            .catch((e) => toast.error("Couldn't undo that", errMsg(e)))
+        },
+      },
+      link: { label: 'View memory', to: '/memory' },
+    })
+  } catch (e) {
+    toast.error("Couldn't save to memory", errMsg(e))
+  }
+}
+
+async function copyLastReplyAsCard() {
+  const body = lastReplyText()
+  if (!body) return
+  try {
+    const outcome = await copyTextAsCard(body, { title: currentChatTitle(), subtitle: conn.identity.name || 'Moltis' })
+    if (outcome === 'copied') toast.success('Card copied', 'Pasted as an image.')
+    else toast.success('Card downloaded', 'Clipboard images are unavailable here, so it was saved as a PNG.')
+  } catch (e) {
+    toast.error("Couldn't make a card", errMsg(e))
+  }
+}
+
+function exportCurrentPdf() {
+  if (!chatKey.value) return
+  void router.push({ path: `/export/${encodeURIComponent(chatKey.value)}`, query: { print: '1' } })
 }
 
 async function splitCurrent() {
@@ -203,6 +262,15 @@ const builtins: PaletteCommand[] = [
     icon: 'lucide:bell-ring',
     keywords: ['remind', 'reminder', 'nudge', 'alarm', 'later'],
     run: () => { reminderOpen.value = true },
+  },
+  {
+    id: 'action:needs-you',
+    title: 'Needs you',
+    subtitle: 'Approvals, failed routines, handoffs and cards waiting',
+    group: 'Actions',
+    icon: 'lucide:inbox',
+    keywords: ['inbox', 'approvals', 'waiting', 'attention', 'handoff', 'failed'],
+    run: () => { openInbox() },
   },
   {
     id: 'action:setup',
@@ -306,6 +374,37 @@ registerSource({
         keywords: ['rewind', 'undo', 'remove', 'last'],
         run: rewindLastExchange,
       })
+    }
+    actions.push({
+      id: 'action:export-pdf',
+      title: 'Export as PDF',
+      subtitle: 'Open a printable copy of this chat',
+      group: 'Actions',
+      icon: 'lucide:printer',
+      keywords: ['pdf', 'print', 'export', 'download'],
+      run: exportCurrentPdf,
+    })
+    if (lastReplyText()) {
+      actions.push(
+        {
+          id: 'action:save-reply-memory',
+          title: 'Save last reply to memory',
+          subtitle: 'Add the latest answer to your memory timeline',
+          group: 'Actions',
+          icon: 'lucide:brain',
+          keywords: ['memory', 'remember', 'save', 'reply', 'last'],
+          run: saveLastReplyToMemory,
+        },
+        {
+          id: 'action:copy-card',
+          title: 'Copy as card',
+          subtitle: 'Turn the latest reply into a shareable image',
+          group: 'Actions',
+          icon: 'lucide:image',
+          keywords: ['card', 'image', 'png', 'share', 'copy', 'reply'],
+          run: copyLastReplyAsCard,
+        },
+      )
     }
     return actions
   },
