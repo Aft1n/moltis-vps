@@ -19,6 +19,7 @@
     "test:overview": "node --test app/utils/overview.test.ts",
     "test:routines": "node --test app/utils/routineDelivery.test.ts",
     "test:tombstones": "node --test app/utils/sessionTombstones.test.ts",
+    "test:launchpad": "node --test app/utils/launchpad.test.ts",
     "postinstall": "nuxt prepare"
   },
   "dependencies": {
