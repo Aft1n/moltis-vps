@@ -17,6 +17,9 @@ export const MEMORY_TIMELINE_AGENT = 'main'
 export const MEMORY_TIMELINE_FILE = 'memory/timeline.md'
 
 export interface MemoryStatus {
+  available?: boolean
+  has_embeddings?: boolean
+  backend?: string
   total_files?: number
   total_chunks?: number
   embedding_model?: string
@@ -43,6 +46,7 @@ export interface MemoryConfig {
   auto_extract_interval: number
   enable_session_summary: boolean
   enable_self_improvement: boolean
+  disable_rag: boolean
 }
 
 export interface QmdStatus {
@@ -133,6 +137,7 @@ export const useMemory = createSharedComposable(() => {
         auto_extract_interval: 5,
         enable_session_summary: true,
         enable_self_improvement: true,
+        disable_rag: false,
         ...c,
       }
       qmd.value = q
@@ -163,6 +168,7 @@ export const useMemory = createSharedComposable(() => {
         auto_extract_interval: next.auto_extract_interval,
         enable_session_summary: next.enable_session_summary,
         enable_self_improvement: next.enable_self_improvement,
+        disable_rag: next.disable_rag,
       })
       return config.value
     } finally {

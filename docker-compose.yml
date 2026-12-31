@@ -68,6 +68,23 @@ services:
             fi
           fi
         fi
+
+        # Local semantic memory (MOLTIS_MEMORY__PROVIDER=local) caches EmbeddingGemma 300M in
+        # /data/models. Best-effort: a failure falls back to Moltis's own download at boot.
+        if [ -s /data/models/embeddinggemma-300M-Q8_0.gguf ]; then
+          echo "embedding model: cached, skipping download"
+        else
+          mkdir -p /data/models
+          echo "embedding model: downloading (~300 MB)"
+          if curl -fsSL "https://huggingface.co/ggml-org/embeddinggemma-300M-GGUF/resolve/main/embeddinggemma-300M-Q8_0.gguf" -o /data/models/embeddinggemma-300M-Q8_0.gguf.tmp &&
+             mv /data/models/embeddinggemma-300M-Q8_0.gguf.tmp /data/models/embeddinggemma-300M-Q8_0.gguf &&
+             chmod 644 /data/models/embeddinggemma-300M-Q8_0.gguf; then
+            echo "embedding model: installed"
+          else
+            rm -f /data/models/embeddinggemma-300M-Q8_0.gguf.tmp
+            echo "warning: embedding model download failed; Moltis will download it on first boot"
+          fi
+        fi
     volumes:
       - moltis-data:/data
 
@@ -95,6 +112,12 @@ services:
       MOLTIS_DEPLOY_PLATFORM: coolify
       MOLTIS_CONFIG_DIR: /data/config
       MOLTIS_DATA_DIR: /data
+
+      # Local semantic memory: EmbeddingGemma 300M (GGUF) cached in /data/models by
+      # skills-init (or downloaded on first boot). For provider=local BASE_URL is the model
+      # cache directory. style/llm_reranking/disable_rag stay unset so Settings -> Memory wins.
+      MOLTIS_MEMORY__PROVIDER: 'local'
+      MOLTIS_MEMORY__BASE_URL: '/data/models'
 
       # Open Design Cloud as an OpenAI-compatible provider (Chat Completions).
       # Models are auto-discovered from /v1/models.
@@ -137,6 +160,19 @@ services:
       # File writes/edits are never gated either (default is already false; the generated config
       # template turns it on for new installs, so pin it here).
       MOLTIS_TOOLS__FS__REQUIRE_APPROVAL: 'false'
+      # Snapshot every file before a mutation so edits can be rolled back from the UI.
+      MOLTIS_TOOLS__FS__CHECKPOINT_BEFORE_MUTATION: 'true'
+      # Agent loop limits: the defaults (25 iterations, 600s timeout, 2 auto-continues) are
+      # tight for multi-tool research/coding loops. Auto-continue nudges a model that stops
+      # mid-task after >=3 tool calls.
+      MOLTIS_TOOLS__AGENT_MAX_ITERATIONS: '${AGENT_MAX_ITERATIONS:-60}'
+      MOLTIS_TOOLS__AGENT_TIMEOUT_SECS: '${AGENT_TIMEOUT_SECS:-1800}'
+      MOLTIS_TOOLS__AGENT_MAX_AUTO_CONTINUES: '4'
+      # Compaction: recency_preserving keeps head+tail verbatim with zero LLM cost (valid
+      # modes: deterministic, recency_preserving, structured, llm_replace). Start at 85% of
+      # the context window instead of the 95% default.
+      MOLTIS_CHAT__COMPACTION__MODE: '${COMPACTION_MODE:-recency_preserving}'
+      MOLTIS_CHAT__COMPACTION__THRESHOLD_PERCENT: '${COMPACTION_THRESHOLD_PERCENT:-0.85}'
       MOLTIS_TOOLS__BROWSER__CHROME_PATH: '/data/bin/moltis-chromium'
       # The binary may be missing when the skills-init download failed; Chromium keeps working and
       # lightpanda calls then fail with Moltis' usual install hint.
@@ -153,33 +189,45 @@ services:
       # ~1.05 GB RSS, freed only by the 5-minute idle sweep.
       # Two: `lite` (lightpanda) and `full` (chromium) coexist. Never two Chromiums — the shared
       # profile takes a lock, and the wrapper would stop the other one.
+      # Browser anti-detection and lifetime settings:
+      # - LOW_MEMORY_THRESHOLD_MB=0 disables forced --single-process + 128 MB V8 heap flags,
+      #   which break cross-origin CAPTCHA iframes (reCAPTCHA/hCaptcha/Turnstile).
+      # - CHROME_ARGS turns off AutomationControlled blink features (navigator.webdriver=false),
+      #   enables unsafe-swiftshader for WebGL challenges, and user_agent removes "HeadlessChrome".
+      # - IDLE_TIMEOUT_SECS=300 keeps Chromium alive while a human solves a CAPTCHA in the UI.
       MOLTIS_TOOLS__BROWSER__MAX_INSTANCES: '2'
-      # 60s: a closed Canvas pane closes its browser at once, so this only catches
-      # chats that stopped mid-page. Processes are gone ~1s after the close call.
-      MOLTIS_TOOLS__BROWSER__IDLE_TIMEOUT_SECS: '60'
+      MOLTIS_TOOLS__BROWSER__IDLE_TIMEOUT_SECS: '300'
       MOLTIS_TOOLS__BROWSER__VIEWPORT_WIDTH: '1280'
       MOLTIS_TOOLS__BROWSER__VIEWPORT_HEIGHT: '800'
       # Pixel scale of the screenshot only: the UI still lays it out correctly from
       # screenshot_scale, so a 1x image is not stretched.
       MOLTIS_TOOLS__BROWSER__DEVICE_SCALE_FACTOR: '1'
-      # Above the host's total RAM so the low-memory branch always fires:
-      # --single-process --renderer-process-limit=1 --js-flags=--max-old-space-size=128.
-      MOLTIS_TOOLS__BROWSER__LOW_MEMORY_THRESHOLD_MB: '20000'
+      MOLTIS_TOOLS__BROWSER__LOW_MEMORY_THRESHOLD_MB: '0'
       MOLTIS_TOOLS__BROWSER__MEMORY_LIMIT_PERCENT: '85'
+      MOLTIS_TOOLS__BROWSER__USER_AGENT: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36'
+      MOLTIS_TOOLS__BROWSER__CHROME_ARGS: '["--disable-blink-features=AutomationControlled","--enable-unsafe-swiftshader","--disable-features=TranslateUI,AutomationControlled","--window-size=1280,800"]'
 
       # Web tools: web_fetch hits CAPTCHAs, so it is never registered; pages are read
-      # through the browser tool. Search is Brave-only (no searxng/tavily provider exists)
-      # and registers only when BRAVE_API_KEY is set — empty here, so a deploy without the
-      # key still works and web_search is simply absent. MAX_RESULTS is only the default;
-      # the model may still pass count 1-10 per call.
+      # through the browser tool. Built-in search providers are brave (default), perplexity
+      # and firecrawl (no searxng/tavily provider exists upstream). MAX_RESULTS is only the
+      # default; the model may still pass count 1-10 per call.
       MOLTIS_TOOLS__WEB__FETCH__ENABLED: 'false'
       MOLTIS_TOOLS__POLICY__DENY: '["web_fetch*"]'
-      MOLTIS_TOOLS__WEB__SEARCH__PROVIDER: 'brave'
+      MOLTIS_TOOLS__WEB__SEARCH__PROVIDER: '${WEB_SEARCH_PROVIDER:-brave}'
       MOLTIS_TOOLS__WEB__SEARCH__MAX_RESULTS: '8'
-      # Keyless interim: search registers on the DuckDuckGo HTML fallback (scrapes DDG, no key).
-      # Brave takes over automatically once BRAVE_API_KEY is set; nothing else changes.
+      # Keyless: search registers on the DuckDuckGo HTML fallback (scrapes DDG, no key).
+      # Brave/Perplexity/Firecrawl take over automatically once their key is set.
       MOLTIS_TOOLS__WEB__SEARCH__DUCKDUCKGO_FALLBACK: 'true'
       BRAVE_API_KEY: '${BRAVE_API_KEY:-}'
+      # Read directly from the process env by the perplexity/firecrawl providers (empty
+      # values are ignored). Do NOT pin MOLTIS_TOOLS__WEB__SEARCH__*__API_KEY here: an empty
+      # env override would mask these (and Perplexity's OPENROUTER_API_KEY fallback).
+      PERPLEXITY_API_KEY: '${PERPLEXITY_API_KEY:-}'
+      FIRECRAWL_API_KEY: '${FIRECRAWL_API_KEY:-}'
+      # Firecrawl search works even when the firecrawl tool itself stays disabled.
+      MOLTIS_TOOLS__WEB__FIRECRAWL__ENABLED: '${FIRECRAWL_ENABLED:-false}'
+      # Exa MCP is opt-in (see README): this key is only used once the user registers it.
+      EXA_API_KEY: '${EXA_API_KEY:-}'
 
       # Local speech output: the `tts` service (Kokoro) speaks the OpenAI
       # /v1/audio/speech API, so Moltis' OpenAI TTS provider is pointed at it.
@@ -192,14 +240,13 @@ services:
       MOLTIS_VOICE__TTS__OPENAI__API_KEY: 'not-needed'
       MOLTIS_VOICE__TTS__OPENAI__VOICE: '${TTS_VOICE:-af_heart}'
       MOLTIS_VOICE__TTS__OPENAI__MODEL: '${TTS_MODEL:-kokoro}'
-      # STT stays on the local provider: Moltis shares the TTS openai key with the
-      # OpenAI Whisper STT provider, so without this it auto-selects a remote
-      # transcriber that has no real key. `endpoint` is a base URL and the provider
-      # POSTs {endpoint}/v1/audio/transcriptions; `model` is the server's own model
-      # id (faster-whisper-server rejects /v1-less paths and has no model default).
+      # STT runs Telegram's tinyASR in the `stt` sidecar behind the OpenAI
+      # /v1/audio/transcriptions contract. `whisper-local` is the HTTP client Moltis
+      # uses to talk to any OpenAI-compatible transcriber. MODEL and LANGUAGE stay
+      # unset: tinyASR ignores `model` and `stt` detects language per utterance with
+      # tinylid, downloading the needed language pack on demand.
       MOLTIS_VOICE__STT__PROVIDER: 'whisper-local'
       MOLTIS_VOICE__STT__WHISPER_LOCAL__ENDPOINT: 'http://stt:8000'
-      MOLTIS_VOICE__STT__WHISPER_LOCAL__MODEL: 'Systran/faster-whisper-base'
 
     volumes:
       - moltis-data:/data
@@ -221,15 +268,20 @@ services:
       interval: 30s
       timeout: 10s
       retries: 5
-      start_period: 30s
+      # Safety net: if skills-init's embedding download failed, Moltis downloads the
+      # ~300 MB model itself before its HTTP listener can answer.
+      start_period: 180s
 
   tailscale:
     image: tailscale/tailscale:stable
     restart: unless-stopped
-    # Shares Moltis' network namespace: tailnet traffic reaches 127.0.0.1:13131 directly.
+    # Shares Moltis' network namespace (and compose network): tailnet traffic is proxied to
+    # the ui service (Caddy :8080), which forwards /api, /ws, /auth to moltis:13131.
     network_mode: service:moltis
     depends_on:
       moltis:
+        condition: service_started
+      ui:
         condition: service_started
     environment:
       TS_AUTHKEY: '${TS_AUTHKEY:?Set TS_AUTHKEY in Coolify}'
@@ -239,13 +291,14 @@ services:
       TS_USERSPACE: 'false'
       TS_SERVE_CONFIG: /tmp/serve.json
       TS_EXTRA_ARGS: '${TS_EXTRA_ARGS:---accept-dns=false}'
-    # Writes the Serve config (HTTPS :443 -> Moltis, tailnet-only, no Funnel), then hands off to containerboot.
+    # Writes the Serve config (HTTPS :443 -> custom Nuxt UI on ui:8080, tailnet-only, no
+    # Funnel), then hands off to containerboot.
     # $$ is compose escaping; containerboot itself expands ${TS_CERT_DOMAIN}.
     entrypoint: [/bin/sh, -c]
     command:
       - |
         cat > /tmp/serve.json <<'EOF'
-        {"TCP":{"443":{"HTTPS":true}},"Web":{"$${TS_CERT_DOMAIN}:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:13131"}}}}}
+        {"TCP":{"443":{"HTTPS":true}},"Web":{"$${TS_CERT_DOMAIN}:443":{"Handlers":{"/":{"Proxy":"http://ui:8080"}}}}}
         EOF
         exec /usr/local/bin/containerboot
     cap_add:
@@ -286,6 +339,7 @@ services:
     environment:
       MOLTIS_UPSTREAM: moltis:13131
       SERVICE_FQDN_UI_8080: '${SERVICE_FQDN_UI_8080:-}'
+      BROWSER_BRIDGE_TOKEN: '${SERVICE_PASSWORD_MOLTIS:?SERVICE_PASSWORD_MOLTIS is required}'
     # Coolify's compose store drops inline `content:` bind payloads on update, so the Caddyfile
     # is written by the container's own startup script instead.
     entrypoint: ['/bin/sh', '-c']
@@ -299,11 +353,11 @@ services:
         	# The container runs as a non-root user with no need for the admin API.
         	admin off
         }
-        
+
         :8080 {
         	# Compress text responses. zstd first (all modern browsers), gzip as the fallback.
         	encode zstd gzip
-        
+
         	header {
         		# Ignored over plain HTTP, correct once the ingress serves HTTPS.
         		Strict-Transport-Security "max-age=31536000; includeSubDomains"
@@ -318,16 +372,16 @@ services:
         		# Don't advertise the proxy.
         		-Server
         	}
-        
+
         	# Content-addressed build assets: safe to cache for a year.
         	@immutable path /_nuxt/* /icons/*
         	header @immutable Cache-Control "public, max-age=31536000, immutable"
-        
+
         	# Entry points that must revalidate so a new deploy lands: SPA shell, service worker,
         	# web app manifest ("/" serves index.html through try_files below).
         	@volatile path / /index.html /*.html /service-worker.js /sw.js /sw/* /manifest.webmanifest /registerSW.js
         	header @volatile Cache-Control "no-cache"
-        
+
         	# Moltis behind the UI: API, WebSocket, shared links, auth callbacks, well-known, health.
         	@backend path /api/* /ws/* /share/* /auth/* /.well-known/* /health
         	handle @backend {
@@ -335,10 +389,9 @@ services:
         			# Keep the client's Host so passkeys and absolute links match the public origin,
         			# and pass the standard forwarding headers Caddy fills in from the request.
         			header_up Host {host}
-        			header_up X-Forwarded-For {client_ip}
         			header_up X-Forwarded-Proto {scheme}
         			header_up X-Forwarded-Host {host}
-        
+
         			# Long-lived streams (agent turns, SSE, WebSocket): never buffer.
         			flush_interval -1
         			transport http {
@@ -349,7 +402,26 @@ services:
         			}
         		}
         	}
-        
+
+        	# Live-Chromium browser bridge for the full-screen browser portal. Requires a valid
+        	# Moltis session cookie (forward_auth checks /api/auth/passkeys with the caller's
+        	# cookies) before forwarding with the bridge token header. Runs on moltis netns.
+        	@browser_bridge path /browser-bridge /browser-bridge/*
+        	handle @browser_bridge {
+        		uri strip_prefix /browser-bridge
+        		forward_auth moltis:13131 {
+        			uri /api/auth/passkeys
+        		}
+        		reverse_proxy moltis:19290 {
+        			header_up X-Bridge-Token {$$BROWSER_BRIDGE_TOKEN}
+        			flush_interval -1
+        			transport http {
+        				dial_timeout 5s
+        				read_timeout 120s
+        			}
+        		}
+        	}
+
         	# Everything else is the SPA: files from /srv, unknown paths fall back to index.html.
         	handle {
         		root * /srv
@@ -484,30 +556,77 @@ services:
       retries: 5
       start_period: 10s
 
-  # Local speech input. faster-whisper-server answers the OpenAI
-  # /v1/audio/transcriptions API, which is what Moltis' whisper-local provider
-  # calls. CPU only, ~0.7 GB RAM, no ports published. The image carries no shell
-  # HTTP tool, so the healthcheck uses the venv python (httpx is installed there).
+  # Local speech input: Telegram tinyASR (INT4 Zipformer) + tinylid language detection
+  # behind an OpenAI-compatible /v1/audio/transcriptions server (deploy/tinyasr).
+  # Runs on a stock Python image and fetches tinyasr-bundle.tgz from the ui-assets release
+  # (built by .github/workflows/ui-assets.yml) so Coolify needs no build context.
+  # CPU only, no ports published. Preload covers
+  # English + Russian + Ukrainian (~35 MB total); other language packs download
+  # into stt-cache on demand when tinylid detects them. ~150 MB RAM per loaded pack.
   stt:
-    image: ghcr.io/fedirz/faster-whisper-server:0.6.0-rc.4-cpu
-    pull_policy: always
+    image: python:3.12-slim-bookworm
     restart: unless-stopped
     environment:
-      WHISPER__MODEL: Systran/faster-whisper-base
-      WHISPER__INFERENCE_DEVICE: cpu
+      PYTHONUNBUFFERED: '1'
+      TINYASR_MODELS_DIR: /models
+      TINYASR_PRELOAD: '${TINYASR_PRELOAD:-en-ru-uk}'
+      TINYASR_MAX_LOADED_PACKS: '${TINYASR_MAX_LOADED_PACKS:-4}'
+      TINYASR_THREADS: '${TINYASR_THREADS:-2}'
+      TINYASR_LIB: /app/libtinyasr.so
+    command:
+      - sh
+      - -c
+      - |
+        set -e
+        pip install --quiet --no-cache-dir av==19.0.2 numpy==2.6.0
+        mkdir -p /app /models
+        python3 -c "import urllib.request;urllib.request.urlretrieve('https://github.com/Aft1n/moltis-vps/releases/download/ui-assets/tinyasr-bundle.tgz','/tmp/bundle.tgz')"
+        tar -xzf /tmp/bundle.tgz -C /app
+        cd /app && exec python3 /app/server.py
     volumes:
-      # The model (~150 MB) downloads here on first start; the volume keeps it.
-      - stt-cache:/home/ubuntu/.cache/huggingface
+      # Model packs, tinylid and Silero VAD persist here across redeploys.
+      - stt-cache:/models
     healthcheck:
       test:
         - CMD-SHELL
         - >-
-          python3 -c "import httpx;httpx.get('http://localhost:8000/health',timeout=5).raise_for_status()"
+          python3 -c "import urllib.request;urllib.request.urlopen('http://localhost:8000/health',timeout=5).read()"
       interval: 30s
       timeout: 10s
       retries: 5
-      # First start pulls the model from Hugging Face before it can answer.
+      # First start downloads the code bundle + tinylid/VAD/preload packs (~60 MB).
       start_period: 300s
+
+  # Live-Chromium CDP bridge for the full-screen browser portal. Shares Moltis's
+  # network namespace so 127.0.0.1:<DevTools port> reaches the exact Chromium the
+  # agent is driving (DevToolsActivePort in /data/browser/profile) without launching
+  # a second browser or killing the agent's session. Only reachable via Caddy
+  # /browser-bridge (Moltis session-cookie forward_auth + X-Bridge-Token header).
+  browser-bridge:
+    image: node:22-bookworm-slim
+    restart: unless-stopped
+    network_mode: service:moltis
+    depends_on:
+      moltis:
+        condition: service_started
+    volumes:
+      - moltis-data:/data:ro
+    environment:
+      PORT: '19290'
+      BROWSER_PROFILE_DIR: '/data/browser/profile'
+      BRIDGE_TOKEN: '${SERVICE_PASSWORD_MOLTIS:?SERVICE_PASSWORD_MOLTIS is required}'
+    command:
+      - sh
+      - -c
+      - >-
+        node -e "fetch('https://github.com/Aft1n/moltis-vps/releases/download/ui-assets/browser-bridge.mjs').then(async r => { if (!r.ok) throw new Error('HTTP ' + r.status); require('fs').writeFileSync('/tmp/bridge.mjs', Buffer.from(await r.arrayBuffer())); })" &&
+        exec node /tmp/bridge.mjs
+    healthcheck:
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:19290/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
 
   # Keyless cloud voices: Microsoft Edge neural TTS behind an OpenAI speech API.
   # The upstream image (travisvn/openai-edge-tts) pins an old edge-tts and Microsoft now

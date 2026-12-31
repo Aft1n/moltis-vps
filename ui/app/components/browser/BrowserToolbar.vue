@@ -1,27 +1,31 @@
 <script setup lang="ts">
-// Address bar, history, keyboard injection and the agent handoff controls.
+// Compact single-row browser chrome: history, address bar, live-tab switcher,
+// viewport presets and the fullscreen toggle.
+import type { BrowserPage } from '~/composables/useBrowserControl'
+import { VIEWPORT_PRESETS } from '~/utils/browser'
+
 const props = defineProps<{
   url: string
+  title?: string
   active: boolean
-  busy: boolean
-  sending?: boolean
-  /** Screenshot shown at actual size instead of fitted to the pane width. */
-  fit?: boolean
+  busy?: boolean
+  pages: BrowserPage[]
+  targetId?: string
+  viewport?: string
+  fullscreen?: boolean
 }>()
 const emit = defineEmits<{
   navigate: [url: string]
   back: []
+  forward: []
   reload: []
-  type: [text: string]
-  key: [key: 'Enter' | 'Tab' | 'Escape' | 'Backspace']
-  scroll: [y: number]
-  'toggle-fit': []
-  continue: []
-  done: []
+  'select-tab': [id: string]
+  'refresh-pages': []
+  viewport: [preset: string]
+  'toggle-fullscreen': []
 }>()
 
 const draft = ref(props.url)
-const typing = ref('')
 const editing = ref(false)
 watch(() => props.url, (value) => {
   if (!editing.value) draft.value = value
@@ -32,35 +36,50 @@ function go() {
   if (draft.value.trim()) emit('navigate', draft.value)
 }
 
-function send() {
-  const text = typing.value
-  if (!text) return
-  typing.value = ''
-  emit('type', text)
+function onTab(e: Event) {
+  const id = (e.target as HTMLSelectElement).value
+  if (id) emit('select-tab', id)
 }
 
-const keys = ['Enter', 'Tab', 'Escape', 'Backspace'] as const
-const keyLabels: Record<(typeof keys)[number], string> = { Enter: 'Enter', Tab: 'Tab', Escape: 'Esc', Backspace: '⌫' }
-const disabled = computed(() => !props.active || props.busy || props.sending)
+function onViewport(e: Event) {
+  emit('viewport', (e.target as HTMLSelectElement).value)
+}
+
+const tabOptions = computed(() => {
+  const list = props.pages.map((p) => ({ id: p.id, label: p.title || p.url || 'Tab' }))
+  if (props.targetId && !list.some((p) => p.id === props.targetId)) {
+    list.unshift({ id: props.targetId, label: props.title || props.url || 'Current tab' })
+  }
+  return list
+})
 </script>
 
 <template>
-  <div class="flex flex-col gap-2">
-    <form class="flex min-w-0 items-center gap-1.5" @submit.prevent="go">
+  <div class="flex min-w-0 flex-1 items-center gap-1">
+    <form class="flex min-w-0 flex-1 items-center gap-1" @submit.prevent="go">
       <button
         type="button"
-        class="press grid size-9 shrink-0 place-items-center rounded-pill text-muted hover:bg-surface-3 hover:text-fg disabled:opacity-40"
+        class="press grid size-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-surface-3 hover:text-fg disabled:opacity-40"
         aria-label="Go back"
-        :disabled="disabled"
+        :disabled="!active"
         @click="emit('back')"
       >
         <Icon name="lucide:arrow-left" class="size-4" aria-hidden="true" />
       </button>
       <button
         type="button"
-        class="press grid size-9 shrink-0 place-items-center rounded-pill text-muted hover:bg-surface-3 hover:text-fg disabled:opacity-40"
+        class="press hidden size-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-surface-3 hover:text-fg disabled:opacity-40 sm:grid"
+        aria-label="Go forward"
+        :disabled="!active"
+        @click="emit('forward')"
+      >
+        <Icon name="lucide:arrow-right" class="size-4" aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        class="press grid size-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-surface-3 hover:text-fg disabled:opacity-40"
         aria-label="Reload page"
-        :disabled="disabled"
+        :disabled="!active"
         @click="emit('reload')"
       >
         <Icon name="lucide:rotate-cw" class="size-4" aria-hidden="true" />
@@ -72,81 +91,51 @@ const disabled = computed(() => !props.active || props.busy || props.sending)
         autocomplete="off"
         spellcheck="false"
         aria-label="Page address"
+        :title="title || url"
         placeholder="https://example.com"
-        class="min-w-0 flex-1 rounded-xl border border-line bg-surface-2/70 px-3 py-1.5 text-[13px] text-fg placeholder:text-faint focus:border-accent focus:bg-surface focus:outline-none"
+        class="h-8 min-w-0 flex-1 rounded-lg border border-line bg-surface-2/70 px-2.5 text-[12.5px] text-fg placeholder:text-faint focus:border-accent focus:bg-surface focus:outline-none"
         @focus="editing = true"
         @blur="editing = false"
       >
-      <UiButton type="submit" size="sm" :disabled="disabled">Go</UiButton>
+      <button
+        type="submit"
+        class="press h-8 shrink-0 rounded-lg border border-line bg-surface-2 px-2.5 text-[12px] font-medium text-fg hover:bg-surface-3 disabled:opacity-40"
+        :disabled="!active"
+      >
+        Go
+      </button>
     </form>
 
-    <form class="flex min-w-0 items-center gap-1.5" @submit.prevent="send">
-      <input
-        v-model="typing"
-        type="text"
-        autocomplete="off"
-        aria-label="Text to type into the page"
-        placeholder="Type into the page"
-        class="min-w-0 flex-1 rounded-xl border border-line bg-surface-2/70 px-3 py-1.5 text-[13px] text-fg placeholder:text-faint focus:border-accent focus:bg-surface focus:outline-none"
-      >
-      <UiButton type="submit" size="sm" icon="lucide:corner-down-left" :disabled="disabled || !typing">Send</UiButton>
-    </form>
-
-    <div class="flex flex-wrap items-center gap-1.5">
-      <button
-        v-for="key in keys"
-        :key="key"
-        type="button"
-        class="press rounded-pill border border-line bg-surface-2 px-2.5 py-1 text-[13px] text-muted sm:text-[12px] hover:border-line-strong hover:text-fg disabled:opacity-40"
-        :aria-label="`Send ${key} key`"
-        :disabled="disabled"
-        @click="emit('key', key)"
-      >
-        {{ keyLabels[key] }}
-      </button>
-      <button
-        type="button"
-        class="press rounded-pill border border-line bg-surface-2 px-2.5 py-1 text-[13px] text-muted sm:text-[12px] hover:border-line-strong hover:text-fg disabled:opacity-40"
-        aria-label="Scroll up one screen"
-        :disabled="disabled"
-        @click="emit('scroll', -600)"
-      >
-        Up
-      </button>
-      <button
-        type="button"
-        class="press rounded-pill border border-line bg-surface-2 px-2.5 py-1 text-[13px] text-muted sm:text-[12px] hover:border-line-strong hover:text-fg disabled:opacity-40"
-        aria-label="Scroll down one screen"
-        :disabled="disabled"
-        @click="emit('scroll', 600)"
-      >
-        Down
-      </button>
-      <button
-        type="button"
-        class="press rounded-pill border border-line bg-surface-2 px-2.5 py-1 text-[13px] text-muted sm:text-[12px] hover:border-line-strong hover:text-fg disabled:opacity-40"
-        :aria-label="fit ? 'Show the page at actual size' : 'Zoom the page to fit'"
-        :aria-pressed="!fit"
-        :disabled="disabled"
-        @click="emit('toggle-fit')"
-      >
-        {{ fit ? '1:1' : 'Fit' }}
-      </button>
-      <span class="flex-1" />
-      <UiButton size="sm" icon="lucide:play" :disabled="disabled" @click="emit('continue')">
-        Ask the agent to continue
-      </UiButton>
-    </div>
-
-    <UiButton
-      size="sm"
-      variant="solid"
-      icon="lucide:send"
-      :loading="props.sending"
-      :disabled="disabled"
-      @click="emit('done')"
+    <select
+      :value="targetId || ''"
+      aria-label="Browser tab"
+      class="h-8 min-w-0 max-w-[8.5rem] shrink cursor-pointer truncate rounded-lg border border-line bg-surface-2 px-1.5 text-[12px] text-muted focus:border-accent focus:outline-none"
+      @focus="emit('refresh-pages')"
+      @mousedown="emit('refresh-pages')"
+      @change="onTab"
     >
-      Done — send page to chat
-    </UiButton>
+      <option v-if="!tabOptions.length" value="" disabled>No tabs</option>
+      <option v-for="p in tabOptions" :key="p.id" :value="p.id">{{ p.label }}</option>
+    </select>
+
+    <select
+      :value="viewport || ''"
+      aria-label="Viewport size"
+      class="h-8 max-w-[5.75rem] shrink-0 cursor-pointer rounded-lg border border-line bg-surface-2 px-1.5 text-[12px] text-muted focus:border-accent focus:outline-none"
+      @change="onViewport"
+    >
+      <option value="" disabled>Viewport</option>
+      <option v-for="p in VIEWPORT_PRESETS" :key="p.value" :value="p.value">{{ p.label }}</option>
+    </select>
+
+    <button
+      type="button"
+      class="press grid size-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-surface-3 hover:text-fg"
+      :aria-label="fullscreen ? 'Exit fullscreen' : 'Fullscreen'"
+      :title="fullscreen ? 'Exit fullscreen' : 'Fullscreen'"
+      @click="emit('toggle-fullscreen')"
+    >
+      <Icon :name="fullscreen ? 'lucide:minimize-2' : 'lucide:maximize-2'" class="size-4" aria-hidden="true" />
+    </button>
   </div>
 </template>

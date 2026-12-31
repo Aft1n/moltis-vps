@@ -15,9 +15,10 @@ import { del as cacheDel, get as cacheGet, set as cacheSet, loadSync, saveSync }
 import { useMoltis } from '~/composables/useMoltis'
 import { moltis, RpcFailure } from '~/core/rpc'
 import { api, mediaUrl } from '~/core/api'
-import { autoRead, fetchVoiceProviders, probeVoiceCapabilities, serverSttConfigured, serverSttProvider, serverTtsConfigured, serverTtsProvider, sttLocal, ttsLocal, speak } from '~/composables/useVoiceCapabilities'
-import { deviceSpeechSupported, speechTextFromMessage, speakOnDevice } from '~/utils/speech'
-import { VoiceFailover, isVoiceRetryable, sttAttempts, ttsAttempts } from '~/utils/voice-chain'
+import { autoRead, fetchVoiceProviders, probeVoiceCapabilities, serverSttConfigured, serverSttProvider, sttLocal, speak, ttsChain } from '~/composables/useVoiceCapabilities'
+import { sharedSpeechPlayer } from '~/composables/usePipelinedSpeech'
+import { speechTextFromMessage } from '~/utils/speech'
+import { VoiceFailover, isVoiceRetryable, sttAttempts } from '~/utils/voice-chain'
 import { useConnection } from '~/stores/connection'
 import { compressImage } from '~/utils/images'
 import { isAudioFile } from '~/utils/audio'
@@ -884,67 +885,10 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   // ── message actions ────────────────────────────────────────
-  // One shared, gesture-unlocked player for Read aloud. The click that starts this request is the gesture;
-  // the silent pre-roll keeps browsers from blocking the later play() after the TTS round trip.
-  const TTS_SILENCE = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA='
-  let ttsPlayer: HTMLAudioElement | null = null
-  let ttsObjectUrl: string | null = null
-
-  function chatTtsPlayer(): HTMLAudioElement {
-    if (!document.body) return new Audio()
-    if (!ttsPlayer) {
-      ttsPlayer = new Audio()
-      ttsPlayer.preload = 'auto'
-      ttsPlayer.style.display = 'none'
-      document.body.append(ttsPlayer)
-    }
-    return ttsPlayer
-  }
-
-  function stopChatAudio() {
-    if (!ttsPlayer) return
-    ttsPlayer.onended = null
-    ttsPlayer.onerror = null
-    ttsPlayer.pause()
-    ttsPlayer.removeAttribute('src')
-    ttsPlayer.load()
-    if (ttsObjectUrl) URL.revokeObjectURL(ttsObjectUrl)
-    ttsObjectUrl = null
-  }
-
+  // One shared, gesture-unlocked player for Read aloud and auto-read (sentence-chunked, 1-chunk lookahead).
   /** Must be called synchronously from the click handler, before any await. */
   function unlockChatAudio() {
-    stopChatAudio()
-    const el = chatTtsPlayer()
-    el.volume = 0
-    el.src = TTS_SILENCE
-    void el.play().catch(() => {})
-  }
-
-  async function playChatAudioBlob(blob: Blob): Promise<void> {
-    stopChatAudio()
-    const el = chatTtsPlayer()
-    ttsObjectUrl = URL.createObjectURL(blob)
-    el.volume = 1
-    el.src = ttsObjectUrl
-    el.onended = () => stopChatAudio()
-    el.onerror = () => stopChatAudio()
-    try {
-      await el.play()
-    } catch (e) {
-      stopChatAudio()
-      const name = (e as { name?: string } | null)?.name
-      if (name === 'NotAllowedError' || name === 'SecurityError') {
-        throw new Error('Audio playback was blocked — tap Read aloud again to allow sound.')
-      }
-      throw new Error('Could not play the generated voice.')
-    }
-  }
-
-  async function playChatAudio(b64: string, mime: string): Promise<void> {
-    const normalized = b64.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(b64.length / 4) * 4, '=')
-    const bytes = Uint8Array.from(atob(normalized), (c) => c.charCodeAt(0))
-    await playChatAudioBlob(new Blob([bytes], { type: mime }))
+    sharedSpeechPlayer().unlock()
   }
 
   async function resolveApproval(requestId: string, decision: 'approved' | 'denied') {
@@ -963,44 +907,25 @@ export const useChatStore = defineStore('chat', () => {
     unlockChatAudio()
     await probeVoiceCapabilities()
     const key = activeKey.value
-    const voice = await fetchVoiceProviders()
-    let chain = ttsAttempts(voice.tts)
-    if (!chain.some((p) => !p.device) && serverTtsConfigured.value) {
-      chain = [{ id: '', label: serverTtsProvider.value || 'Server voice', configured: true, local: ttsLocal.value, enabled: true, preferred: true }, ...chain]
-    }
-    const failover = new VoiceFailover(chain)
-    let provider = failover.start()
-    let lastError: unknown
     let triedServer = false
-    while (provider) {
-      if (provider.device) break
-      triedServer = true
-      try {
-        const params: Record<string, unknown> = { text: source }
-        if (provider.id) params.provider = provider.id
-        const res = await rpc<{ audio?: string; mimeType?: string; content_type?: string }>('tts.convert', params, 120_000)
-        if (!res?.audio) throw new Error('TTS returned no audio')
-        await playChatAudio(res.audio, res.mimeType || res.content_type || 'audio/mpeg')
-        return
-      } catch (e) {
-        lastError = e
-        const nextStep = failover.nextProvider(e)
-        if (!nextStep) break
-        notice(key, `TTS fallback: ${nextStep.label}`)
-        provider = nextStep
-      }
+    const result = await sharedSpeechPlayer().speakChunks(source, {
+      chain: async () => {
+        const chain = await ttsChain()
+        triedServer = chain.some((p) => !p.device)
+        return chain
+      },
+      hooks: {
+        onFallback: (provider) => notice(key, `TTS fallback: ${provider.label}`),
+        onDevice: () => { if (triedServer) notice(key, 'Server voice failed — used the device voice instead.') },
+      },
+    })
+    if (result.status === 'played' || result.status === 'stopped') return
+    if (result.status === 'blocked') throw new Error('Audio playback was blocked — tap Read aloud again to allow sound.')
+    if (result.status === 'empty') throw new Error('Nothing to read aloud')
+    if (result.status === 'failed') {
+      if (result.error && !isVoiceRetryable(result.error)) throw result.error
+      throw new Error(`Could not read this aloud. ${errMsg(result.error, 'No server voice answered')}${result.triedDevice ? ' · Device voice: unavailable' : ''}`)
     }
-    if (lastError && !isVoiceRetryable(lastError)) throw lastError
-    if (deviceSpeechSupported()) {
-      try {
-        await speakOnDevice(source)
-        if (triedServer) notice(key, 'Server voice failed — used the device voice instead.')
-        return
-      } catch (deviceError) {
-        throw new Error(`Could not read this aloud. ${errMsg(lastError, 'No server voice answered')} · Device voice: ${errMsg(deviceError, 'unavailable')}`)
-      }
-    }
-    throw lastError ?? new Error('Text to speech is not available')
   }
 
   /** Thumbs up/down (same signal again clears it). Needs `feedbackEnabled` and `msg.runId`. */

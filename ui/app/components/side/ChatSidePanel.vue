@@ -11,7 +11,6 @@ import { parseModelId } from '~/api/models'
 import { useSessions } from '~/api/sessions'
 import { useProjects } from '~/api/projects'
 import { formatWhen, type CronJob } from '~/api/routines'
-import { useBrowserHandoff } from '~/composables/useBrowserHandoff'
 import { chatMedia } from '~/utils/media'
 import { deriveOverview } from '~/utils/overview'
 import { useChatStore } from '~/stores/chat'
@@ -153,7 +152,6 @@ const browserFull = ref(false)
 watch(browserPane, (v) => { if (!v) browserFull.value = false })
 useBackClose(browserFull)
 const artifactDetail = ref<MediaItem | null>(null)
-const handoff = useBrowserHandoff()
 // Watch the request object, not its url: reopening the same bot-wall page must
 // switch back to the pane even though the address string did not change.
 watch(() => props.browser, (request) => {
@@ -656,22 +654,20 @@ watch(() => selected.value?.messages.length, () => {
     <div
       v-if="browserPane && !artifactDetail"
       :class="browserFull
-        ? 'fixed inset-0 z-[var(--z-fullscreen)] flex flex-col gap-2 overflow-hidden bg-bg p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]'
-        : 'scroll-y min-h-0 flex-1 px-4 py-3'"
+        ? 'fixed inset-0 z-[var(--z-fullscreen)] flex h-dvh flex-col gap-2 overflow-hidden bg-bg p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]'
+        : 'flex min-h-0 flex-1 flex-col gap-2 px-4 py-3'"
     >
       <div class="flex shrink-0 items-center gap-2">
         <p class="min-w-0 flex-1 truncate text-[13px] text-muted">{{ browser?.title || 'Browser' }}</p>
-        <UiButton v-if="!browserFull" size="sm" variant="soft" icon="lucide:maximize-2" class="sm:hidden" @click="browserFull = true">Expand</UiButton>
+        <UiButton v-if="!browserFull" size="sm" variant="soft" icon="lucide:maximize-2" @click="browserFull = true">Expand</UiButton>
         <UiButton v-else size="sm" variant="soft" icon="lucide:minimize-2" @click="browserFull = false">Back to panel</UiButton>
       </div>
-      <div :class="browserFull ? 'min-h-0 flex-1 overflow-y-auto' : ''">
+      <div class="flex min-h-0 flex-1 flex-col">
         <BrowserControl
           v-if="browser"
           :session-key="sessionKey"
-          :session-id="handoff.state.sessionId || undefined"
           :url="browser.url"
           :reason="browser.reason"
-          @session="(id: string) => { handoff.state.sessionId = id }"
           @continue="(e) => emit('action', e.message)"
           @done="(digest) => { emit('action', digest); back() }"
         />

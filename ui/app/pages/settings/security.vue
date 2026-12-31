@@ -14,6 +14,12 @@ onMounted(() => refreshAuth())
 
 const hasPassword = computed(() => auth.value?.has_password !== false)
 const setupComplete = computed(() => auth.value?.setup_complete === true)
+const passkeyHosts = computed(() => auth.value?.passkey_host_update_hosts ?? [])
+const currentOrigin = typeof window === 'undefined' ? '' : window.location.origin
+const originHasPasskey = computed(() => {
+  if (!currentOrigin || !auth.value?.passkey_origins) return true
+  return auth.value.passkey_origins.some((o) => o.replace(/\/+$/, '').toLowerCase() === currentOrigin.toLowerCase())
+})
 
 // Password
 const currentPassword = ref('')
@@ -174,6 +180,24 @@ async function resetAllAuth() {
 
       <UiSection title="Passkeys" :description="auth.passkey_origins && auth.passkey_origins.length > 1 ? `Works on: ${auth.passkey_origins.map((o) => o.replace(/^https?:\/\//, '')).join(', ')}` : 'Sign in with Touch ID, Windows Hello or a security key.'">
         <template #actions><UiButton size="sm" icon="lucide:plus" @click="passkeyOpen = true">Add passkey</UiButton></template>
+        <UiCard v-if="passkeyHosts.length" class="border-warning/40 bg-warning-soft/30">
+          <div class="flex items-start gap-3">
+            <Icon name="lucide:shield-alert" class="mt-0.5 size-5 shrink-0 text-warning" aria-hidden="true" />
+            <div>
+              <p class="text-sm font-medium text-fg">Opened from a new hostname</p>
+              <p class="mt-1 text-[13px] leading-relaxed text-muted">
+                Passkeys are bound to one hostname. New hostname seen:
+                <span class="font-mono text-fg">{{ passkeyHosts.join(', ') }}</span>.
+                Sign in with your password on this hostname, then add a passkey below so this origin works with passkeys too.
+              </p>
+            </div>
+          </div>
+        </UiCard>
+        <UiCard v-if="auth.passkey_origins && !originHasPasskey" class="border-info/40 bg-info-soft/20">
+          <p class="text-[13px] leading-relaxed text-muted">
+            No passkey is registered for <code class="font-mono text-fg">{{ currentOrigin }}</code> yet. Sign in with your password here, then add a passkey below to use one on this origin.
+          </p>
+        </UiCard>
         <UiCard :padded="false">
           <UiEmpty v-if="!passkeys.length" icon="lucide:fingerprint" title="No passkeys yet" text="Add one to skip typing your password." />
           <div v-else class="divide-y divide-line">

@@ -5,9 +5,10 @@ import { transcribe } from '~/api/chat'
 import { errMsg, whenConnected } from '~/api/shared'
 import { moltis } from '~/core/rpc'
 import { useChatStore } from '~/stores/chat'
-import { fetchVoiceProviders, probeVoiceCapabilities, serverSttProvider, serverTtsConfigured, serverTtsProvider, sttLocal, sttMode, ttsLocal, ttsMode } from '~/composables/useVoiceCapabilities'
+import { fetchVoiceProviders, probeVoiceCapabilities, serverSttProvider, sttLocal, sttMode, ttsChain, ttsMode } from '~/composables/useVoiceCapabilities'
+import { createSpeechPlayer } from '~/composables/usePipelinedSpeech'
 import { dictationSupported, deviceSpeechSupported, microphonePermission, plainSpeech, speechTextFromMessage, speakOnDevice, startDictation } from '~/utils/speech'
-import { VoiceFailover, isVoiceRetryable, sttAttempts, ttsAttempts, type VoiceProvider } from '~/utils/voice-chain'
+import { VoiceFailover, isVoiceRetryable, sttAttempts, type VoiceProvider } from '~/utils/voice-chain'
 import {
   fail, micFor, next, orbFor, phaseCopy, sendModeFor, thresholdForNoise, VAD_DEFAULT_THRESHOLD, VAD_INITIAL, VAD_PARAMS,
   visibleCaption, vadStep, withoutReasoning,
@@ -18,11 +19,18 @@ const BARS = 22
 const CAPTIONS_KEY = 'moltis:voice-captions'
 const SPEAKER_KEY = 'moltis:voice-speaker'
 const CALIBRATION_MS = 1200
-// A silent WAV played on the first tap: Safari only lets an Audio element start after a gesture.
-const SILENCE = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA='
 const FALLBACK_BASELINE = Array<number>(BARS).fill(0.06)
 
-interface ConvertResult { audio?: string; mimeType?: string; content_type?: string }
+/** Settings → Voice VAD sensitivity (0..100): low makes speech start only when loud, high makes it easier. */
+function vadThreshold(base: number): number {
+  let sensitivity = 50
+  try {
+    const raw = localStorage.getItem('moltis_vad_sensitivity')
+    if (raw !== null && raw !== '' && Number.isFinite(Number(raw))) sensitivity = Math.min(100, Math.max(0, Number(raw)))
+  } catch { /* private mode */ }
+  const factor = sensitivity <= 50 ? 1 + ((50 - sensitivity) / 50) * 1.5 : Math.max(0.35, 1 - ((sensitivity - 50) / 50) * 0.65)
+  return Math.min(0.4, Math.max(0.02, base * factor))
+}
 
 export function useTalkingMode(sessionKey: string) {
   const chat = useChatStore()
@@ -63,8 +71,8 @@ export function useTalkingMode(sessionKey: string) {
   let dictation: { stop: () => void } | null = null
   let dictationTimer: ReturnType<typeof setTimeout> | undefined
   let clock: number | undefined
-  let player: HTMLAudioElement | null = null
-  let ownedUrl: string | null = null
+  const speech = createSpeechPlayer()
+  let unlocked = false
   // Messages before this index belong to earlier turns; anything at/after it is our reply.
   let replyFloor = -1
   let spokenReply = ''
@@ -117,18 +125,6 @@ export function useTalkingMode(sessionKey: string) {
     return note.value || undefined
   })
 
-  function releaseAudio() {
-    if (!player) return
-    player.onended = null
-    player.onerror = null
-    player.pause()
-    player.currentTime = 0
-    player.removeAttribute('src')
-    player.load()
-    if (ownedUrl) URL.revokeObjectURL(ownedUrl)
-    ownedUrl = null
-  }
-
   function releaseMic() {
     cancelAnimationFrame(vadRaf)
     vadRaf = 0
@@ -155,7 +151,6 @@ export function useTalkingMode(sessionKey: string) {
   }
 
   function finishSpeaking() {
-    releaseAudio()
     if (phase.value !== 'speaking') return
     pendingSend.value = false
     vadState = { ...VAD_INITIAL }
@@ -169,28 +164,23 @@ export function useTalkingMode(sessionKey: string) {
 
   function stopSpeech() {
     speechSeq++
+    speech.stop()
     try { window.speechSynthesis?.cancel() } catch { /* no synth */ }
-    releaseAudio()
   }
 
   function speakError() {
-    releaseAudio()
+    speech.stop()
     error.value = fail('tts')
     phase.value = next(phase.value, 'error')
   }
 
   function voiceUnavailable() {
-    releaseAudio()
+    speech.stop()
     pendingSpeechMsg = null
     unlockPending.value = false
     speakerOffNote.value = false
     error.value = { kind: 'tts', title: 'Voice unavailable', detail: 'The reply is on screen.' }
     backToListening()
-  }
-
-  function playbackBlocked(e: unknown): boolean {
-    const name = (e as { name?: string } | null)?.name
-    return name === 'NotAllowedError' || name === 'SecurityError' || /not allowed|autoplay|gesture/i.test(String(e))
   }
 
   function backToListening() {
@@ -205,95 +195,58 @@ export function useTalkingMode(sessionKey: string) {
     backToListening()
   }
 
-  /** The audio element we can pause. 'blocked' means the browser wants a gesture first. */
-  async function startPlayback(url: string): Promise<'started' | 'blocked' | 'failed'> {
-    releaseAudio()
-    const el = ensurePlayer()
-    ownedUrl = url
-    el.volume = 1 // the unlock pass played silence at volume 0
-    el.src = url
-    el.onended = finishSpeaking
-    el.onerror = () => { if (phase.value === 'speaking') voiceUnavailable() }
-    phase.value = next(phase.value, 'reply')
-    try {
-      await el.play()
-      return 'started'
-    } catch (e) {
-      releaseAudio()
-      if (playbackBlocked(e)) return 'blocked'
-      return 'failed'
-    }
-  }
-
-  /** Same decoding as `playAudio` in api/settings, but through the element we can pause. */
-  async function playBase64(b64: string, mime: string) {
-    const normalized = b64.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(b64.length / 4) * 4, '=')
-    const bytes = Uint8Array.from(atob(normalized), (c) => c.charCodeAt(0))
-    return startPlayback(URL.createObjectURL(new Blob([bytes], { type: mime })))
-  }
-
-  async function speakText(msg: ChatMessage) {
+  /** Speak the reply while it streams: complete sentences start as soon as they arrive. */
+  async function speakMessage(msg: ChatMessage) {
     spokenReply = msg.id
     speakerOffNote.value = false
     pendingSpeechMsg = null
     unlockPending.value = false
-    if (!speakerEnabled.value) return
-    const speech = speechTextFromMessage(msg.text)
     const seq = ++speechSeq
     vadState = { ...VAD_INITIAL }
     await probeVoiceCapabilities()
     if (seq !== speechSeq || !speakerEnabled.value) return
-
-    // Ordered client chain: pinned provider → configured fallbacks → On-device.
-    const voice = await fetchVoiceProviders()
-    let chain = ttsAttempts(voice.tts)
-    if (!chain.some((p) => !p.device) && serverTtsConfigured.value) {
-      chain = [{ id: '', label: serverTtsProvider.value || 'Server voice', configured: true, local: ttsLocal.value, enabled: true, preferred: true }, ...chain]
+    const find = () => byFloor().findLast((m) => m.role === 'assistant' && m.id === msg.id)
+    const currentText = () => speechTextFromMessage(find()?.text || msg.text || '')
+    const isDone = () => {
+      const m = find()
+      return !m || !m.streaming
     }
-    const failover = new VoiceFailover(chain)
-    let provider: VoiceProvider | null = failover.start()
-    let lastError: unknown
-    while (provider) {
-      if (seq !== speechSeq || !speakerEnabled.value) return
-      if (provider.device) break
-      try {
-        const params: Record<string, unknown> = { text: speech }
-        if (provider.id) params.provider = provider.id
-        const res = await moltis.rpc<ConvertResult>('tts.convert', params, 120_000)
-        if (seq !== speechSeq || !speakerEnabled.value) return
-        if (!res?.audio) throw new Error('TTS returned no audio')
-        const state = await playBase64(res.audio, res.mimeType || res.content_type || 'audio/mpeg')
-        if (state === 'started') return
-        if (state === 'blocked') {
-          handleBlocked(msg)
-          return
-        }
-        throw new Error('audio playback failed')
-      } catch (e) {
-        lastError = e
-        const nextStep = failover.nextProvider(e)
-        if (!nextStep) break
-        note.value = `TTS fallback: ${nextStep.label}`
-        provider = nextStep
-      }
-    }
-
+    const result = await speech.speakWhileStreaming(currentText, isDone, {
+      chain: ttsChain,
+      hooks: {
+        onStart: () => { phase.value = next(phase.value, 'reply') },
+        onFallback: (provider) => { note.value = `TTS fallback: ${provider.label}` },
+        onEnd: () => { finishSpeaking() },
+      },
+    })
     if (seq !== speechSeq || !speakerEnabled.value) return
-    if (lastError && !isVoiceRetryable(lastError)) {
-      speakError()
+    if (result.status === 'blocked') {
+      handleBlocked(msg)
       return
     }
-    if (deviceSpeechSupported()) {
+    if (result.status === 'played' || result.status === 'stopped') return
+    if (result.status === 'empty') {
       phase.value = next(phase.value, 'reply')
-      try {
-        await speakOnDevice(speech)
-        finishSpeaking()
-      } catch {
-        voiceUnavailable()
-      }
+      finishSpeaking()
       return
     }
-    voiceUnavailable()
+    if (result.status === 'failed') {
+      if (result.error && !isVoiceRetryable(result.error)) {
+        speakError()
+        return
+      }
+      if (deviceSpeechSupported() && !result.triedDevice) {
+        phase.value = next(phase.value, 'reply')
+        try {
+          await speakOnDevice(currentText())
+          finishSpeaking()
+        } catch {
+          voiceUnavailable()
+        }
+        return
+      }
+      voiceUnavailable()
+    }
   }
 
   function byFloor(): ChatMessage[] {
@@ -301,21 +254,24 @@ export function useTalkingMode(sessionKey: string) {
     return replyFloor >= 0 ? list.slice(replyFloor) : []
   }
 
-  /** The turn's authoritative assistant text, once it has stopped streaming. */
+  /** Start speaking a reply as soon as it has text; the player flushes the rest when it settles. */
   function settleReply() {
     if (steering) return
     const after = byFloor()
     const msg = after.findLast((m) => m.role === 'assistant')
-    if (msg && !msg.streaming && !msg.aborted && msg.text.trim() && msg.id !== spokenReply) {
-      if (!speakerEnabled.value) {
-        spokenReply = msg.id
-        speakerOffNote.value = true
-        pendingSpeechMsg = null
-        unlockPending.value = false
-        phase.value = next(phase.value, live.value && !muted.value ? 'resume' : 'silent')
+    if (msg && !msg.aborted && msg.text.trim()) {
+      if (msg.id !== spokenReply) {
+        if (!speakerEnabled.value) {
+          spokenReply = msg.id
+          speakerOffNote.value = true
+          pendingSpeechMsg = null
+          unlockPending.value = false
+          phase.value = next(phase.value, live.value && !muted.value ? 'resume' : 'silent')
+          return
+        }
+        void speakMessage(msg)
         return
       }
-      void speakText(msg)
       return
     }
     if (status.value.replying || msg?.streaming) return
@@ -585,7 +541,7 @@ export function useTalkingMode(sessionKey: string) {
         if (now - calibrationStart >= CALIBRATION_MS && calibrationSamples.length) {
           const sorted = [...calibrationSamples].sort((a, b) => a - b)
           // 20th percentile approximates the quiet floor even if someone starts talking early.
-          threshold = thresholdForNoise(sorted[Math.floor(sorted.length * 0.2)] ?? 0)
+          threshold = vadThreshold(thresholdForNoise(sorted[Math.floor(sorted.length * 0.2)] ?? 0))
           calibrating = false
         }
       }
@@ -635,7 +591,7 @@ export function useTalkingMode(sessionKey: string) {
       calibrating = true
       calibrationStart = performance.now()
       calibrationSamples = []
-      threshold = VAD_DEFAULT_THRESHOLD
+      threshold = vadThreshold(VAD_DEFAULT_THRESHOLD)
       vadState = { ...VAD_INITIAL }
     } catch {
       audioCtx = null
@@ -645,23 +601,10 @@ export function useTalkingMode(sessionKey: string) {
     return true
   }
 
-  function ensurePlayer(): HTMLAudioElement {
-    if (!player) {
-      // Detached media works in Chrome, but some Safari builds want the element in the document.
-      player = new Audio()
-      player.preload = 'auto'
-      player.style.display = 'none'
-      document.body.append(player)
-    }
-    return player
-  }
-
   function unlockPlayer() {
-    if (player || typeof window === 'undefined') return
-    const el = ensurePlayer()
-    el.volume = 0
-    el.src = SILENCE
-    void el.play().catch(() => {})
+    if (unlocked || typeof window === 'undefined') return
+    unlocked = true
+    speech.unlock()
   }
 
   function canStartVoice(): boolean {
@@ -785,7 +728,7 @@ export function useTalkingMode(sessionKey: string) {
     pendingSpeechMsg = null
     unlockPending.value = false
     note.value = ''
-    if (msg && speakerEnabled.value) void speakText(msg)
+    if (msg && speakerEnabled.value) void speakMessage(msg)
   }
 
   function dispose() {
@@ -796,8 +739,7 @@ export function useTalkingMode(sessionKey: string) {
     stopClock()
     releaseMic()
     stopSpeech()
-    player?.remove()
-    player = null
+    speech.dispose()
     phase.value = 'idle'
     live.value = false
     if (typeof window !== 'undefined') {
@@ -813,9 +755,16 @@ export function useTalkingMode(sessionKey: string) {
     window.addEventListener('keydown', resumeAudio)
   }
 
+  // Tracks the current reply's assistant text even when tool messages trail it.
+  const replySignal = computed(() => {
+    const msg = byFloor().findLast((m) => m.role === 'assistant')
+    return msg ? `${msg.id}:${msg.streaming ? '1' : '0'}:${msg.aborted ? '1' : '0'}:${msg.text.length}` : ''
+  })
   watch(
-    [() => view.value?.messages.length, () => view.value?.messages.at(-1)?.text, () => status.value.replying],
-    () => { if (phase.value === 'sending' || phase.value === 'thinking' || (muted.value && phase.value === 'idle')) settleReply() },
+    [() => view.value?.messages.length, replySignal, () => status.value.replying],
+    () => {
+      if (phase.value === 'sending' || phase.value === 'thinking' || phase.value === 'speaking' || (muted.value && phase.value === 'idle')) settleReply()
+    },
   )
 
   return {

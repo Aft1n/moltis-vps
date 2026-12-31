@@ -37,6 +37,7 @@ export function navShortcut(to: string): string | null {
 export const SHORTCUTS = {
   newChat: 'mod+n',
   search: 'mod+k',
+  quickAsk: 'mod+.',
   settings: 'mod+,',
   sidebar: 'mod+b',
   composer: 'mod+enter',
@@ -66,10 +67,11 @@ export function useShortcuts(opts: { toggleSidebar?: () => void } = {}) {
     const typing = !!target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
 
     // Shortcuts that must also work while typing in the composer/inputs.
-    if (matches(e, SHORTCUTS.newChat) || matches(e, SHORTCUTS.search) || matches(e, SHORTCUTS.settings) || matches(e, SHORTCUTS.sidebar)) {
+    if (matches(e, SHORTCUTS.newChat) || matches(e, SHORTCUTS.search) || matches(e, SHORTCUTS.quickAsk) || matches(e, SHORTCUTS.settings) || matches(e, SHORTCUTS.sidebar)) {
       e.preventDefault()
       if (matches(e, SHORTCUTS.newChat)) { void router.push('/'); return }
       if (matches(e, SHORTCUTS.search)) { window.dispatchEvent(new CustomEvent('moltis:open-palette')); return }
+      if (matches(e, SHORTCUTS.quickAsk)) { window.dispatchEvent(new CustomEvent('moltis:open-quick-ask')); return }
       if (matches(e, SHORTCUTS.settings)) { void router.push('/settings'); return }
       opts.toggleSidebar?.()
       return

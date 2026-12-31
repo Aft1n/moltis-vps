@@ -12,6 +12,7 @@ import { useChatStore } from '~/stores/chat'
 import ReminderSheet from '~/components/reminders/ReminderSheet.vue'
 import { useCommands } from '~/composables/useCommands'
 import { useCommandPalette } from '~/composables/useCommandPalette'
+import { useQuickAsk } from '~/composables/useQuickAsk'
 import { useNeedsInbox } from '~/composables/useNeedsInbox'
 import { SHORTCUTS, shortcutLabel } from '~/composables/useShortcuts'
 import { flatCommands, pushRecent, rankCommands, type CommandGroupResult, type PaletteCommand } from '~/utils/commands'
@@ -25,6 +26,7 @@ const toast = useToast()
 const conn = useConnection()
 const { confirm } = useConfirm()
 const { open } = useCommandPalette()
+const { openQuickAsk } = useQuickAsk()
 const { register, registerSource, collect, version } = useCommands()
 const { openInbox } = useNeedsInbox()
 const chat = useChatStore()
@@ -255,6 +257,16 @@ const builtins: PaletteCommand[] = [
     },
   },
   {
+    id: 'action:quick-ask',
+    title: 'Quick ask',
+    subtitle: 'Ask a fast side question without interrupting this chat',
+    group: 'Actions',
+    icon: 'lucide:sparkles',
+    shortcut: shortcutLabel(SHORTCUTS.quickAsk),
+    keywords: ['quick', 'ask', 'side', 'question', 'ephemeral', 'btw'],
+    run: () => { openQuickAsk() },
+  },
+  {
     id: 'action:create-reminder',
     title: 'Create reminder',
     subtitle: 'Get a one-time nudge in this chat',
@@ -331,6 +343,23 @@ const builtins: PaletteCommand[] = [
 register(builtins)
 
 // ── dynamic sources (only evaluated while open) ──
+registerSource({
+  id: 'quick-ask-query',
+  get: (query) => {
+    const q = query.trim()
+    if (q.length <= 3) return []
+    return [{
+      id: 'quick-ask:query',
+      title: `Ask: ${q}`,
+      subtitle: 'Open Quick ask with this question',
+      group: 'Actions',
+      icon: 'lucide:sparkles',
+      keywords: [q, 'quick', 'ask'],
+      run: () => { openQuickAsk(q) },
+    }]
+  },
+})
+
 registerSource({
   id: 'chat-actions',
   get: () => {

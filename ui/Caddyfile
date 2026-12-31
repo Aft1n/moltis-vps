@@ -41,7 +41,6 @@
 			# Keep the client's Host so passkeys and absolute links match the public origin,
 			# and pass the standard forwarding headers Caddy fills in from the request.
 			header_up Host {host}
-			header_up X-Forwarded-For {client_ip}
 			header_up X-Forwarded-Proto {scheme}
 			header_up X-Forwarded-Host {host}
 
@@ -52,6 +51,25 @@
 				# No read/write deadline: a turn or socket may stay open for hours.
 				read_timeout 0
 				write_timeout 0
+			}
+		}
+	}
+
+	# Live-Chromium browser bridge for the full-screen browser portal. Requires a valid
+	# Moltis session cookie (forward_auth checks /api/auth/passkeys with the caller's
+	# cookies) before forwarding with the bridge token header. Runs on moltis netns.
+	@browser_bridge path /browser-bridge /browser-bridge/*
+	handle @browser_bridge {
+		uri strip_prefix /browser-bridge
+		forward_auth moltis:13131 {
+			uri /api/auth/passkeys
+		}
+		reverse_proxy moltis:19290 {
+			header_up X-Bridge-Token {$BROWSER_BRIDGE_TOKEN}
+			flush_interval -1
+			transport http {
+				dial_timeout 5s
+				read_timeout 120s
 			}
 		}
 	}

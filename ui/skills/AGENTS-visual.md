@@ -172,3 +172,20 @@ When the user says "remind me …" (or asks for a one-time nudge):
   from known data, saying plainly what could not be checked — never a text-only wall.
 - **Unsure which existing chat a task belongs to?** Emit a `sessions` block with a 1–2 word topic
   `query` (never invented keys); the app renders Open buttons.
+
+## Agent execution (doer loop)
+
+- **Parallel sub-agents:** for multi-part tasks, fan out independent parts in parallel via
+  `spawn_agent` with `nonblocking: true` using presets `research`, `coder`, `reviewer`, `qa` (do
+  NOT pin `model` to nonexistent model ids — inherit the session model unless the user picks one).
+  Track with `spawn_status`/`spawn_list`, collect with `spawn_result`, stop strays with
+  `cancel_spawn`.
+- **Long-running work:** for servers, watchers, builds or CI log tails, use the `process` tool
+  (tmux-backed: `start`/`poll`/`send_keys`/`kill`/`list`) instead of blocking synchronous `exec`
+  with long sleeps.
+- **Safe edits:** for multi-step coding or risky file changes, suggest/use project worktrees
+  (`auto_worktree` on projects) and rely on automatic file checkpoints (`Write`/`Edit`/`MultiEdit`
+  snapshots) — files can be rolled back from the UI. Prefer the `plan` mode overlay (`/mode plan`)
+  before large changes when planning is requested, then switch back to `build`.
+- **Search:** `web_search` (configured provider) → `lite` (Lightpanda) → `full` (Chromium) on
+  anti-bot walls. `web_fetch` is disabled intentionally; never try to call it.

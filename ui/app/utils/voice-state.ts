@@ -104,7 +104,7 @@ export function sendModeFor(replying: boolean, msSinceSend: number): 'skip' | 's
   return replying ? 'steer' : 'send'
 }
 
-export const VAD_PARAMS = { sustainMs: 300, silenceMs: 1500, minUtteranceMs: 500 }
+export const VAD_PARAMS = { sustainMs: 300, silenceMs: 1000, minUtteranceMs: 500 }
 export const VAD_DEFAULT_THRESHOLD = 0.06
 
 /** Noise floor → threshold; the floor is the median RMS of the first ~1.2s of quiet. */
@@ -139,7 +139,7 @@ export interface VadResult {
   silenceMs: number
 }
 
-/** Pure RMS endpointing: 300ms sustain, 1500ms silence endpoint, 500ms minimum utterance. */
+/** Pure RMS endpointing: 300ms sustain, 1000ms silence endpoint, 500ms minimum utterance. */
 export function vadStep(
   state: VadState,
   rms: number,

@@ -110,6 +110,10 @@ function setExtract(v: boolean) {
           <UiBadge tone="accent">{{ label(backend) }}</UiBadge>
           <UiBadge v-if="qmd?.available" tone="success" icon="lucide:check">QMD {{ qmd.version }}</UiBadge>
           <UiBadge v-else-if="backend === 'qmd'" tone="warning" icon="lucide:triangle-alert">QMD not found</UiBadge>
+          <UiBadge
+            v-if="status?.available !== false && status?.has_embeddings != null && config?.backend !== 'qmd' && editing?.provider !== 'qmd'"
+            :tone="status?.has_embeddings === true ? 'success' : status?.has_embeddings === false && !config?.disable_rag ? 'warning' : 'neutral'"
+          >{{ status?.has_embeddings === true ? 'Semantic recall on' : 'Keyword-only (no embeddings)' }}</UiBadge>
         </div>
         <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <UiStat label="Files" :value="status?.total_files ?? 0" icon="lucide:file-text" />
@@ -247,8 +251,14 @@ function setExtract(v: boolean) {
         </p>
 
         <UiField label="Embedding provider" :hint="editing.backend === 'qmd' ? 'QMD manages retrieval itself; this is kept for switching back.' : 'Used by the built-in backend for semantic search.'">
-          <UiSelect v-model="editing.provider" :options="providerOptions" :disabled="editing.backend === 'qmd'" />
+          <UiSelect v-model="editing.provider" :options="providerOptions" :disabled="editing.backend === 'qmd' || editing.disable_rag" />
         </UiField>
+
+        <UiSwitch
+          v-model="editing.disable_rag"
+          label="Keyword-only search (disable embeddings)"
+          description="Skips semantic/vector search for faster, offline keyword-only matching."
+        />
 
         <UiField label="Citations" hint="Show source file and line numbers with results.">
           <UiSelect v-model="editing.citations" :options="citationOptions" />

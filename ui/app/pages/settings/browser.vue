@@ -1,17 +1,35 @@
 <script setup lang="ts">
 import BrowserScreenshot from '~/components/settings/browser/BrowserScreenshot.vue'
 import { parseTomlSections, patchToml, tomlValue, useSettings } from '~/api/settings'
+import { useTools } from '~/api/tools'
 import { errMsg } from '~/api/shared'
+import {
+  LAPTOP_BROWSER_PLACEHOLDER, chromeDevtoolsMcpArgs, laptopBrowserStatus, laptopChromeCommand, tailscaleExposeCommand,
+} from '~/utils/laptopBrowser'
 
 useHead({ title: 'Browser' })
 
 const toast = useToast()
 const { confirm } = useConfirm()
 const { configToml, configLoading, configError, refreshConfig, saveConfig, toolsContext, refreshTools } = useSettings()
+const { servers: mcpServers, refreshMcp } = useTools()
+
+const laptop = computed(() => laptopBrowserStatus(mcpServers.value))
+const laptopHost = computed(() => laptop.value.host || `${LAPTOP_BROWSER_PLACEHOLDER}:9222`)
+const laptopChrome = laptopChromeCommand()
+const laptopTailscale = tailscaleExposeCommand()
+const laptopMcpArgs = computed(() => JSON.stringify(chromeDevtoolsMcpArgs(laptopHost.value)))
+
+function refreshAll() {
+  void refreshConfig()
+  void refreshTools()
+  void refreshMcp()
+}
 
 onMounted(() => {
   if (!configToml.value) refreshConfig()
   if (!toolsContext.value) refreshTools()
+  if (!mcpServers.value.length) refreshMcp()
 })
 
 const bool = (raw?: string, fallback = true) => (!raw ? fallback : tomlValue(raw) === 'true')
@@ -94,7 +112,7 @@ const engine = computed(() => browser.value.chromePath || 'Auto-detect (first in
 
     <template v-else>
       <UiSection title="Status" description="What the browser tool is configured to use.">
-        <template #actions><UiIconButton icon="lucide:refresh-cw" label="Refresh" size="sm" @click="refreshConfig(); refreshTools()" /></template>
+        <template #actions><UiIconButton icon="lucide:refresh-cw" label="Refresh" size="sm" @click="refreshAll()" /></template>
         <div class="grid gap-3 sm:grid-cols-2">
           <UiCard>
             <p class="text-[12px] font-medium text-faint">Tool</p>
@@ -178,6 +196,45 @@ const engine = computed(() => browser.value.chromePath || 'Auto-detect (first in
             Captcha solving is not built in: a challenge needs a human or an agent that already holds the session id
             to work through it. No captcha service is integrated.
           </p>
+        </UiCard>
+      </UiSection>
+
+      <UiSection title="Your laptop's browser (over Tailscale)" description="Let the agent drive Chrome on your laptop instead of the VPS browser.">
+        <UiCard>
+          <div class="flex flex-wrap items-center gap-2">
+            <UiBadge :tone="laptop.tone" dot>{{ laptop.label }}</UiBadge>
+            <span v-if="laptop.configured" class="text-[13px] text-muted">
+              {{ laptop.serverName }} · {{ laptop.toolCount }} tool{{ laptop.toolCount === 1 ? '' : 's' }}
+            </span>
+            <span v-if="laptop.host" class="font-mono text-[12px] text-faint">{{ laptop.host }}</span>
+            <UiButton v-if="laptop.configured" size="sm" variant="ghost" to="/tools" icon-right="lucide:arrow-up-right">Manage in Tools</UiButton>
+          </div>
+          <p class="mt-3 text-[13px] leading-relaxed text-muted">
+            Moltis's built-in <code class="font-mono">browser</code> tool launches browsers on the VPS. To let the agent drive a browser running on your laptop (using your local network and signed-in sessions instead of the VPS cookie jar), expose Chrome's DevTools port on your tailnet and connect the <code class="font-mono">chrome-devtools-mcp</code> MCP server in Tools.
+          </p>
+          <details class="group mt-3 rounded-2xl border border-line bg-surface-2/40">
+            <summary class="press flex cursor-pointer list-none items-center gap-2 px-3.5 py-3 text-[13px] font-medium text-fg">
+              <Icon name="lucide:chevron-right" class="size-4 transition-transform group-open:rotate-90" aria-hidden="true" />
+              Setup steps
+            </summary>
+            <div class="flex flex-col gap-4 border-t border-line p-3.5">
+              <div class="flex flex-col gap-1.5">
+                <p class="text-[13px] font-medium text-fg">1. Start Chrome on your laptop</p>
+                <p class="text-[12px] text-muted">Use a separate profile so it doesn't touch your main browser:</p>
+                <UiCode :code="laptopChrome" lang="shell" wrap />
+                <p class="text-[12px] text-muted">Expose the port to your tailnet only (or bind Chrome to your tailnet IP):</p>
+                <UiCode :code="laptopTailscale" lang="shell" wrap />
+                <p class="text-[12px] leading-relaxed text-warning">Never expose port 9222 publicly — anyone who reaches it controls the whole browser, including signed-in sessions.</p>
+              </div>
+              <div class="flex flex-col gap-1.5">
+                <p class="text-[13px] font-medium text-fg">2. Connect it in Tools → Add MCP server</p>
+                <p class="text-[12px] text-muted">Transport <code class="font-mono">Local (stdio)</code>, name <code class="font-mono">laptop_chrome</code>, command <code class="font-mono">npx</code>, args:</p>
+                <UiCode :code="laptopMcpArgs" lang="args" wrap />
+                <p class="text-[12px] text-faint">Replace <code class="font-mono">{{ LAPTOP_BROWSER_PLACEHOLDER }}</code> with your laptop's Tailscale IP or MagicDNS name.</p>
+                <div><UiButton size="sm" to="/tools" icon="lucide:plug-zap">Open Tools &amp; MCP</UiButton></div>
+              </div>
+            </div>
+          </details>
         </UiCard>
       </UiSection>
     </template>

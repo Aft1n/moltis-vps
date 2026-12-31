@@ -1,6 +1,6 @@
 // Shared handoff state between a `browser` GenUI block (in the chat) and the
-// Canvas browser pane / pop-up overlay / standalone portal window. One UI-owned
-// browser.request session is reused per tab.
+// full-screen overlay / side panel / standalone portal window. The bridge owns
+// the browser session; BrowserControl attaches to the live browser on mount.
 export const BROWSER_OPEN_EVENT = 'canvas:browser-open'
 export const PORTAL_CHANNEL = 'moltis-portal'
 /** Where the human hands back: docked panel, overlay in this tab, or a pop-up window. */
@@ -21,17 +21,16 @@ export interface BrowserHandoffRequest {
 
 interface BrowserHandoffState {
   request: BrowserHandoffRequest | null
-  sessionId: string
   /** Bumped on every open so the dock remounts the pane and re-navigates. */
   nonce: number
-  /** True from Solve until the pane has a session or a failure to show. */
+  /** True from Solve until the pane has attached or a failure to show. */
   opening: boolean
   digests: Record<string, string>
 }
 
 const MODE_KEY = 'moltis:portal-mode'
 
-const state = reactive<BrowserHandoffState>({ request: null, sessionId: '', nonce: 0, opening: false, digests: {} })
+const state = reactive<BrowserHandoffState>({ request: null, nonce: 0, opening: false, digests: {} })
 
 /** Host for display/caching; tolerates a malformed URL. */
 export function browserHost(url: string): string {
@@ -47,7 +46,7 @@ function storedMode(): BrowserHandoffMode {
     const m = localStorage.getItem(MODE_KEY)
     if (m === 'panel' || m === 'modal' || m === 'window') return m
   } catch { /* private mode */ }
-  return 'panel'
+  return 'modal'
 }
 
 function rememberMode(mode: BrowserHandoffMode) {

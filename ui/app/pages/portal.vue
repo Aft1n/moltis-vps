@@ -48,16 +48,14 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="flex h-full flex-col gap-3 p-3">
+  <div class="fixed inset-0 flex min-h-0 flex-col bg-bg pt-safe pb-safe">
     <BrowserControl
-      v-if="url"
-      :url="url"
+      :url="url || undefined"
       :session-key="chatKey"
       :reason="reason || undefined"
-      class="min-h-0"
+      class="min-h-0 flex-1"
       @done="done"
       @continue="sendContinue"
     />
-    <div v-else class="grid flex-1 place-items-center text-sm text-muted">This window needs a page address.</div>
   </div>
 </template>

@@ -8,6 +8,7 @@ const { gon, refresh } = useGon()
 const shortcuts = [
   { label: 'New chat', keys: shortcutLabel(SHORTCUTS.newChat) },
   { label: 'Search chats', keys: shortcutLabel(SHORTCUTS.search) },
+  { label: 'Quick ask', keys: shortcutLabel(SHORTCUTS.quickAsk) },
   { label: 'Settings', keys: shortcutLabel(SHORTCUTS.settings) },
   { label: 'Toggle sidebar', keys: shortcutLabel(SHORTCUTS.sidebar) },
   { label: 'Steer the reply', keys: shortcutLabel(SHORTCUTS.composer) },

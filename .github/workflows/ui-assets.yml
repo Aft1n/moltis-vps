@@ -6,6 +6,7 @@ on:
     # Rebuild on UI changes and when this workflow itself changes.
     paths:
       - ui/**
+      - deploy/**
       - .github/workflows/ui-assets.yml
   workflow_dispatch:
 
@@ -51,10 +52,28 @@ jobs:
           npx nuxt generate
           tar -czf ../site.tgz -C .output/public .
 
-      # Both assets upload in one step: a failure can never leave the release half-updated.
+      # tinyASR C library built inside bookworm so its glibc (2.36) matches python:3.12-slim-bookworm
+      # on the VPS (where it runs on a stock public image and downloads this bundle at startup).
+      - name: Build tinyASR library and package bundles
+        run: |
+          mkdir -p tinyasr-bundle
+          docker run --rm -v "$PWD:/work" -w /work rust:1.97-bookworm bash -c '
+            set -e
+            mkdir -p /src
+            curl -fsSL "https://codeload.github.com/dkaraush/tinyasr/tar.gz/c2e03f26442ab2e4b9e14c3919a85eede2f86d84" | tar -xz --strip-components=1 -C /src
+            cd /src
+            cargo rustc --release --features c-api --lib --crate-type cdylib
+            mkdir -p /work/tinyasr-bundle
+            cp target/release/libtinyasr.so /work/tinyasr-bundle/libtinyasr.so
+            cp /work/deploy/tinyasr/server.py /work/tinyasr-bundle/server.py
+          '
+          tar -czf tinyasr-bundle.tgz -C tinyasr-bundle libtinyasr.so server.py
+          cp deploy/browser-bridge/server.mjs browser-bridge.mjs
+
+      # All assets upload in one step: a failure can never leave the release half-updated.
       - name: Publish assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release view ui-assets >/dev/null 2>&1 || gh release create ui-assets --title "UI build" --notes "Static site, deployed by the ui-fetch service."
-          gh release upload ui-assets site.tgz skills.tgz --clobber
+          gh release upload ui-assets site.tgz skills.tgz tinyasr-bundle.tgz browser-bridge.mjs --clobber

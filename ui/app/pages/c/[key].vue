@@ -18,6 +18,7 @@ import { useGenResolved } from '~/composables/useGenResolved'
 import { useChatAction } from '~/composables/useChatAction'
 import { promptFromQuery, stripPromptQuery } from '~/utils/chatAction'
 import ReminderSheet from '~/components/reminders/ReminderSheet.vue'
+import ChatCheckpointsSheet from '~/components/chat/ChatCheckpointsSheet.vue'
 import { useNeedsInbox } from '~/composables/useNeedsInbox'
 import { copyTextAsCard } from '~/utils/shareCard'
 
@@ -123,9 +124,13 @@ watch(() => handoff.state.nonce, () => {
     browserOverlay.open = true
   }
 })
+function closeBrowserOverlay() {
+  browserOverlay.open = false
+  handoff.state.opening = false
+}
 function onBrowserOverlayDone(digest: string) {
   void quickSend(digest)
-  browserOverlay.open = false
+  closeBrowserOverlay()
 }
 
 let portalChannel: BroadcastChannel | null = null
@@ -134,7 +139,12 @@ onMounted(() => {
   portalChannel = new BroadcastChannel(PORTAL_CHANNEL)
   portalChannel.onmessage = (e: MessageEvent) => {
     const msg = e.data as { type?: string; chat?: string; text?: string }
-    if (msg?.chat !== key.value || !msg.text) return
+    if (msg?.chat !== key.value) return
+    if (msg.type === 'closed') {
+      handoff.state.opening = false
+      return
+    }
+    if (!msg.text) return
     if (msg.type === 'continue') {
       void quickSend(msg.text)
       return
@@ -209,6 +219,7 @@ async function createProjectAndAssign() {
 
 // One-shot reminder creation from this chat.
 const reminderOpen = ref(false)
+const checkpointsOpen = ref(false)
 
 // Turn this chat into a routine (a scheduled follow-up in the same session).
 const routineOpen = ref(false)
@@ -658,12 +669,15 @@ async function suggestName() {
   finally { suggesting.value = false }
 }
 
+const openQuickAsk = () => window.dispatchEvent(new CustomEvent('moltis:open-quick-ask'))
 const menu = computed(() => [
   { label: needsCount.value ? `Needs you · ${needsCount.value}` : 'Needs you', icon: 'lucide:inbox', onSelect: openInbox },
+  { label: 'Quick ask', icon: 'lucide:sparkles', onSelect: openQuickAsk },
   'divider' as const,
   { label: 'Rename chat', icon: 'lucide:pencil', onSelect: startRename },
   { label: projectOf.value ? 'Change project' : 'Add to project', icon: 'lucide:folder-kanban', onSelect: () => { projectOpen.value = true } },
   { label: 'Remind me', icon: 'lucide:bell-ring', onSelect: () => { reminderOpen.value = true } },
+  { label: 'File checkpoints', icon: 'lucide:history', onSelect: () => { checkpointsOpen.value = true } },
   { label: 'Make a routine', icon: 'lucide:alarm-clock', onSelect: openRoutine },
   { label: 'Split chat', icon: 'lucide:split', onSelect: splitSession },
   { label: 'Share link', icon: 'lucide:share', onSelect: () => shareChat('public') },
@@ -736,6 +750,7 @@ function openImage(url: string, all?: { url: string; name?: string }[]) {
           <Icon name="lucide:panel-right" class="size-4" aria-hidden="true" />
           <span class="tabular-nums max-sm:hidden">{{ sideCount }}</span>
         </button>
+        <UiIconButton icon="lucide:sparkles" label="Quick ask (⌘.)" @click="openQuickAsk" />
         <UiMenu :items="menu" label="Chat options" />
       </div>
     </header>
@@ -800,25 +815,24 @@ function openImage(url: string, all?: { url: string; name?: string }[]) {
       @jump="jumpTo"
     />
 
-    <!-- Browser handoff opened as an overlay: same control as the side panel, larger. -->
-    <UiDialog
-      v-model:open="browserOverlay.open"
-      :title="browserOverlay.request?.title || 'Solve this page'"
-      description="A live browser runs here — Done sends the page to this chat."
-      width="72rem"
-      :z="70"
-    >
-      <BrowserControl
+    <!-- Browser handoff opened as a full-screen overlay in this tab. -->
+    <UiOverlay :open="browserOverlay.open" :z="90" @close="closeBrowserOverlay">
+      <section
         v-if="browserOverlay.open && browserOverlay.request"
-        :session-key="key"
-        :session-id="handoff.state.sessionId || undefined"
-        :url="browserOverlay.request.url"
-        :reason="browserOverlay.request.reason"
-        @session="(id: string) => { handoff.state.sessionId = id }"
-        @continue="(e) => quickSend(e.message)"
-        @done="onBrowserOverlayDone"
-      />
-    </UiDialog>
+        role="dialog"
+        aria-modal="true"
+        :aria-label="browserOverlay.request.title || 'Solve this page'"
+        class="pointer-events-auto flex h-full w-full flex-col overflow-hidden bg-bg pt-safe pb-safe"
+      >
+        <BrowserControl
+          :session-key="key"
+          :url="browserOverlay.request.url"
+          :reason="browserOverlay.request.reason"
+          @continue="(e) => { closeBrowserOverlay(); quickSend(e.message) }"
+          @done="onBrowserOverlayDone"
+        />
+      </section>
+    </UiOverlay>
 
     <div v-if="view?.loading && !chat.messages.length" class="chat-col chat-pad-msg flex flex-1 flex-col gap-5 pt-8">
       <UiSkeleton class="ml-auto h-12 w-2/3 rounded-3xl" />
@@ -910,6 +924,7 @@ function openImage(url: string, all?: { url: string; name?: string }[]) {
     </div>
 
     <ReminderSheet v-model:open="reminderOpen" :origin-session-key="key" :prefill="text" />
+    <ChatCheckpointsSheet v-model:open="checkpointsOpen" :session-key="key" @restored="(r) => r.ok ? toast.success('Files restored', r.text) : toast.error('Some files were not restored', r.text)" />
     <ChatApprovalSheet :approvals="chat.activeApprovals" @resolve="(id, ok) => run(`Couldn't answer`, () => chat.resolveApproval(id, ok ? 'approved' : 'denied'))" />
     <ChatLightbox v-model:open="lightbox.open" v-model:index="lightbox.index" :images="lightbox.images" />
   </div>

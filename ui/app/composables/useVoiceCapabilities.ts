@@ -1,11 +1,11 @@
 // Which voice engines this app can use: the server's configured TTS/STT providers, or the
 // device's own Web Speech engine. Probed once when the gateway is ready and shared by chat + settings.
 import { computed, ref } from 'vue'
-import { playAudio } from '~/api/settings'
 import { api } from '~/core/api'
 import { moltis } from '~/core/rpc'
+import { sharedSpeechPlayer } from '~/composables/usePipelinedSpeech'
 import { dictationSupported, deviceSpeechSupported, speechTextFromMessage, speakOnDevice } from '~/utils/speech'
-import { setVoiceActiveId, type RawVoiceProvider } from '~/utils/voice-chain'
+import { setVoiceActiveId, ttsAttempts, type RawVoiceProvider, type VoiceProvider } from '~/utils/voice-chain'
 import { isLocalVoiceEndpoint, tomlVoiceEndpoint, voiceConfigSections, voiceDisplayName } from '~/utils/voiceEndpoint'
 
 interface VoiceProviderInfo {
@@ -121,19 +121,28 @@ export function probeVoiceCapabilities(force = false): Promise<void> {
   return probing
 }
 
+/** Ordered TTS provider chain: server providers (with the implicit configured server) then On-device. */
+export async function ttsChain(): Promise<VoiceProvider[]> {
+  await probeVoiceCapabilities()
+  const voice = await fetchVoiceProviders()
+  let chain = ttsAttempts(voice.tts)
+  if (!chain.some((p) => !p.device) && serverTtsConfigured.value) {
+    chain = [{ id: '', label: serverTtsProvider.value || 'Server voice', configured: true, local: ttsLocal.value, enabled: true, preferred: true }, ...chain]
+  }
+  return chain
+}
+
 /** Speak text with the best available engine. Returns which one actually spoke. */
 export async function speak(text: string, opts: { rate?: number } = {}): Promise<'server' | 'device'> {
   const clean = speechTextFromMessage(text)
   if (!clean) return 'device'
   await probeVoiceCapabilities()
   if (serverTtsConfigured.value) {
-    try {
-      const res = await moltis.rpc<{ audio?: string; mimeType?: string; content_type?: string }>('tts.convert', { text: clean }, 120_000)
-      if (res?.audio) {
-        playAudio(res.audio, res.mimeType || res.content_type || 'audio/mpeg')
-        return 'server'
-      }
-    } catch { /* server voice failed: use the device instead */ }
+    const result = await sharedSpeechPlayer().speakChunks(clean, { chain: ttsChain })
+    if (result.status === 'played') return result.usedDevice ? 'device' : 'server'
+    if (result.status === 'blocked' || result.status === 'stopped') return 'server'
+    if (result.status === 'empty') return 'device'
+    if (result.status === 'failed' && result.triedDevice) throw result.error ?? new Error('Could not play the generated voice.')
   }
   if (deviceSpeechSupported()) {
     await speakOnDevice(clean, opts)
