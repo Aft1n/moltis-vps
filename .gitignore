@@ -3,3 +3,7 @@ ui/.nuxt/
 ui/.output/
 ui/.data/
 ui/docs/moltis-ref/
+
+__pycache__/
+*.pyc
+.DS_Store
